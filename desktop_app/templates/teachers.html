@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Teachers Directory — School Teacher Attendance System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">ST</div>
+                <div class="brand-title">Attendance</div>
+            </div>
+            <ul class="nav-list">
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link active">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link">School Settings</a></li>
+            </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
+                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary"
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title">Teacher Management Directory</h1>
+                    <p class="page-subtitle">View and manage registered teachers</p>
+                </div>
+            </div>
+
+            <div class="table-card">
+                <table class="custom-table">
+                    <thead>
+                        <tr>
+                            <th>Teacher Code</th>
+                            <th>Full Name</th>
+                            <th>Mobile</th>
+                            <th>Department</th>
+                            <th>Designation</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% if teachers %}
+                        {% for t in teachers %}
+                        <tr>
+                            <td><strong>{{ t.teacher_code }}</strong></td>
+                            <td>{{ t.name }}</td>
+                            <td>{{ t.mobile }}</td>
+                            <td>{{ t.department }}</td>
+                            <td>{{ t.designation }}</td>
+                            <td><span class="badge badge-{{ 'success' if t.status == 'active' else 'danger' }}">{{
+                                    t.status }}</span></td>
+                        </tr>
+                        {% endfor %}
+                        {% else %}
+                        <tr>
+                            <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2rem;">No
+                                teacher profiles found in system.</td>
+                        </tr>
+                        {% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </main>
+    </div>
+</body>
+
+</html>

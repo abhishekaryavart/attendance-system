@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard — School Teacher Attendance System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">ST</div>
+                <div class="brand-title">Attendance</div>
+            </div>
+            <ul class="nav-list">
+                <li><a href="/" class="nav-link active">Dashboard</a></li>
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link">School Settings</a></li>
+            </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
+                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary"
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title">Admin Dashboard</h1>
+                    <p class="page-subtitle">Overview of today's teacher attendance and system status</p>
+                </div>
+                <div style="display: flex; gap: 1rem;">
+                    <a href="/qr" class="btn btn-primary">Open Dynamic QR Display</a>
+                </div>
+            </div>
+
+            <!-- Stats Grid -->
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <span class="stat-title">Total Teachers</span>
+                    <span class="stat-value" id="stat-total-teachers">{{ stats.total_teachers if stats else 0 }}</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-title">Present Today</span>
+                    <span class="stat-value" style="color: var(--success);" id="stat-present">{{ stats.present_count if
+                        stats else 0 }}</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-title">Late Check-ins</span>
+                    <span class="stat-value" style="color: var(--warning);" id="stat-late">{{ stats.late_count if stats
+                        else 0 }}</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-title">Absent / Missing</span>
+                    <span class="stat-value" style="color: var(--danger);" id="stat-absent">{{ stats.absent_count if
+                        stats else 0 }}</span>
+                </div>
+            </div>
+
+            <!-- Recent Activity Table -->
+            <div class="table-card">
+                <div
+                    style="padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
+                    <h2 style="font-size: 1.1rem; font-weight: 700;">Today's Attendance Stream</h2>
+                    <span class="badge badge-info">Live Sync</span>
+                </div>
+                <table class="custom-table">
+                    <thead>
+                        <tr>
+                            <th>Teacher Code</th>
+                            <th>Name</th>
+                            <th>Department</th>
+                            <th>IN Time</th>
+                            <th>IN Status</th>
+                            <th>OUT Time</th>
+                            <th>OUT Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% if recent_records %}
+                        {% for rec in recent_records %}
+                        <tr>
+                            <td><strong>{{ rec.teacher_code }}</strong></td>
+                            <td>{{ rec.teacher_name }}</td>
+                            <td>{{ rec.department }}</td>
+                            <td>{{ rec.in_time or '—' }}</td>
+                            <td><span
+                                    class="badge badge-{{ 'success' if rec.in_status == 'ON_TIME' else ('warning' if rec.in_status == 'LATE_IN' else 'danger') }}">{{
+                                    rec.in_status or '—' }}</span></td>
+                            <td>{{ rec.out_time or '—' }}</td>
+                            <td><span
+                                    class="badge badge-{{ 'success' if rec.out_status == 'ON_TIME_OUT' else 'warning' }}">{{
+                                    rec.out_status or '—' }}</span></td>
+                        </tr>
+                        {% endfor %}
+                        {% else %}
+                        <tr>
+                            <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 2rem;">No
+                                attendance records registered for today yet.</td>
+                        </tr>
+                        {% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </main>
+    </div>
+</body>
+
+</html>

@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Teachers Directory — School Teacher Attendance System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">ST</div>
+                <div class="brand-title">Attendance</div>
+            </div>
+            <ul class="nav-list">
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link active">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link">School Settings</a></li>
+            </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
+                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary"
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="header-bar" style="display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <h1 class="page-title">Teacher Management Directory</h1>
+                    <p class="page-subtitle">View and manage registered teachers</p>
+                </div>
+                <button class="btn btn-primary" onclick="openAddModal()">+ Add New Teacher</button>
+            </div>
+
+            <div class="table-card">
+                <table class="custom-table">
+                    <thead>
+                        <tr>
+                            <th>Teacher Code</th>
+                            <th>Full Name</th>
+                            <th>Mobile</th>
+                            <th>Department</th>
+                            <th>Designation</th>
+                            <th>Status</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% if teachers %}
+                        {% for t in teachers %}
+                        {% set next_status = 'inactive' if t.status == 'active' else 'active' %}
+                        <tr>
+                            <td><strong>{{ t.teacher_code }}</strong></td>
+                            <td>{{ t.name }}</td>
+                            <td>{{ t.mobile }}</td>
+                            <td>{{ t.department }}</td>
+                            <td>{{ t.designation }}</td>
+                            <td><span class="badge badge-{{ 'success' if t.status == 'active' else 'danger' }}">{{
+                                    t.status }}</span></td>
+                            <td>
+                                <button class="btn btn-secondary" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;"
+                                    onclick="openEditModal('{{ t.id }}', '{{ t.name }}', '{{ t.mobile }}', '{{ t.department }}', '{{ t.designation }}', '{{ t.status }}')">Edit</button>
+                                <button class="btn btn-{{ 'danger' if t.status == 'active' else 'primary' }}"
+                                    style="padding: 0.25rem 0.5rem; font-size: 0.75rem;"
+                                    onclick="toggleTeacherStatus('{{ t.id }}', '{{ next_status }}')">
+                                    {{ 'Deactivate' if t.status == 'active' else 'Activate' }}
+                                </button>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                        {% else %}
+                        <tr>
+                            <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 2rem;">No
+                                teacher profiles found in system.</td>
+                        </tr>
+                        {% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </main>
+    </div>
+
+    <!-- Modal for Adding/Editing Teacher -->
+    <div id="teacherModal"
+        style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); align-items: center; justify-content: center; z-index: 1000;">
+        <div
+            style="background: var(--bg-card, #1e293b); padding: 2rem; border-radius: 8px; width: 420px; max-width: 90%; color: var(--text-main, #f8fafc);">
+            <h3 id="modalTitle" style="margin-top: 0; margin-bottom: 1rem; font-size: 1.25rem;">Add Teacher</h3>
+            <form id="teacherForm" onsubmit="handleTeacherFormSubmit(event)">
+                <input type="hidden" id="teacherId" name="teacherId">
+                <div style="margin-bottom: 0.75rem;">
+                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Teacher Code</label>
+                    <input type="text" id="teacherCode" required
+                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
+                </div>
+                <div style="margin-bottom: 0.75rem;">
+                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Full Name</label>
+                    <input type="text" id="teacherName" required
+                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
+                </div>
+                <div style="margin-bottom: 0.75rem;">
+                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Mobile</label>
+                    <input type="text" id="teacherMobile" required
+                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
+                </div>
+                <div style="margin-bottom: 0.75rem;" id="passwordGroup">
+                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Password</label>
+                    <input type="password" id="teacherPassword"
+                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
+                </div>
+                <div style="margin-bottom: 0.75rem;">
+                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Department</label>
+                    <input type="text" id="teacherDept" required
+                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
+                </div>
+                <div style="margin-bottom: 1.25rem;">
+                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Designation</label>
+                    <input type="text" id="teacherDesig" required
+                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
+                </div>
+                <div style="display: flex; justify-content: flex-end; gap: 0.75rem;">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        function openAddModal() {
+            document.getElementById('modalTitle').textContent = 'Add Teacher';
+            document.getElementById('teacherId').value = '';
+            document.getElementById('teacherCode').value = '';
+            document.getElementById('teacherCode').disabled = false;
+            document.getElementById('teacherName').value = '';
+            document.getElementById('teacherMobile').value = '';
+            document.getElementById('teacherPassword').value = '';
+            document.getElementById('teacherPassword').required = true;
+            document.getElementById('passwordGroup').style.display = 'block';
+            document.getElementById('teacherDept').value = '';
+            document.getElementById('teacherDesig').value = '';
+            document.getElementById('teacherModal').style.display = 'flex';
+        }
+
+        function openEditModal(id, name, mobile, dept, desig, status) {
+            document.getElementById('modalTitle').textContent = 'Edit Teacher';
+            document.getElementById('teacherId').value = id;
+            document.getElementById('teacherCode').value = '';
+            document.getElementById('teacherCode').disabled = true;
+            document.getElementById('teacherName').value = name;
+            document.getElementById('teacherMobile').value = mobile;
+            document.getElementById('teacherPassword').value = '';
+            document.getElementById('teacherPassword').required = false;
+            document.getElementById('passwordGroup').style.display = 'none';
+            document.getElementById('teacherDept').value = dept;
+            document.getElementById('teacherDesig').value = desig;
+            document.getElementById('teacherModal').style.display = 'flex';
+        }
+
+        function closeModal() {
+            document.getElementById('teacherModal').style.display = 'none';
+        }
+
+        async function handleTeacherFormSubmit(e) {
+            e.preventDefault();
+            const id = document.getElementById('teacherId').value;
+            const isEdit = !!id;
+
+            const payload = {
+                name: document.getElementById('teacherName').value.trim(),
+                mobile: document.getElementById('teacherMobile').value.trim(),
+                department: document.getElementById('teacherDept').value.trim(),
+                designation: document.getElementById('teacherDesig').value.trim()
+            };
+
+            let url = '/api/teachers';
+            let method = 'POST';
+
+            if (isEdit) {
+                url = '/api/teachers/' + id;
+                method = 'PUT';
+            } else {
+                payload.teacher_code = document.getElementById('teacherCode').value.trim();
+                payload.password = document.getElementById('teacherPassword').value.trim();
+            }
+
+            try {
+                const res = await fetch(url, {
+                    method: method,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    closeModal();
+                    window.location.reload();
+                } else {
+                    alert(data.message || data.error || 'Failed to save teacher.');
+                }
+            } catch (err) {
+                alert('Connection error: ' + err.message);
+            }
+        }
+
+        async function toggleTeacherStatus(id, newStatus) {
+            if (!confirm(`Are you sure you want to change teacher status to ${newStatus}?`)) return;
+            try {
+                const res = await fetch('/api/teachers/' + id, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: newStatus })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    window.location.reload();
+                } else {
+                    alert(data.message || data.error || 'Failed to update status.');
+                }
+            } catch (err) {
+                alert('Connection error: ' + err.message);
+            }
+        }
+    </script>
+</body>
+
+</html>

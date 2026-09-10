@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic QR Display — School Teacher Attendance System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/qrcode.min.js') }}"></script>
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">ST</div>
+                <div class="brand-title">Attendance</div>
+            </div>
+            <ul class="nav-list">
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link">School Settings</a></li>
+            </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
+                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary"
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title">Dynamic QR Code Scanner Terminal</h1>
+                    <p class="page-subtitle">Display dynamic 60-second QR codes for teacher mobile app scanning</p>
+                </div>
+            </div>
+
+            <div class="qr-container">
+                <div style="display: flex; gap: 1rem; margin-bottom: 1.5rem;">
+                    <button id="mode-in-btn" class="btn btn-primary" style="padding: 0.6rem 1.5rem;">CHECK-IN MODE
+                        (IN)</button>
+                    <button id="mode-out-btn" class="btn btn-secondary" style="padding: 0.6rem 1.5rem;">CHECK-OUT MODE
+                        (OUT)</button>
+                </div>
+
+                <h2 id="qr-mode-title"
+                    style="font-size: 1.25rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--accent-primary);">
+                    CHECK-IN QR CODE</h2>
+                <p style="color: var(--text-muted); font-size: 0.9rem;">Teachers scan this code using the School Teacher
+                    mobile app</p>
+
+                <div class="qr-box" id="qr-box">
+                    <!-- Canvas rendered dynamically by qr.js -->
+                </div>
+
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
+                    <div class="timer-badge">
+                        <span id="timer-text">Refreshes in 60s</span>
+                    </div>
+                    <span id="token-display"
+                        style="font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">Token:
+                        Generating...</span>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/qr.js') }}"></script>
+</body>
+
+</html>

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>School Settings — School Teacher Attendance System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+    <div class="app-container">
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">ST</div>
+                <div class="brand-title">Attendance</div>
+            </div>
+            <ul class="nav-list">
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link active">School Settings</a></li>
+            </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
+                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary"
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+            </div>
+        </aside>
+
+        <main class="main-content">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title">School Timing & Attendance Settings</h1>
+                    <p class="page-subtitle">Configure operational hours, threshold rules, and timezone parameters</p>
+                </div>
+            </div>
+
+            <div class="stat-card" style="max-width: 600px;">
+                <h2 style="font-size: 1.1rem; font-weight: 700; margin-bottom: 1rem;">Active Attendance Configuration
+                </h2>
+                <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+                    <div
+                        style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">
+                        <span style="color: var(--text-muted);">Early IN Threshold:</span>
+                        <strong>08:50:00</strong>
+                    </div>
+                    <div
+                        style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">
+                        <span style="color: var(--text-muted);">School Start Time:</span>
+                        <strong>09:00:00</strong>
+                    </div>
+                    <div
+                        style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">
+                        <span style="color: var(--text-muted);">Late IN Threshold:</span>
+                        <strong>09:10:00</strong>
+                    </div>
+                    <div
+                        style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">
+                        <span style="color: var(--text-muted);">Early OUT Threshold:</span>
+                        <strong>15:50:00</strong>
+                    </div>
+                    <div
+                        style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">
+                        <span style="color: var(--text-muted);">School End Time:</span>
+                        <strong>16:00:00</strong>
+                    </div>
+                    <div style="display: flex; justify-content: space-between;">
+                        <span style="color: var(--text-muted);">School Timezone:</span>
+                        <strong>Asia/Kolkata (IST)</strong>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+</body>
+
+</html>

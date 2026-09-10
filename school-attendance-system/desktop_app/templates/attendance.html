@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Attendance Logs — School Teacher Attendance System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+    <div class="app-container">
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">ST</div>
+                <div class="brand-title">Attendance</div>
+            </div>
+            <ul class="nav-list">
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link">School Settings</a></li>
+            </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
+                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary"
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+            </div>
+        </aside>
+        <main class="main-content">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title">Live Attendance Logs</h1>
+                    <p class="page-subtitle">Real-time teacher check-in and check-out records</p>
+                </div>
+            </div>
+            <div class="table-card">
+                <table class="custom-table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Teacher Code</th>
+                            <th>Name</th>
+                            <th>IN Time</th>
+                            <th>IN Status</th>
+                            <th>OUT Time</th>
+                            <th>OUT Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% if records %}
+                        {% for rec in records %}
+                        <tr>
+                            <td>{{ rec.attendance_date }}</td>
+                            <td><strong>{{ rec.teacher_code }}</strong></td>
+                            <td>{{ rec.teacher_name }}</td>
+                            <td>{{ rec.in_time or '—' }}</td>
+                            <td><span
+                                    class="badge badge-{{ 'success' if rec.in_status == 'ON_TIME' else 'warning' }}">{{
+                                    rec.in_status or '—' }}</span></td>
+                            <td>{{ rec.out_time or '—' }}</td>
+                            <td><span
+                                    class="badge badge-{{ 'success' if rec.out_status == 'ON_TIME_OUT' else 'warning' }}">{{
+                                    rec.out_status or '—' }}</span></td>
+                        </tr>
+                        {% endfor %}
+                        {% else %}
+                        <tr>
+                            <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 2rem;">No
+                                records logged today.</td>
+                        </tr>
+                        {% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </main>
+    </div>
+</body>
+
+</html>
