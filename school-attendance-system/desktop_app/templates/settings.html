@@ -4,8 +4,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>School Settings — School Teacher Attendance System</title>
+    <title>School Settings &mdash; School Teacher Attendance System</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
 </head>
 
 <body>
@@ -13,26 +14,39 @@
         <aside class="sidebar">
             <div class="brand">
                 <div class="brand-icon">ST</div>
-                <div class="brand-title">Attendance</div>
+                <div class="brand-title">IndicPro Portal</div>
             </div>
             <ul class="nav-list">
+                {% if is_super_admin %}
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/schools" class="nav-link">School Management</a></li>
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link active">System Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+                {% elif user and user.role == 'QR_OPERATOR' %}
+                <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
+                {% else %}
                 <li><a href="/" class="nav-link">Dashboard</a></li>
                 <li><a href="/qr" class="nav-link">QR Code Display</a></li>
                 <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
                 <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
                 <li><a href="/settings" class="nav-link active">School Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+                {% endif %}
             </ul>
             <div class="user-footer">
                 <div class="user-info">
                     <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
-                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
+                    <span class="user-role">{{ user.role if user else 'ADMIN' }}</span>
                 </div>
                 <a href="/logout" class="btn btn-secondary"
                     style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
             </div>
         </aside>
 
-        <main class="main-content">
+        <main class="main-content" style="overflow-y: auto;">
             <div class="header-bar">
                 <div>
                     <h1 class="page-title">School Timing & Attendance Settings</h1>
@@ -40,43 +54,176 @@
                 </div>
             </div>
 
-            <div class="stat-card" style="max-width: 600px;">
+            <div class="stat-card" style="max-width: 600px; margin-bottom: 2rem;">
                 <h2 style="font-size: 1.1rem; font-weight: 700; margin-bottom: 1rem;">Active Attendance Configuration
                 </h2>
-                <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-                    <div
-                        style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">
-                        <span style="color: var(--text-muted);">Early IN Threshold:</span>
-                        <strong>08:50:00</strong>
+
+                <div style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center;">
+                    <label>Setting Type:</label>
+                    <select id="setting_type" class="mf-input"
+                        style="width: 250px; padding: 0.4rem; border-radius: 4px;" onchange="handleSettingTypeChange()">
+                        <option value="school">School Default Time</option>
+                        <option value="custom">Custom Teacher Time</option>
+                    </select>
+                </div>
+
+                <div id="teacher_select_group"
+                    style="margin-bottom: 1rem; display: none; justify-content: space-between; align-items: center;">
+                    <label>Select Teacher:</label>
+                    <select id="teacher_id" class="mf-input" style="width: 250px; padding: 0.4rem; border-radius: 4px;"
+                        onchange="loadCurrentSettings()">
+                        {% for t in teachers %}
+                        <option value="{{ t.id }}">{{ t.name }} ({{ t.teacher_code }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <form id="settings-form">
+                    <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <label>Early IN Threshold:</label>
+                            <input type="time" step="1" id="early_in_before" required>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <label>School Start Time:</label>
+                            <input type="time" step="1" id="school_start_time" required>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <label>Late IN Threshold:</label>
+                            <input type="time" step="1" id="late_after" required>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <label>Early OUT Threshold:</label>
+                            <input type="time" step="1" id="early_out_before" required>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <label>School End Time:</label>
+                            <input type="time" step="1" id="school_end_time" required>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <label>School Timezone:</label>
+                            <input type="text" id="timezone" required>
+                        </div>
+
+                        <div id="auto-finalize-section"
+                            style="display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #dee2e6;">
+                            <h3 style="font-size: 1.05rem; font-weight: 600; margin-bottom: 0.25rem;">Automatic Teacher
+                                Absence Finalization</h3>
+                            <p style="font-size: 0.85rem; color: #666; margin-bottom: 0.5rem;">Automatically mark active
+                                teachers without an IN record as ABSENT on normal working days (Mon-Sat, based on
+                                timezone). This will only trigger at or after the configured cutoff time.</p>
+
+                            <div style="display: flex; justify-content: space-between; align-items: center;">
+                                <label>Enable Automatic Finalization:</label>
+                                <input type="checkbox" id="auto_absent_enabled" style="width: 20px; height: 20px;">
+                            </div>
+                            <div style="display: flex; justify-content: space-between; align-items: center;">
+                                <label>Finalization Cutoff Time:</label>
+                                <input type="time" step="1" id="auto_absent_cutoff_time">
+                            </div>
+                        </div>
+
+                        <div id="working-days-section"
+                            style="display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #dee2e6;">
+                            <h3 style="font-size: 1.05rem; font-weight: 600; margin-bottom: 0.25rem;">Working Days
+                                Configuration</h3>
+                            <p style="font-size: 0.85rem; color: #666; margin-bottom: 0.5rem;">Configure which days are
+                                treated as working days globally for this school.</p>
+
+                            <div style="display: flex; justify-content: space-between; align-items: center;">
+                                <label>Sunday is Working Day (Disable Weekly Off):</label>
+                                <input type="checkbox" id="sunday_working" style="width: 20px; height: 20px;">
+                            </div>
+                        </div>
+
+                        <div
+                            style="text-align: right; margin-top: 1rem; display: flex; justify-content: space-between; align-items: center;">
+                            <button type="button" id="reset-settings-btn" class="btn btn-secondary"
+                                style="display: none; padding: 0.4rem 0.75rem; font-size: 0.8rem;"
+                                onclick="resetTeacherTiming()">Reset to Default</button>
+                            <button type="submit" id="save-settings-btn" class="btn btn-primary"
+                                style="margin-left: auto;">Save Changes</button>
+                        </div>
                     </div>
-                    <div
-                        style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">
-                        <span style="color: var(--text-muted);">School Start Time:</span>
-                        <strong>09:00:00</strong>
+                </form>
+
+                <div id="manual-finalize-section"
+                    style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid #dee2e6;">
+                    <h3 style="font-size: 1.05rem; font-weight: 600; margin-bottom: 0.5rem;">Manual Absence Finalization
+                    </h3>
+                    <p style="font-size: 0.85rem; color: #666; margin-bottom: 0.75rem;">Manually trigger the absence
+                        check for the current date. Validates the same rules (cutoff time, working days).</p>
+                    <button type="button" class="btn btn-secondary" onclick="triggerAutoFinalize()"
+                        id="trigger-finalize-btn" style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Trigger Absence
+                        Check</button>
+                    <div id="finalize-result"
+                        style="font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem; border-radius: 4px; display: none;">
                     </div>
-                    <div
-                        style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">
-                        <span style="color: var(--text-muted);">Late IN Threshold:</span>
-                        <strong>09:10:00</strong>
-                    </div>
-                    <div
-                        style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">
-                        <span style="color: var(--text-muted);">Early OUT Threshold:</span>
-                        <strong>15:50:00</strong>
-                    </div>
-                    <div
-                        style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">
-                        <span style="color: var(--text-muted);">School End Time:</span>
-                        <strong>16:00:00</strong>
-                    </div>
-                    <div style="display: flex; justify-content: space-between;">
-                        <span style="color: var(--text-muted);">School Timezone:</span>
-                        <strong>Asia/Kolkata (IST)</strong>
+                </div>
+
+                <div id="special-attendance-section"
+                    style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid #dee2e6;">
+                    <h3 style="font-size: 1.05rem; font-weight: 600; margin-bottom: 0.5rem;">Mark Special Attendance
+                        (SP)</h3>
+                    <p style="font-size: 0.85rem; color: #666; margin-bottom: 0.75rem;">Manually mark a teacher with
+                        Special Attendance for a specific date (e.g. Sunday Duty, Offsite Duty).</p>
+
+                    <form id="special-attendance-form"
+                        style="display: flex; flex-direction: column; gap: 0.75rem; max-width: 400px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <label>Teacher:</label>
+                            <select id="sp_teacher_id" required>
+                                <option value="">Select a Teacher...</option>
+                                {% for teacher in teachers %}
+                                <option value="{{ teacher.id }}">{{ teacher.name }} ({{ teacher.teacher_code }})
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <label>Date:</label>
+                            <input type="date" id="sp_attendance_date" required>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <label>Reason/Remarks:</label>
+                            <input type="text" id="sp_reason" placeholder="e.g. Sunday Exam Duty" required>
+                        </div>
+                        <div style="text-align: right; margin-top: 0.5rem;">
+                            <button type="button" class="btn btn-primary" onclick="markSpecialAttendance()"
+                                id="mark-sp-btn" style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Save Special
+                                Attendance</button>
+                        </div>
+                    </form>
+                    <div id="sp-result"
+                        style="font-size: 0.85rem; margin-top: 0.75rem; padding: 0.5rem; border-radius: 4px; display: none;">
                     </div>
                 </div>
             </div>
+
+            <!-- Timing History Section -->
+            <div class="stat-card" style="max-width: 900px;">
+                <h2 style="font-size: 1.1rem; font-weight: 700; margin-bottom: 1rem;">Timing Change History</h2>
+                <div class="table-responsive">
+                    <table class="table" style="width: 100%;">
+                        <thead>
+                            <tr>
+                                <th>Date & Time</th>
+                                <th>Setting Type</th>
+                                <th>Action</th>
+                                <th>Changes</th>
+                                <th>Changed By</th>
+                            </tr>
+                        </thead>
+                        <tbody id="history-tbody">
+                            <!-- Populated via JS -->
+                        </tbody>
+                    </table>
+                </div>
+                <div id="history-pagination" style="margin-top: 1rem; text-align: right;"></div>
+            </div>
         </main>
     </div>
+    <script src="{{ url_for('static', filename='js/settings.js') }}"></script>
 </body>
 
 </html>

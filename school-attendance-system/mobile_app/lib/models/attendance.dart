@@ -5,6 +5,7 @@ class AttendanceRecord {
   final String? outTime;
   final String? inStatus;
   final String? outStatus;
+  final String? reason;
 
   AttendanceRecord({
     this.id,
@@ -13,6 +14,7 @@ class AttendanceRecord {
     this.outTime,
     this.inStatus,
     this.outStatus,
+    this.reason,
   });
 
   factory AttendanceRecord.fromJson(Map<String, dynamic> json) {
@@ -23,6 +25,7 @@ class AttendanceRecord {
       outTime: json['out_time']?.toString(),
       inStatus: json['in_status']?.toString(),
       outStatus: json['out_status']?.toString(),
+      reason: json['reason']?.toString(),
     );
   }
 
@@ -34,6 +37,7 @@ class AttendanceRecord {
       'out_time': outTime,
       'in_status': inStatus,
       'out_status': outStatus,
+      'reason': reason,
     };
   }
 

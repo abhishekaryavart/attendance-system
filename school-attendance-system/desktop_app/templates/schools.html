@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>School Management — IndicPro Platform Console</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <style>
+        .school-card-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+            gap: 1.5rem;
+            margin-top: 1.5rem;
+        }
+
+        .school-card {
+            background-color: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: var(--shadow);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 1rem;
+        }
+
+        .school-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+
+        .school-code {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: var(--accent-primary);
+            letter-spacing: 0.5px;
+        }
+
+        .school-name {
+            font-size: 1.2rem;
+            font-weight: 700;
+            margin-top: 0.25rem;
+        }
+
+        .school-details {
+            font-size: 0.9rem;
+            color: var(--text-muted);
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+        }
+
+        .school-actions {
+            display: flex;
+            gap: 0.5rem;
+            margin-top: 0.5rem;
+            border-top: 1px solid var(--border-color);
+            padding-top: 1rem;
+        }
+
+        .filter-bar {
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+            margin-bottom: 1.5rem;
+        }
+
+        .detail-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            background: rgba(15, 23, 42, .72);
+            align-items: center;
+            justify-content: center;
+        }
+
+        .detail-modal__content {
+            width: min(620px, 92vw);
+            max-height: 82vh;
+            overflow: auto;
+            background: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 1.5rem;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">SA</div>
+                <div class="brand-title">Super Admin</div>
+            </div>
+            <ul class="nav-list">
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/schools" class="nav-link active">School Management</a></li>
+                <li><a href="/notifications" class="nav-link">Notifications</a></li>
+                <li><a href="/audit" class="nav-link">🛡 Audit</a></li>
+                <li><a href="/settings" class="nav-link">System Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+            </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Super Admin' }}</span>
+                    <span class="user-role">PLATFORM SUPER ADMIN</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary"
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title">School Management</h1>
+                    <p class="page-subtitle">Inspect registered tenant schools and manage lifecycle statuses (Approval,
+                        Deactivation, Reactivation)</p>
+                </div>
+            </div>
+
+            {% if error %}
+            <div
+                style="background-color: rgba(239, 68, 68, 0.15); border: 1px solid var(--danger); color: var(--danger); padding: 1rem; border-radius: 8px; margin-bottom: 1.5rem;">
+                {{ error }}
+            </div>
+            {% endif %}
+
+            <!-- Filter Controls -->
+            <div class="filter-bar">
+                <span style="font-weight: 600; color: var(--text-muted);">Filter Status:</span>
+                <a href="/schools" class="btn {{ 'btn-primary' if not current_status_filter else 'btn-secondary' }}"
+                    style="padding: 0.4rem 1rem; font-size: 0.85rem;">All Schools</a>
+                <a href="/schools?status=ACTIVE"
+                    class="btn {{ 'btn-primary' if current_status_filter == 'ACTIVE' else 'btn-secondary' }}"
+                    style="padding: 0.4rem 1rem; font-size: 0.85rem;">ACTIVE Only</a>
+                <a href="/schools?status=INACTIVE"
+                    class="btn {{ 'btn-primary' if current_status_filter == 'INACTIVE' else 'btn-secondary' }}"
+                    style="padding: 0.4rem 1rem; font-size: 0.85rem;">Pending Approval</a>
+                <a href="/schools?status=REJECTED"
+                    class="btn {{ 'btn-primary' if current_status_filter == 'REJECTED' else 'btn-secondary' }}"
+                    style="padding: 0.4rem 1rem; font-size: 0.85rem;">Rejected</a>
+                <a href="/schools?status=DEACTIVATED"
+                    class="btn {{ 'btn-primary' if current_status_filter == 'DEACTIVATED' else 'btn-secondary' }}"
+                    style="padding: 0.4rem 1rem; font-size: 0.85rem;">Deactivated</a>
+            </div>
+
+            <!-- Schools Grid -->
+            <div class="school-card-grid">
+                {% if schools %}
+                {% for s in schools %}
+                <div class="school-card" id="school-card-{{ s.id }}">
+                    <div>
+                        <div class="school-header">
+                            <div>
+                                <span class="school-code">{{ s.school_code }}</span>
+                                <h3 class="school-name">{{ s.school_name }}</h3>
+                            </div>
+                            <span
+                                class="badge {{ 'badge-success' if s.status == 'ACTIVE' else ('badge-danger' if s.status in ['REJECTED', 'DEACTIVATED'] else 'badge-warning') }}"
+                                id="status-badge-{{ s.id }}">
+                                {{ 'Pending Approval' if s.status == 'INACTIVE' else s.status }}
+                            </span>
+                        </div>
+
+                        <div class="school-details" style="margin-top: 1rem;">
+                            <div><strong>Principal / School Head:</strong> {{ s.contact_person_name or 'N/A' }}</div>
+                            <div><strong>Email:</strong> {{ s.official_email or 'N/A' }}</div>
+                            <div><strong>Contact Number:</strong> {{ s.official_phone or 'N/A' }}</div>
+                            <div><strong>Location:</strong> {{ s.city or 'N/A' }}, {{ s.state or 'N/A' }} ({{ s.pincode
+                                or 'N/A' }})</div>
+                            <div><strong>Registration Date:</strong> {{ s.created_at or 'N/A' }}</div>
+                            <div><strong>Teacher Admin Username:</strong> {{ s.teacher_admin_username or 'N/A' }}</div>
+                            {% if s.deactivation_reason %}
+                            <div style="color: var(--warning); margin-top: 0.5rem; font-size: 0.85rem;">
+                                <strong>Deactivation Reason:</strong> {{ s.deactivation_reason }}
+                            </div>
+                            {% endif %}
+
+                            <div class="school-teachers"
+                                style="margin-top: 1rem; border-top: 1px solid var(--border-color); padding-top: 0.75rem;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;"
+                                    onclick="toggleTeachers('{{ s.id }}')">
+                                    <strong id="teachers-count-{{ s.id }}">Teachers</strong>
+                                    <span id="teachers-icon-{{ s.id }}"
+                                        style="font-size: 0.8rem; color: var(--text-muted);">▼</span>
+                                </div>
+                                <div id="teachers-list-{{ s.id }}"
+                                    style="display: none; margin-top: 0.75rem; font-size: 0.85rem; color: var(--text-muted);">
+                                    Loading teachers...
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="school-actions" id="actions-{{ s.id }}" style="flex-wrap: wrap;">
+                        <button onclick="viewSchoolDetails('{{ s.id }}')" class="btn btn-secondary"
+                            style="flex: 1 1 45%; padding: 0.5rem; font-size: 0.85rem;">View Details</button>
+                        <button
+                            onclick="showResetPasswordModal('{{ s.id }}', '{{ s.school_name | replace("'", "") }}', '{{ s.teacher_admin_username | replace("'", "") }}')"
+                            class="btn btn-secondary" style="flex: 1 1 45%; padding: 0.5rem; font-size: 0.85rem;">Reset
+                            Admin Password</button>
+                        {% if s.status == 'INACTIVE' %}
+                        <button onclick="approveSchool('{{ s.id }}')" class="btn btn-primary"
+                            style="flex: 1 1 45%; padding: 0.5rem; font-size: 0.85rem;">Approve &amp; Activate</button>
+                        <button onclick="rejectSchool('{{ s.id }}')" class="btn btn-danger"
+                            style="flex: 1 1 45%; padding: 0.5rem; font-size: 0.85rem;">Reject</button>
+                        {% elif s.status == 'ACTIVE' %}
+                        <button onclick="deactivateSchool('{{ s.id }}')" class="btn btn-danger"
+                            style="flex: 1 1 45%; padding: 0.5rem; font-size: 0.85rem;">Deactivate</button>
+                        {% elif s.status == 'DEACTIVATED' %}
+                        <button onclick="reactivateSchool('{{ s.id }}')" class="btn btn-primary"
+                            style="flex: 1 1 45%; padding: 0.5rem; font-size: 0.85rem;">Reactivate</button>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
+                {% else %}
+                <div class="table-card"
+                    style="grid-column: 1 / -1; padding: 3rem; text-align: center; color: var(--text-muted);">
+                    No schools found matching the selected criteria.
+                </div>
+                {% endif %}
+            </div>
+        </main>
+    </div>
+
+    <div id="schoolDetailsModal" class="detail-modal" role="dialog" aria-modal="true"
+        aria-labelledby="schoolDetailsTitle">
+        <div class="detail-modal__content">
+            <div style="display: flex; justify-content: space-between; gap: 1rem; align-items: center;">
+                <h2 id="schoolDetailsTitle" style="margin: 0;">School Details</h2>
+                <button class="btn btn-secondary" onclick="closeSchoolDetails()">Close</button>
+            </div>
+            <div id="schoolDetailsBody" class="school-details" style="margin-top: 1.25rem;"></div>
+        </div>
+    </div>
+
+    <div id="resetPasswordModal" class="detail-modal" role="dialog" aria-modal="true"
+        aria-labelledby="resetPasswordTitle">
+        <div class="detail-modal__content" style="max-width: 400px;">
+            <div
+                style="display: flex; justify-content: space-between; gap: 1rem; align-items: center; margin-bottom: 1rem;">
+                <h2 id="resetPasswordTitle" style="margin: 0; font-size: 1.2rem;">Reset Teacher Admin Password</h2>
+                <button class="btn btn-secondary" onclick="closeResetPasswordModal()"
+                    style="padding: 0.25rem 0.5rem;">Close</button>
+            </div>
+
+            <div style="margin-bottom: 1.25rem; font-size: 0.9rem; color: var(--text-dark);">
+                <div style="margin-bottom: 0.25rem;"><strong>School:</strong> <span id="rp-school-name"></span></div>
+                <div><strong>Teacher Admin:</strong> <span id="rp-teacher-admin"></span></div>
+            </div>
+
+            <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem;">Are you sure you want to reset
+                this Teacher Admin password?</p>
+
+            <form id="resetPasswordForm" onsubmit="submitResetPassword(event)">
+                <input type="hidden" id="rp-school-id">
+                <div style="margin-bottom: 1rem;">
+                    <label style="font-size: 0.85rem; font-weight: 600; display: block; margin-bottom: 0.25rem;">New
+                        Password</label>
+                    <input type="password" id="rp-new-password" required minlength="6"
+                        style="width: 100%; padding: 0.5rem; border: 1px solid var(--border-color); border-radius: 4px;">
+                </div>
+                <div style="margin-bottom: 1.25rem;">
+                    <label style="font-size: 0.85rem; font-weight: 600; display: block; margin-bottom: 0.25rem;">Confirm
+                        New Password</label>
+                    <input type="password" id="rp-confirm-password" required minlength="6"
+                        style="width: 100%; padding: 0.5rem; border: 1px solid var(--border-color); border-radius: 4px;">
+                </div>
+                <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
+                    <button type="button" class="btn btn-secondary" onclick="closeResetPasswordModal()">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="rp-submit-btn">Reset Password</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        async function approveSchool(schoolId) {
+            if (!confirm("Are you sure you want to approve this school tenant?")) return;
+            try {
+                const res = await fetch(`/api/desktop/schools/${schoolId}/approve`, { method: 'POST' });
+                const data = await res.json();
+                if (res.ok) {
+                    alert(data.message || "School approved successfully!");
+                    window.location.reload();
+                } else {
+                    alert("Error: " + (data.message || data.error));
+                }
+            } catch (err) {
+                alert("Failed to communicate with server: " + err.message);
+            }
+        }
+
+        async function rejectSchool(schoolId) {
+            const reason = prompt("Enter rejection reason (optional):", "Registration rejected by SUPER_ADMIN");
+            if (reason === null) return;
+            try {
+                const res = await fetch(`/api/desktop/schools/${schoolId}/reject`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason })
+                });
+                const data = await res.json();
+                if (res.ok) { alert(data.message || "School rejected successfully!"); window.location.reload(); }
+                else alert("Error: " + (data.message || data.error));
+            } catch (err) { alert("Failed to communicate with server: " + err.message); }
+        }
+
+        function value(value) {
+            const node = document.createElement('span');
+            node.textContent = value || 'N/A';
+            return node.innerHTML;
+        }
+
+        async function toggleTeachers(schoolId) {
+            const listDiv = document.getElementById(`teachers-list-${schoolId}`);
+            const iconSpan = document.getElementById(`teachers-icon-${schoolId}`);
+            const countStrong = document.getElementById(`teachers-count-${schoolId}`);
+
+            if (listDiv.style.display === 'none') {
+                listDiv.style.display = 'block';
+                iconSpan.textContent = '▲';
+
+                if (listDiv.textContent.includes('Loading') || listDiv.textContent.trim() === '') {
+                    listDiv.textContent = 'Loading teachers...';
+                    try {
+                        const res = await fetch(`/api/desktop/schools/${schoolId}/teachers`);
+                        const data = await res.json();
+                        if (res.ok) {
+                            const teachers = data.data || [];
+                            countStrong.textContent = `Teachers (${teachers.length})`;
+                            if (teachers.length === 0) {
+                                listDiv.textContent = 'No teachers registered for this school.';
+                                return;
+                            }
+                            listDiv.innerHTML = teachers.map((t, idx) => `
+                                <div style="margin-bottom: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px dashed var(--border-color); color: var(--text-dark);">
+                                    <strong style="font-size: 0.95rem;">${idx + 1}. ${value(t.name)}</strong><br>
+                                    ID: ${value(t.teacher_code)} &nbsp;|&nbsp; ${value(t.status).toUpperCase()}<br>
+                                    Mobile: ${value(t.mobile)}
+                                    ${t.department ? `<br>Dept: ${value(t.department)}` : ''}
+                                    ${t.designation ? ` &nbsp;|&nbsp; Desig: ${value(t.designation)}` : ''}
+                                </div>
+                            `).join('');
+                        } else {
+                            listDiv.textContent = 'Error: ' + (data.message || data.error);
+                        }
+                    } catch (err) {
+                        listDiv.textContent = 'Failed to load teachers.';
+                    }
+                }
+            } else {
+                listDiv.style.display = 'none';
+                iconSpan.textContent = '▼';
+            }
+        }
+
+        function showResetPasswordModal(schoolId, schoolName, teacherAdmin) {
+            document.getElementById('rp-school-id').value = schoolId;
+            document.getElementById('rp-school-name').textContent = schoolName;
+            document.getElementById('rp-teacher-admin').textContent = teacherAdmin || 'N/A';
+            document.getElementById('rp-new-password').value = '';
+            document.getElementById('rp-confirm-password').value = '';
+            document.getElementById('resetPasswordModal').style.display = 'flex';
+        }
+
+        function closeResetPasswordModal() {
+            document.getElementById('resetPasswordModal').style.display = 'none';
+        }
+
+        async function submitResetPassword(e) {
+            e.preventDefault();
+            const schoolId = document.getElementById('rp-school-id').value;
+            const newPassword = document.getElementById('rp-new-password').value;
+            const confirmPassword = document.getElementById('rp-confirm-password').value;
+
+            if (newPassword !== confirmPassword) {
+                alert("Passwords do not match.");
+                return;
+            }
+
+            const btn = document.getElementById('rp-submit-btn');
+            btn.disabled = true;
+            btn.textContent = 'Resetting...';
+
+            try {
+                const res = await fetch(`/api/desktop/schools/${schoolId}/reset-admin-password`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ new_password: newPassword })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    alert('Teacher Admin password has been reset successfully.');
+                    closeResetPasswordModal();
+                } else {
+                    alert('Error: ' + (data.message || data.error));
+                }
+            } catch (err) {
+                alert('Communication error: ' + err.message);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Reset Password';
+            }
+        }
+
+        async function viewSchoolDetails(schoolId) {
+            const modal = document.getElementById('schoolDetailsModal');
+            const body = document.getElementById('schoolDetailsBody');
+            body.textContent = 'Loading school details…';
+            modal.style.display = 'flex';
+            try {
+                const res = await fetch(`/api/desktop/schools/${schoolId}`);
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.message || data.error || 'Unable to load details.');
+                const school = data.school;
+                const rows = [
+                    ['School Name', school.school_name], ['School Code', school.school_code],
+                    ['Principal / School Head', school.contact_person_name], ['Contact Number', school.official_phone],
+                    ['Official Email', school.official_email], ['City', school.city], ['State', school.state],
+                    ['Registration Date', school.created_at],
+                    ['Current Status', school.status === 'INACTIVE' ? 'Pending Approval' : school.status],
+                    ['Teacher Admin Username', school.teacher_admin_username]
+                ];
+                body.innerHTML = rows.map(([label, item]) => `<div><strong>${label}:</strong> ${value(item)}</div>`).join('');
+            } catch (err) { body.textContent = 'Error: ' + err.message; }
+        }
+
+        function closeSchoolDetails() { document.getElementById('schoolDetailsModal').style.display = 'none'; }
+
+        async function deactivateSchool(schoolId) {
+            const reason = prompt("Enter deactivation reason (optional):", "Administrative deactivation by SUPER_ADMIN");
+            if (reason === null) return;
+            try {
+                const res = await fetch(`/api/desktop/schools/${schoolId}/deactivate`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ reason: reason })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    alert(data.message || "School deactivated successfully!");
+                    window.location.reload();
+                } else {
+                    alert("Error: " + (data.message || data.error));
+                }
+            } catch (err) {
+                alert("Failed to communicate with server: " + err.message);
+            }
+        }
+
+        async function reactivateSchool(schoolId) {
+            if (!confirm("Are you sure you want to reactivate this school tenant?")) return;
+            try {
+                const res = await fetch(`/api/desktop/schools/${schoolId}/reactivate`, { method: 'POST' });
+                const data = await res.json();
+                if (res.ok) {
+                    alert(data.message || "School reactivated successfully!");
+                    window.location.reload();
+                } else {
+                    alert("Error: " + (data.message || data.error));
+                }
+            } catch (err) {
+                alert("Failed to communicate with server: " + err.message);
+            }
+        }
+    </script>
+</body>
+
+</html>

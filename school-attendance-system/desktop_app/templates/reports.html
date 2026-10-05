@@ -4,8 +4,230 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Attendance Reports — School Teacher Attendance System</title>
+    <title>Attendance Reports Dashboard — IndicPro</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/chart.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+    <style>
+        /* Report Dashboard Specific Overrides */
+        body {
+            background-color: #f1f5f9;
+        }
+
+        .sidebar {
+            background-color: #ffffff !important;
+            /* White sidebar */
+            color: #1e3a8a;
+            border-right: 1px solid #e2e8f0;
+        }
+
+        .sidebar .brand-title,
+        .sidebar .nav-link,
+        .sidebar .user-name {
+            color: #1e3a8a;
+        }
+
+        .sidebar .nav-link:hover,
+        .sidebar .nav-link.active {
+            background-color: #fef08a !important;
+            /* Yellow highlight */
+            color: #1d4ed8 !important;
+            /* Blue text */
+        }
+
+        .sidebar .user-role {
+            color: #3b82f6;
+        }
+
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 1rem;
+            margin-bottom: 2rem;
+        }
+
+        .kpi-card {
+            background: #ffffff;
+            border-radius: 10px;
+            padding: 1.2rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+            border: 1px solid #e2e8f0;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            transition: transform 0.2s ease;
+        }
+
+        .kpi-card:hover {
+            transform: translateY(-2px);
+        }
+
+        .kpi-title {
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            font-weight: 600;
+            color: #64748b;
+        }
+
+        .kpi-value {
+            font-size: 1.8rem;
+            font-weight: 700;
+            color: #0f172a;
+        }
+
+        .charts-row {
+            display: grid;
+            grid-template-columns: 1fr 2fr;
+            gap: 1.5rem;
+            margin-bottom: 2rem;
+        }
+
+        .chart-card {
+            background: #ffffff;
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+            border: 1px solid #e2e8f0;
+        }
+
+        .chart-card h3 {
+            font-size: 1rem;
+            color: #334155;
+            margin-bottom: 1rem;
+            font-weight: 600;
+        }
+
+        .filter-row {
+            display: flex;
+            gap: 1rem;
+            align-items: flex-end;
+            flex-wrap: wrap;
+            background: #ffffff;
+            padding: 1rem;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+            border: 1px solid #e2e8f0;
+            margin-bottom: 1.5rem;
+        }
+
+        .filter-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.3rem;
+        }
+
+        .filter-group label {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: #475569;
+        }
+
+        .filter-group input,
+        .filter-group select {
+            padding: 0.5rem 0.75rem;
+            border-radius: 6px;
+            border: 1px solid #cbd5e1;
+            font-size: 0.9rem;
+            outline: none;
+            min-width: 150px;
+        }
+
+        .badge {
+            padding: 0.35rem 0.6rem;
+            font-size: 0.75rem;
+            font-weight: 600;
+            border-radius: 6px;
+        }
+
+        .badge-present {
+            background: #dcfce7;
+            color: #166534;
+        }
+
+        .badge-absent {
+            background: #fee2e2;
+            color: #991b1b;
+        }
+
+        .badge-late {
+            background: #fef9c3;
+            color: #854d0e;
+        }
+
+        .badge-special {
+            background: #fef08a;
+            color: #a16207;
+        }
+
+        /* Yellow SP */
+        .badge-missing {
+            background: #ffedd5;
+            color: #9a3412;
+        }
+
+        .badge-early-out {
+            background: #e0e7ff;
+            color: #3730a3;
+        }
+
+        .pagination {
+            display: flex;
+            justify-content: flex-end;
+            align-items: center;
+            gap: 1rem;
+            padding: 1rem 0;
+            font-size: 0.9rem;
+            color: #64748b;
+        }
+
+        .pagination button {
+            padding: 0.4rem 0.8rem;
+            border-radius: 6px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            cursor: pointer;
+            font-weight: 500;
+        }
+
+        .pagination button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .pagination button:not(:disabled):hover {
+            background: #f1f5f9;
+        }
+
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+
+            #print-area,
+            #print-area * {
+                visibility: visible;
+            }
+
+            #print-area {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+            }
+
+            .sidebar,
+            .filter-row,
+            .kpi-grid,
+            .charts-row,
+            .pagination {
+                display: none;
+            }
+        }
+    </style>
 </head>
 
 <body>
@@ -14,22 +236,35 @@
         <aside class="sidebar">
             <div class="brand">
                 <div class="brand-icon">ST</div>
-                <div class="brand-title">Attendance</div>
+                <div class="brand-title">IndicPro Portal</div>
             </div>
             <ul class="nav-list">
+                {% if is_super_admin %}
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/schools" class="nav-link">School Management</a></li>
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link active">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link">System Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+                {% elif user and user.role == 'QR_OPERATOR' %}
+                <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
+                {% else %}
                 <li><a href="/" class="nav-link">Dashboard</a></li>
                 <li><a href="/qr" class="nav-link">QR Code Display</a></li>
                 <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
                 <li><a href="/reports" class="nav-link active">Attendance Reports</a></li>
                 <li><a href="/settings" class="nav-link">School Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+                {% endif %}
             </ul>
             <div class="user-footer">
                 <div class="user-info">
                     <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
-                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
+                    <span class="user-role">{{ user.role if user else 'ADMIN' }}</span>
                 </div>
                 <a href="/logout" class="btn btn-secondary"
-                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem; background: #1e3a8a; color: white; border: none;">Logout</a>
             </div>
         </aside>
 
@@ -37,55 +272,598 @@
         <main class="main-content">
             <div class="header-bar">
                 <div>
-                    <h1 class="page-title">Attendance Reports & Logs</h1>
-                    <p class="page-subtitle">Generate and inspect daily and monthly teacher logs</p>
+                    <h1 class="page-title" style="color: #0f172a;">Attendance Reports Dashboard</h1>
+                    <p class="page-subtitle">Interactive analytics, trends, and daily logs.</p>
                 </div>
             </div>
 
-            <div class="table-card">
-                <div style="padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--border-color);">
-                    <h2 style="font-size: 1.1rem; font-weight: 700;">Daily Summary Logs</h2>
+            <!-- Filters -->
+            <div class="filter-row">
+                <div class="filter-group">
+                    <label>Start Date</label>
+                    <input type="date" id="start_date">
                 </div>
-                <table class="custom-table">
+                <div class="filter-group">
+                    <label>End Date</label>
+                    <input type="date" id="end_date">
+                </div>
+                <div class="filter-group">
+                    <label>Teacher Filter</label>
+                    <input type="text" id="teacher_search" placeholder="Name or Code...">
+                </div>
+                <div class="filter-group">
+                    <label>Status Filter</label>
+                    <select id="status_filter">
+                        <option value="ALL">All Statuses</option>
+                        <option value="PRESENT">Present (Any)</option>
+                        <option value="ABSENT">Absent</option>
+                        <option value="SP">Special (SP)</option>
+                        <option value="LATE_IN">Late In</option>
+                        <option value="EARLY_OUT">Early Out</option>
+                        <option value="MISSING_OUT">Missing Out</option>
+                    </select>
+                </div>
+                <div style="display: flex; gap: 0.5rem; margin-left: auto;">
+                    <button class="btn btn-primary" onclick="fetchReport()">Search</button>
+                    <button class="btn btn-secondary" onclick="resetFilters()">Reset</button>
+                    <button class="btn btn-secondary" onclick="exportExcel()">Excel</button>
+                    <button class="btn btn-secondary" onclick="exportPDF()">PDF</button>
+                </div>
+            </div>
+
+            <!-- KPI Cards -->
+            <div class="kpi-grid">
+                <div class="kpi-card"><span class="kpi-title">Total Records</span><span class="kpi-value"
+                        id="kpi-total">0</span></div>
+                <div class="kpi-card"><span class="kpi-title">Present (All)</span><span class="kpi-value"
+                        id="kpi-present" style="color:#16a34a">0</span></div>
+                <div class="kpi-card"><span class="kpi-title">Strictly Absent</span><span class="kpi-value"
+                        id="kpi-absent" style="color:#dc2626">0</span></div>
+                <div class="kpi-card"><span class="kpi-title">Special (SP)</span><span class="kpi-value"
+                        id="kpi-special" style="color:#ca8a04">0</span></div>
+                <div class="kpi-card"><span class="kpi-title">Late Trends</span><span class="kpi-value" id="kpi-late"
+                        style="color:#ea580c">0</span></div>
+                <div class="kpi-card"><span class="kpi-title">Missing Out</span><span class="kpi-value" id="kpi-missing"
+                        style="color:#c2410c">0</span></div>
+            </div>
+
+            <!-- Charts Row -->
+            <div class="charts-row">
+                <div class="chart-card">
+                    <h3>Distribution Summary</h3>
+                    <div style="position: relative; height: 220px;">
+                        <canvas id="pieChart"></canvas>
+                    </div>
+                </div>
+                <div class="chart-card">
+                    <h3>Daily Attendance Trend</h3>
+                    <div style="position: relative; height: 220px;">
+                        <canvas id="barChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Data Table -->
+            <div class="chart-card" id="print-area">
+                <h3 style="margin-bottom: 0.5rem;">Detailed Attendance Logs</h3>
+                <table class="custom-table" style="width: 100%;">
                     <thead>
                         <tr>
-                            <th>Date</th>
+                            <th>#</th>
+                            <th>Date (DD/MM/YY)</th>
                             <th>Teacher Code</th>
                             <th>Name</th>
-                            <th>IN Time</th>
-                            <th>IN Status</th>
-                            <th>OUT Time</th>
-                            <th>OUT Status</th>
+                            <th>IN Details</th>
+                            <th>OUT Details</th>
+                            <th>Remarks</th>
                         </tr>
                     </thead>
-                    <tbody>
-                        {% if reports %}
-                        {% for r in reports %}
+                    <tbody id="report-tbody">
                         <tr>
-                            <td>{{ r.attendance_date }}</td>
-                            <td><strong>{{ r.teacher_code }}</strong></td>
-                            <td>{{ r.teacher_name }}</td>
-                            <td>{{ r.in_time or '—' }}</td>
-                            <td><span
-                                    class="badge badge-{{ 'success' if r.in_status == 'ON_TIME' else ('warning' if r.in_status == 'LATE_IN' else 'danger') }}">{{
-                                    r.in_status or '—' }}</span></td>
-                            <td>{{ r.out_time or '—' }}</td>
-                            <td><span
-                                    class="badge badge-{{ 'success' if r.out_status == 'ON_TIME_OUT' else 'warning' }}">{{
-                                    r.out_status or '—' }}</span></td>
+                            <td colspan="7" style="text-align: center; padding: 2rem;">Please run a search query.</td>
                         </tr>
-                        {% endfor %}
-                        {% else %}
-                        <tr>
-                            <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 2rem;">No
-                                report logs available for current period.</td>
-                        </tr>
-                        {% endif %}
                     </tbody>
                 </table>
+                <div class="pagination">
+                    <span id="page-info">Showing 0-0 of 0</span>
+                    <button id="btn-prev" onclick="changePage(-1)" disabled>Previous</button>
+                    <button id="btn-next" onclick="changePage(1)" disabled>Next</button>
+                </div>
             </div>
         </main>
     </div>
+
+    <script>
+        let allRecords = [];
+        let filteredRecords = [];
+        let currentPage = 1;
+        const pageSize = 20;
+
+        let pieChartInstance = null;
+        let barChartInstance = null;
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const today = new Date();
+            const todayStr = today.toISOString().split('T')[0];
+            document.getElementById('start_date').value = todayStr;
+            document.getElementById('end_date').value = todayStr;
+            fetchReport();
+        });
+
+        function formatDateDDMMYY(dateStr) {
+            if (!dateStr) return '—';
+            // YYYY-MM-DD -> DD/MM/YY
+            const parts = dateStr.split('-');
+            if (parts.length !== 3) return dateStr;
+            return `${parts[2]}/${parts[1]}/${parts[0].slice(2)}`;
+        }
+
+        function formatTimeHM(isoStr) {
+            if (!isoStr) return '—';
+            try {
+                // Assuming backend gives ISO or HH:MM:SS
+                if (isoStr.includes('T')) {
+                    const t = new Date(isoStr);
+                    return t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                }
+                const parts = isoStr.split(':');
+                return `${parts[0]}:${parts[1]}`;
+            } catch (e) {
+                return isoStr;
+            }
+        }
+
+        function resetFilters() {
+            document.getElementById('teacher_search').value = '';
+            document.getElementById('status_filter').value = 'ALL';
+            const todayStr = new Date().toISOString().split('T')[0];
+            document.getElementById('start_date').value = todayStr;
+            document.getElementById('end_date').value = todayStr;
+            fetchReport();
+        }
+
+        async function fetchReport() {
+            const startDate = document.getElementById('start_date').value;
+            const endDate = document.getElementById('end_date').value;
+            const tbody = document.getElementById('report-tbody');
+
+            if (!startDate || !endDate) return alert("Select start and end dates.");
+
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 2rem;">Loading Data...</td></tr>`;
+
+            try {
+                const url = `/api/desktop/reports?start_date=${startDate}&end_date=${endDate}`;
+                const response = await fetch(url);
+                const data = await response.json();
+
+                if (response.ok && data.records) {
+                    allRecords = data.records;
+                    applyLocalFilters();
+                } else {
+                    allRecords = [];
+                    applyLocalFilters();
+                    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #dc2626; padding: 2rem;">${data.message || 'Failed to fetch logs.'}</td></tr>`;
+                }
+            } catch (err) {
+                allRecords = [];
+                applyLocalFilters();
+                tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #dc2626; padding: 2rem;">Error connecting to server.</td></tr>`;
+            }
+        }
+
+        function applyLocalFilters() {
+            const sName = document.getElementById('teacher_search').value.toLowerCase();
+            const sStat = document.getElementById('status_filter').value;
+
+            filteredRecords = allRecords.filter(r => {
+                let textMatch = true;
+                if (sName) {
+                    const searchT = ((r.teacher_name || '') + ' ' + (r.teacher_code || '')).toLowerCase();
+                    textMatch = searchT.includes(sName);
+                }
+
+                let statMatch = true;
+                if (sStat !== 'ALL') {
+                    if (sStat === 'PRESENT') {
+                        statMatch = (r.in_time !== null);
+                    } else if (sStat === 'ABSENT') {
+                        statMatch = (r.in_status === 'ABSENT');
+                    } else if (sStat === 'SP') {
+                        statMatch = (r.in_status === 'SP');
+                    } else if (sStat === 'LATE_IN') {
+                        statMatch = (r.in_status === 'LATE_IN');
+                    } else if (sStat === 'EARLY_OUT') {
+                        statMatch = (r.out_status === 'EARLY_OUT');
+                    } else if (sStat === 'MISSING_OUT') {
+                        statMatch = (r.out_status === 'MISSING_OUT');
+                    }
+                }
+                return textMatch && statMatch;
+            });
+
+            currentPage = 1;
+            updateDashboard();
+        }
+
+        function updateDashboard() {
+            renderTable();
+            renderKPIs();
+            renderCharts();
+        }
+
+        function changePage(delta) {
+            const maxPage = Math.ceil(filteredRecords.length / pageSize) || 1;
+            currentPage += delta;
+            if (currentPage < 1) currentPage = 1;
+            if (currentPage > maxPage) currentPage = maxPage;
+            renderTable();
+        }
+
+        function getBadgeClass(status) {
+            if (!status) return 'badge-absent';
+            switch (status) {
+                case 'ON_TIME':
+                case 'ON_TIME_OUT': return 'badge-present';
+                case 'EARLY_IN': return 'badge-present';
+                case 'LATE_IN': return 'badge-late';
+                case 'LATE_OUT': return 'badge-late';
+                case 'EARLY_OUT': return 'badge-early-out';
+                case 'MISSING_OUT': return 'badge-missing';
+                case 'SP': return 'badge-special';
+                case 'ABSENT': return 'badge-absent';
+                default: return 'badge-absent';
+            }
+        }
+
+        function renderTable() {
+            const tbody = document.getElementById('report-tbody');
+            if (filteredRecords.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #64748b; padding: 2rem;">No matching records found.</td></tr>`;
+                document.getElementById('page-info').textContent = "Showing 0-0 of 0";
+                document.getElementById('btn-prev').disabled = true;
+                document.getElementById('btn-next').disabled = true;
+                return;
+            }
+
+            const startIdx = (currentPage - 1) * pageSize;
+            const endIdx = startIdx + pageSize;
+            const pageData = filteredRecords.slice(startIdx, endIdx);
+
+            const html = pageData.map((r, i) => {
+                const sNumber = startIdx + i + 1;
+                const inBadge = getBadgeClass(r.in_status);
+                const outBadge = getBadgeClass(r.out_status);
+                const reasonStr = r.reason ? `<br><small style="color:#64748b">${r.reason}</small>` : '';
+
+                return `
+                    <tr>
+                        <td style="color:#64748b; font-weight:600;">${sNumber}</td>
+                        <td>${formatDateDDMMYY(r.attendance_date)}</td>
+                        <td><strong>${r.teacher_code || '—'}</strong></td>
+                        <td>${r.teacher_name || '—'}</td>
+                        <td>
+                            ${formatTimeHM(r.in_time)} <br>
+                            <span class="badge ${inBadge}">${r.in_status || '—'}</span>
+                        </td>
+                        <td>
+                            ${formatTimeHM(r.out_time)} <br>
+                            <span class="badge ${outBadge}">${r.out_status || '—'}</span>
+                        </td>
+                        <td>${reasonStr}</td>
+                    </tr>
+                `;
+            }).join('');
+
+            tbody.innerHTML = html;
+
+            const maxPage = Math.ceil(filteredRecords.length / pageSize);
+            document.getElementById('page-info').textContent = `Showing ${startIdx + 1}-${Math.min(endIdx, filteredRecords.length)} of ${filteredRecords.length}`;
+            document.getElementById('btn-prev').disabled = currentPage === 1;
+            document.getElementById('btn-next').disabled = currentPage === maxPage;
+        }
+
+        function renderKPIs() {
+            let present = 0, absent = 0, special = 0, late = 0, missing = 0;
+            filteredRecords.forEach(r => {
+                if (r.in_time) present++;
+                if (r.in_status === 'ABSENT') absent++;
+                if (r.in_status === 'SP') special++;
+                if (r.in_status === 'LATE_IN' || r.out_status === 'EARLY_OUT') late++;
+                if (r.out_status === 'MISSING_OUT') missing++;
+            });
+
+            document.getElementById('kpi-total').textContent = filteredRecords.length;
+            document.getElementById('kpi-present').textContent = present;
+            document.getElementById('kpi-absent').textContent = absent;
+            document.getElementById('kpi-special').textContent = special;
+            document.getElementById('kpi-late').textContent = late;
+            document.getElementById('kpi-missing').textContent = missing;
+        }
+
+        function renderCharts() {
+            const ctxPie = document.getElementById('pieChart').getContext('2d');
+            const ctxBar = document.getElementById('barChart').getContext('2d');
+
+            let st = { Present: 0, Absent: 0, Special: 0, MissingOut: 0 };
+            let trendMap = {}; // date -> { P, A, SP }
+
+            filteredRecords.forEach(r => {
+                // Pie calculations
+                if (r.in_status === 'ABSENT') st.Absent++;
+                else if (r.in_status === 'SP') st.Special++;
+                else if (r.in_time) {
+                    if (r.out_status === 'MISSING_OUT') st.MissingOut++;
+                    else st.Present++;
+                }
+
+                // Trend calculations
+                const d = formatDateDDMMYY(r.attendance_date);
+                if (!trendMap[d]) trendMap[d] = { p: 0, a: 0, sp: 0 };
+                if (r.in_status === 'ABSENT') trendMap[d].a++;
+                else if (r.in_status === 'SP') trendMap[d].sp++;
+                else if (r.in_time) trendMap[d].p++;
+            });
+
+            if (pieChartInstance) pieChartInstance.destroy();
+            pieChartInstance = new Chart(ctxPie, {
+                type: 'doughnut',
+                data: {
+                    labels: ['Present (Valid Out)', 'Absent', 'Special SP', 'Missing Out'],
+                    datasets: [{
+                        data: [st.Present, st.Absent, st.Special, st.MissingOut],
+                        backgroundColor: ['#22c55e', '#ef4444', '#eab308', '#f97316'],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'right' } }
+                }
+            });
+
+            const labels = Object.keys(trendMap).sort();
+            const pData = labels.map(l => trendMap[l].p);
+            const aData = labels.map(l => trendMap[l].a);
+            const spData = labels.map(l => trendMap[l].sp);
+
+            if (barChartInstance) barChartInstance.destroy();
+            barChartInstance = new Chart(ctxBar, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        { label: 'Present', data: pData, backgroundColor: '#3b82f6' },
+                        { label: 'Absent', data: aData, backgroundColor: '#ef4444' },
+                        { label: 'Special', data: spData, backgroundColor: '#eab308' }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: { stacked: true },
+                        y: { stacked: true, beginAtZero: true }
+                    }
+                }
+            });
+        }
+
+        async function fetchSchoolProfile() {
+            try {
+                var res = await fetch('/api/desktop/school-profile');
+                if (res.ok) {
+                    var data = await res.json();
+                    return data.school || {};
+                }
+            } catch (err) {
+                console.error('Failed to fetch school profile', err);
+            }
+            return {};
+        }
+
+        async function exportExcel() {
+            if (filteredRecords.length === 0) return alert("No data available to export.");
+
+            await withExportLoader(async () => {
+                try {
+                    var exportData = filteredRecords.map((r, i) => {
+                        let finalStatus = (r.in_time && !r.out_time) ? 'Present (No Out)' :
+                            (r.in_time && r.out_time) ? 'Present' : (r.in_status || '');
+                        if (r.in_status === 'SP') finalStatus = 'SP';
+                        if (r.in_status === 'ABSENT') finalStatus = 'Absent';
+
+                        return {
+                            'S.No.': i + 1,
+                            'Date': formatDateDDMMYY(r.attendance_date),
+                            'Teacher ID': r.teacher_code || '',
+                            'Teacher Name': r.teacher_name || '',
+                            'IN Time': formatTimeHM(r.in_time) || '',
+                            'IN Status': r.in_status || '',
+                            'OUT Time': formatTimeHM(r.out_time) || '',
+                            'OUT Status': r.out_status || '',
+                            'Final Attendance Status': finalStatus,
+                            'SP Reason': r.reason || '',
+                            'Marked By': r.marked_by_admin ? 'Admin' : 'QR/Self'
+                        };
+                    });
+
+                    var worksheet = window.XLSX.utils.json_to_sheet(exportData);
+                    var workbook = window.XLSX.utils.book_new();
+                    window.XLSX.utils.book_append_sheet(workbook, worksheet, "Attendance Report");
+
+                    const startDateStr = document.getElementById('start_date').value;
+                    const dateStr = startDateStr || new Date().toISOString().split('T')[0];
+
+                    await safeDownloadXLSX(workbook, "IndicPro_Attendance_Report_" + dateStr + ".xlsx");
+                } catch (e) {
+                    console.error(e);
+                    alert("Unable to export Excel report. Please try again.");
+                }
+            }, 'Preparing export…', 'Generating Excel file natively');
+        }
+
+        async function exportPDF() {
+            if (filteredRecords.length === 0) return alert("No data available to export.");
+
+            await withExportLoader(async () => {
+                try {
+                    const school = await fetchSchoolProfile();
+                    const schoolName = school.school_name || 'IndicPro School';
+                    const schoolAddress = school.address || '';
+                    const schoolCity = school.city ? (school.city + (school.state ? ', ' + school.state : '')) : '';
+                    const schoolContact = (school.official_email ? 'Email: ' + school.official_email : '') +
+                        (school.official_phone ? ' | Mobile: ' + school.official_phone : '');
+
+                    const { jsPDF } = window.jspdf;
+                    const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "A4" });
+
+                    const startDateStr = document.getElementById('start_date').value || '-';
+                    const endDateStr = document.getElementById('end_date').value || '-';
+                    const tFilter = document.getElementById('teacher_search').value || 'All Teachers';
+                    let sFilterText = 'All Statuses';
+                    const sf = document.getElementById('status_filter');
+                    if (sf.selectedIndex >= 0) sFilterText = sf.options[sf.selectedIndex].text;
+
+                    var d = new Date();
+                    var dateStrLog = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, '0') + "-" + String(d.getDate()).padStart(2, '0') + " " + String(d.getHours()).padStart(2, '0') + ":" + String(d.getMinutes()).padStart(2, '0');
+
+                    var bodyData = filteredRecords.map(function (r, i) {
+                        let finalStatus = (r.in_time && !r.out_time) ? 'Present (No Out)' :
+                            (r.in_time && r.out_time) ? 'Present' : (r.in_status || '');
+                        if (r.in_status === 'SP') finalStatus = 'SP';
+                        if (r.in_status === 'ABSENT') finalStatus = 'Absent';
+
+                        return [
+                            i + 1,
+                            formatDateDDMMYY(r.attendance_date),
+                            r.teacher_code || '-',
+                            r.teacher_name || '-',
+                            formatTimeHM(r.in_time) || '-',
+                            r.in_status || '-',
+                            formatTimeHM(r.out_time) || '-',
+                            r.out_status || '-',
+                            finalStatus,
+                            r.reason || '-',
+                            r.marked_by_admin ? 'Admin' : 'QR'
+                        ];
+                    });
+
+                    let present = 0, absent = 0, special = 0, late = 0, missing = 0;
+                    filteredRecords.forEach(r => {
+                        if (r.in_time) present++;
+                        if (r.in_status === 'ABSENT') absent++;
+                        if (r.in_status === 'SP') special++;
+                        if (r.in_status === 'LATE_IN' || r.out_status === 'EARLY_OUT') late++;
+                        if (r.out_status === 'MISSING_OUT') missing++;
+                    });
+
+                    doc.autoTable({
+                        startY: 200,
+                        head: [['S.No', 'Date', 'Teacher ID', 'Name', 'IN', 'IN Stat', 'OUT', 'OUT Stat', 'Final', 'SP Reason', 'By']],
+                        body: bodyData,
+                        theme: 'grid',
+                        headStyles: { fillColor: [41, 128, 185], textColor: 255, fontSize: 8 },
+                        bodyStyles: { fontSize: 8 },
+                        alternateRowStyles: { fillColor: [245, 245, 245] },
+                        margin: { top: 200, bottom: 50, left: 30, right: 30 },
+                        didDrawPage: function (data) {
+                            doc.setFontSize(16);
+                            doc.setTextColor(40);
+                            doc.text(schoolName, data.settings.margin.left, 40);
+
+                            doc.setFontSize(10);
+                            doc.setTextColor(100);
+                            var addressLine = schoolAddress + (schoolCity ? ', ' + schoolCity : '');
+                            if (addressLine) doc.text(addressLine, data.settings.margin.left, 55);
+                            if (schoolContact) doc.text(schoolContact, data.settings.margin.left, 70);
+
+                            doc.setFontSize(9);
+                            doc.text("indicpro.com", doc.internal.pageSize.getWidth() - data.settings.margin.right - 60, 40);
+
+                            doc.setFontSize(12);
+                            doc.setTextColor(0);
+                            doc.text("ATTENDANCE REPORT", data.settings.margin.left, 100);
+
+                            doc.setFontSize(9);
+                            doc.setTextColor(80);
+
+                            doc.text("Report Period: " + startDateStr + " to " + endDateStr, data.settings.margin.left, 115);
+                            doc.text("Teacher Filter: " + tFilter, data.settings.margin.left, 130);
+                            doc.text("Status Filter: " + sFilterText, data.settings.margin.left, 145);
+
+                            var generatedByText = "Generated By: {{ (user.full_name if user else 'Administrator') | replace("'", "") }}";
+                            doc.text("Generated On: " + dateStrLog, doc.internal.pageSize.getWidth() - data.settings.margin.right - 180, 115);
+                            doc.text(generatedByText, doc.internal.pageSize.getWidth() - data.settings.margin.right - 180, 130);
+
+                            doc.setFontSize(10);
+                            doc.setTextColor(0);
+                            doc.text("Summary:", data.settings.margin.left, 165);
+
+                            doc.setFontSize(9);
+                            doc.setTextColor(50);
+                            doc.text("Total Records: " + filteredRecords.length, data.settings.margin.left, 180);
+                            doc.text("Present (All): " + present, data.settings.margin.left + 110, 180);
+                            doc.text("Strictly Absent: " + absent, data.settings.margin.left + 220, 180);
+                            doc.text("Special (SP): " + special, data.settings.margin.left + 330, 180);
+                            doc.text("Late Trends: " + late, data.settings.margin.left + 440, 180);
+                            doc.text("Missing OUT: " + missing, data.settings.margin.left + 550, 180);
+
+                            var str = "Page " + doc.internal.getNumberOfPages();
+                            if (typeof doc.putTotalPages === 'function') {
+                                str = str + " of " + 'TOTAL_PAGES';
+                            }
+                            doc.setFontSize(9);
+                            doc.setTextColor(150);
+                            doc.text("© IndicPro.com | In Collaboration with NGAS | All Rights Reserved", data.settings.margin.left, doc.internal.pageSize.getHeight() - 25);
+                            doc.text(str, doc.internal.pageSize.getWidth() - data.settings.margin.right - 60, doc.internal.pageSize.getHeight() - 25);
+                        }
+                    });
+
+                    const pieCanvas = document.getElementById('pieChart');
+                    const barCanvas = document.getElementById('barChart');
+                    if (pieCanvas && barCanvas && document.getElementById('pieChart').getContext('2d')) {
+                        try {
+                            const pieImg = pieCanvas.toDataURL("image/png");
+                            const barImg = barCanvas.toDataURL("image/png");
+
+                            doc.addPage();
+
+                            doc.setFontSize(16);
+                            doc.setTextColor(40);
+                            doc.text(schoolName, 30, 40);
+                            doc.setFontSize(12);
+                            doc.text("ATTENDANCE REPORT - CHARTS", 30, 70);
+
+                            doc.text("Distribution Summary", 30, 110);
+                            doc.addImage(pieImg, "PNG", 30, 130, 250, 250);
+
+                            doc.text("Daily Attendance Trend", 320, 110);
+                            doc.addImage(barImg, "PNG", 320, 130, 450, 220);
+
+                            var str = "Page " + doc.internal.getNumberOfPages() + " of TOTAL_PAGES";
+                            doc.setFontSize(9);
+                            doc.setTextColor(150);
+                            doc.text("© IndicPro.com | In Collaboration with NGAS | All Rights Reserved", 30, doc.internal.pageSize.getHeight() - 25);
+                            doc.text(str, doc.internal.pageSize.getWidth() - 90, doc.internal.pageSize.getHeight() - 25);
+                        } catch (chartErr) {
+                            console.warn("Chart rendering skipped:", chartErr);
+                        }
+                    }
+
+                    if (typeof doc.putTotalPages === 'function') {
+                        doc.putTotalPages('TOTAL_PAGES');
+                    }
+
+                    const dlDateStr = document.getElementById('start_date').value || new Date().toISOString().split('T')[0];
+                    await safeDownloadPDF(doc, "IndicPro_Attendance_Report_" + dlDateStr + ".pdf");
+                } catch (e) {
+                    console.error(e);
+                    alert("Unable to generate PDF report. Please try again.");
+                }
+            }, 'Preparing export…', 'Generating PDF presentation natively');
+        }
+    </script>
 </body>
 
 </html>

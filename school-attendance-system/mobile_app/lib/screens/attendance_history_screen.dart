@@ -4,6 +4,7 @@ import '../services/attendance_service.dart';
 import '../services/auth_service.dart';
 import '../utils/constants.dart';
 import '../widgets/attendance_card.dart';
+import '../widgets/app_footer.dart';
 
 class AttendanceHistoryScreen extends StatefulWidget {
   final AttendanceService? attendanceService;
@@ -125,7 +126,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
           // Filter Header Bar
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+            color: Colors.grey.shade100,
             child: Row(
               children: [
                 const Icon(Icons.filter_list, size: 20, color: Colors.grey),
@@ -270,6 +271,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
             ),
         ],
       ),
+      bottomNavigationBar: const AppFooter(),
     );
   }
 }

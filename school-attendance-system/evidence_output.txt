@@ -1,0 +1,47 @@
+{
+  "ta0": null,
+  "ta1": {
+    "id": "0dd3f69f-ac9f-4344-b92d-45c56967630d",
+    "name": "Active Teacher 1",
+    "status": "active"
+  },
+  "ti1": {
+    "id": "6847be37-5cca-4ce6-a313-c1d43022ac1c",
+    "name": "Inactive Teacher",
+    "status": "inactive"
+  }
+}
+EVIDENCE DATA:
+[
+  {
+    "id": "e437d0c6-0fac-4506-995e-36cd2e1882fb",
+    "teacher_id": "0dd3f69f-ac9f-4344-b92d-45c56967630d",
+    "attendance_date": "2024-04-15",
+    "in_time": null,
+    "out_time": null,
+    "in_status": "ABSENT",
+    "out_status": null,
+    "in_qr_session_id": null,
+    "out_qr_session_id": null,
+    "created_at": "2026-09-25T05:27:42.488558+00:00",
+    "updated_at": "2026-09-25T05:27:42.488558+00:00",
+    "school_id": "651c4a40-6156-48eb-89a8-59c703324e38"
+  },
+  {
+    "id": "64b5a244-0963-4d66-95be-599d26f2b66f",
+    "teacher_id": "a52d01c2-4db0-4758-bb4c-2861eded18de",
+    "attendance_date": "2024-04-15",
+    "in_time": null,
+    "out_time": null,
+    "in_status": "ABSENT",
+    "out_status": null,
+    "in_qr_session_id": null,
+    "out_qr_session_id": null,
+    "created_at": "2026-09-25T05:27:42.970023+00:00",
+    "updated_at": "2026-09-25T05:27:42.970023+00:00",
+    "school_id": "651c4a40-6156-48eb-89a8-59c703324e38"
+  }
+]
+
+--- Testing Teacher with late IN (Scenario D) ---
+Error generating evidence: list index out of range

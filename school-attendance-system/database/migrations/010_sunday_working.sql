@@ -1,0 +1,2 @@
+ALTER TABLE school_settings 
+ADD COLUMN IF NOT EXISTS sunday_working BOOLEAN DEFAULT FALSE;

@@ -1,0 +1,6 @@
+BEFORE: ID=e0000000-0000-0000-0000-ab5e87000001, status=ABSENT, reason=None
+CONFLICT EXPECTED: 401 - {'error': 'authentication_required', 'message': 'Authorization header missing.'}
+CONFIRMED EXPECTED: 401 - {'error': 'authentication_required', 'message': 'Authorization header missing.'}
+ERROR: new row for relation "attendance" violates check constraint "attendance_in_status_check"
+DETAIL:  Failing row contains (e0000000-0000-0000-0000-ab5e87000001, 0dd3f69f-ac9f-4344-b92d-45c56967630d, 2026-09-26, null, null, PRESENT, null, null, null, 2026-09-26 09:18:22.510619+00, 2026-09-26 09:19:09.16472+00, 651c4a40-6156-48eb-89a8-59c703324e38, null, null).
+

@@ -1,0 +1,45 @@
+============================= test session starts =============================
+platform win32 -- Python 3.14.6, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\school attendance app\school-attendance-system\backend
+plugins: anyio-4.15.0
+collected 208 items / 3 errors
+
+=================================== ERRORS ====================================
+___________________ ERROR collecting test_db_connection.py ____________________
+ImportError while importing test module 'E:\school attendance app\school-attendance-system\backend\test_db_connection.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Python314\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+test_db_connection.py:3: in <module>
+    from sqlalchemy import create_engine
+E   ModuleNotFoundError: No module named 'sqlalchemy'
+____________________ ERROR collecting test_persistence.py _____________________
+test_persistence.py:36: in <module>
+    restart_persistence_test()
+test_persistence.py:21: in restart_persistence_test
+    execute_query("UPDATE school_settings SET late_after='08:33:00' WHERE school_id=%s", (s_id,))
+database\db_connection.py:98: in execute_query
+    cur.execute(query, params or ())
+C:\Users\abhis\AppData\Roaming\Python\Python314\site-packages\psycopg2\extras.py:236: in execute
+    return super().execute(query, vars)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   psycopg2.errors.CheckViolation: new row for relation "school_settings" violates check constraint "chk_early_in_late"
+E   DETAIL:  Failing row contains (17541b10-69dd-4467-86e6-96306346f5a4, 08:50:00, 09:00:00, 08:33:00, 16:00:00, 15:50:00, Asia/Kolkata, 2026-09-26 20:18:42.7493+00, 651c4a40-6156-48eb-89a8-59c703324e38, 2026-09-21 12:21:21.735114+00, t, 00:00:00, f).
+_____________________ ERROR collecting test_sqlalchemy.py _____________________
+ImportError while importing test module 'E:\school attendance app\school-attendance-system\backend\test_sqlalchemy.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Python314\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+test_sqlalchemy.py:4: in <module>
+    from sqlalchemy import create_engine
+E   ModuleNotFoundError: No module named 'sqlalchemy'
+=========================== short test summary info ===========================
+ERROR test_db_connection.py
+ERROR test_persistence.py - psycopg2.errors.CheckViolation: new row for relat...
+ERROR test_sqlalchemy.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 3 errors during collection !!!!!!!!!!!!!!!!!!!
+============================= 3 errors in 12.60s ==============================

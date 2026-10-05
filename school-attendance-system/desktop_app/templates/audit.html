@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audit & Security Logs — IndicPro Admin</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <!-- Export libraries (local — works offline and in PyWebView) -->
+    <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+    <style>
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 1rem;
+            margin-bottom: 2rem;
+        }
+
+        .stat-card {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+            text-align: center;
+        }
+
+        .stat-value {
+            font-size: 1.8rem;
+            font-weight: bold;
+            color: #1e293b;
+            margin-top: 0.5rem;
+        }
+
+        .stat-title {
+            font-size: 0.85rem;
+            color: #64748b;
+            font-weight: 500;
+            text-transform: uppercase;
+        }
+
+        .filters-section {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+            margin-bottom: 2rem;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1rem;
+            align-items: flex-end;
+        }
+
+        .filter-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.25rem;
+            min-width: 150px;
+            flex: 1;
+        }
+
+        .filter-group label {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: #475569;
+        }
+
+        .filter-input {
+            padding: 0.5rem;
+            border: 1px solid #cbd5e1;
+            border-radius: 4px;
+            font-size: 0.9rem;
+        }
+
+        .table-container {
+            background: white;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+            /* Independent horizontal scroll context — scrollbar belongs ONLY to this element */
+            overflow-x: auto;
+            overflow-y: visible;
+            width: 100%;
+            max-width: 100%;
+            box-sizing: border-box;
+        }
+
+        #auditTable {
+            /* min-width wider than container → triggers h-scroll on .table-container only */
+            min-width: 960px;
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+            table-layout: fixed;
+        }
+
+        /* Column widths — readable without wasting space */
+        #auditTable colgroup col:nth-child(1) {
+            width: 52px;
+        }
+
+        /* S.No. */
+        #auditTable colgroup col:nth-child(2) {
+            width: 150px;
+        }
+
+        /* Timestamp */
+        #auditTable colgroup col:nth-child(3) {
+            width: 180px;
+        }
+
+        /* Event */
+        #auditTable colgroup col:nth-child(4) {
+            width: 130px;
+        }
+
+        /* Category */
+        #auditTable colgroup col:nth-child(5) {
+            width: 90px;
+        }
+
+        /* Result */
+        #auditTable colgroup col:nth-child(6) {
+            width: 150px;
+        }
+
+        /* User/Actor */
+        #auditTable colgroup col:nth-child(7) {
+            width: 115px;
+        }
+
+        /* IP Address */
+        #auditTable colgroup col:nth-child(8) {
+            width: 90px;
+        }
+
+        /* Severity */
+        #auditTable colgroup col:nth-child(9) {
+            width: 70px;
+        }
+
+        /* Action */
+
+        /* Truncate long cell content with tooltip via title attr */
+        #auditTable td {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* Allow wrapping only in timestamp — it's predictable width */
+        #auditTable td:nth-child(2) {
+            white-space: normal;
+        }
+
+        th,
+        td {
+            padding: 12px 16px;
+            border-bottom: 1px solid #e2e8f0;
+            font-size: 0.9rem;
+        }
+
+        th {
+            background-color: #f8fafc;
+            font-weight: 600;
+            color: #475569;
+        }
+
+        .badge {
+            padding: 4px 8px;
+            border-radius: 12px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            display: inline-block;
+        }
+
+        .badge-success {
+            background: #dcfce7;
+            color: #166534;
+        }
+
+        .badge-failure {
+            background: #fee2e2;
+            color: #991b1b;
+        }
+
+        .badge-warning {
+            background: #fef9c3;
+            color: #854d0e;
+        }
+
+        .badge-info {
+            background: #e0f2fe;
+            color: #075985;
+        }
+
+        .badge-sev-critical {
+            background: #991b1b;
+            color: white;
+        }
+
+        .badge-sev-high {
+            background: #ea580c;
+            color: white;
+        }
+
+        .badge-sev-warning {
+            background: #f59e0b;
+            color: white;
+        }
+
+        .pagination {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 1rem;
+            background: #f8fafc;
+            border-top: 1px solid #e2e8f0;
+        }
+
+        /* Modal */
+        #detailsModal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.5);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal-content {
+            background: white;
+            padding: 2rem;
+            border-radius: 8px;
+            max-width: 800px;
+            width: 90%;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        .d-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+            margin-top: 1rem;
+        }
+
+        .prop-key {
+            color: #64748b;
+            font-size: 0.85rem;
+        }
+
+        .prop-val {
+            font-weight: 500;
+            font-size: 0.95rem;
+            word-break: break-all;
+        }
+
+
+        /* Page scroll karne de, table box ko shrink na hone de */
+        .main-content {
+            overflow-y: auto;
+            height: 100vh;
+            box-sizing: border-box;
+        }
+
+        .table-container {
+            flex: 0 0 auto;
+            /* shrink band */
+            min-height: 450px;
+            /* kam se kam itni height */
+            max-height: 70vh;
+            /* lambi list ho to table ke andar scroll */
+            overflow: auto;
+            /* x aur y dono scroll */
+        }
+
+        /* Scroll karte time header upar chipka rahe */
+        #auditTable thead th {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+        }
+
+        /* 6 stat cards ek hi line me (wide window par) */
+        @media (min-width: 1400px) {
+            .stats-grid {
+                grid-template-columns: repeat(6, 1fr);
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">SA</div>
+                <div class="brand-title">IndicPro Admin</div>
+            </div>
+            <ul class="nav-list">
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/schools" class="nav-link">School Management</a></li>
+                <li><a href="/notifications" class="nav-link">Notifications</a></li>
+                <li><a href="/audit" class="nav-link active">🛡 Audit</a></li>
+                <li><a href="/settings" class="nav-link">System Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+            </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
+                    <span class="user-role">{{ user.role if user else 'SUPER_ADMIN' }}</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary"
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content" style="background-color: #f1f5f9;">
+            <div class="header-bar" style="margin-bottom: 2rem;">
+                <div>
+                    <h1 class="page-title" style="color: #1e3a8a;">Audit & Security Logs</h1>
+                    <p class="page-subtitle" style="color: #64748b;">System-wide compliance and security monitoring</p>
+                </div>
+                <div style="display: flex; gap: 1rem;">
+                    <button class="btn btn-secondary" onclick="exportToExcel()">Export Excel</button>
+                    <button class="btn btn-primary" onclick="exportToPDF()">Export PDF</button>
+                </div>
+            </div>
+
+            <div class="stats-grid" id="statsGrid">
+                <!-- Stats loaded dynamically -->
+                <div class="stat-card">
+                    <div class="stat-title">Total Events</div>
+                    <div class="stat-value" id="st_tot">-</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-title">Successful Logins</div>
+                    <div class="stat-value" id="st_sl">-</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-title">Failed Logins</div>
+                    <div class="stat-value" id="st_fl" style="color: #ef4444;">-</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-title">Attendance Events</div>
+                    <div class="stat-value" id="st_att">-</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-title">Security Events</div>
+                    <div class="stat-value" id="st_sec">-</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-title">Suspicious Events</div>
+                    <div class="stat-value" id="st_sus" style="color: #f59e0b;">-</div>
+                </div>
+            </div>
+
+            <div class="filters-section">
+                <div class="filter-group">
+                    <label>Search</label>
+                    <input type="text" id="flt_search" class="filter-input" placeholder="Action, IP, Request Path..."
+                        onchange="applyFilters()">
+                </div>
+                <div class="filter-group">
+                    <label>Category</label>
+                    <select id="flt_cat" class="filter-input" onchange="applyFilters()">
+                        <option value="ALL">All Categories</option>
+                        <option value="AUTHENTICATION">Authentication</option>
+                        <option value="AUTHORIZATION">Authorization</option>
+                        <option value="ATTENDANCE">Attendance</option>
+                        <option value="USER_MANAGEMENT">User Management</option>
+                        <option value="SCHOOL_MANAGEMENT">School Management</option>
+                        <option value="NOTIFICATION">Notification</option>
+                        <option value="SECURITY">Security</option>
+                        <option value="SYSTEM">System</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <label>Result</label>
+                    <select id="flt_res" class="filter-input" onchange="applyFilters()">
+                        <option value="ALL">All</option>
+                        <option value="SUCCESS">Success</option>
+                        <option value="FAILURE">Failure</option>
+                        <option value="BLOCKED">Blocked</option>
+                        <option value="WARNING">Warning</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <label>Severity</label>
+                    <select id="flt_sev" class="filter-input" onchange="applyFilters()">
+                        <option value="ALL">All</option>
+                        <option value="INFO">Info</option>
+                        <option value="WARNING">Warning</option>
+                        <option value="HIGH">High</option>
+                        <option value="CRITICAL">Critical</option>
+                    </select>
+                </div>
+                <div style="flex: 0; min-width: 100px;">
+                    <button class="btn btn-primary" onclick="applyFilters()"
+                        style="padding: 0.5rem 1rem;">Filter</button>
+                </div>
+            </div>
+
+            <div class="table-container">
+                <table id="auditTable">
+                    <colgroup>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th>S.No.</th>
+                            <th>Timestamp</th>
+                            <th>Event</th>
+                            <th>Category</th>
+                            <th>Result</th>
+                            <th>User/Actor ID</th>
+                            <th>IP Address</th>
+                            <th>Severity</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="auditTbody">
+                        <tr>
+                            <td colspan="9" style="text-align:center;">Loading logs...</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div class="pagination">
+                    <button class="btn btn-secondary" id="btnPrev" onclick="changePage(-1)">Previous</button>
+                    <span id="pageInfo">Page 1 of 1</span>
+                    <button class="btn btn-secondary" id="btnNext" onclick="changePage(1)">Next</button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Modal Detail View -->
+    <div id="detailsModal" onclick="if(event.target===this) this.style.display='none'">
+        <div class="modal-content">
+            <h3
+                style="margin-top: 0; font-size: 1.5rem; color: #1e293b; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px;">
+                Audit Event Details</h3>
+            <div id="modalBody" class="d-grid"></div>
+            <div style="margin-top: 2rem; border-top: 1px solid #e2e8f0; padding-top: 1rem; text-align: right;">
+                <button class="btn btn-secondary"
+                    onclick="document.getElementById('detailsModal').style.display='none'">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentPage = 1;
+        let totalPages = 1;
+        let rawData = [];
+
+        async function loadStats() {
+            try {
+                const res = await fetch('/api/desktop/audit/stats');
+                const data = await res.json();
+                if (res.ok) {
+                    document.getElementById('st_tot').innerText = data.total_events;
+                    document.getElementById('st_sl').innerText = data.successful_logins;
+                    document.getElementById('st_fl').innerText = data.failed_logins;
+                    document.getElementById('st_att').innerText = data.attendance_events;
+                    document.getElementById('st_sec').innerText = data.security_events;
+                    document.getElementById('st_sus').innerText = data.suspicious_events;
+                }
+                if (_auditPageTracker) _auditPageTracker.complete('stats');
+            } catch (e) {
+                console.error('[Audit] loadStats error:', e);
+                if (_auditPageTracker) _auditPageTracker.error('stats', e.message);
+            }
+        }
+
+        async function loadLogs() {
+            const search = document.getElementById('flt_search').value;
+            const cat = document.getElementById('flt_cat').value;
+            const resVal = document.getElementById('flt_res').value;
+            const sev = document.getElementById('flt_sev').value;
+
+            const url = `/api/desktop/audit/logs?page=${currentPage}&limit=50&search=${encodeURIComponent(search)}&category=${cat}&result=${resVal}&severity=${sev}`;
+
+            const tbody = document.getElementById('auditTbody');
+            tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;"><em>Loading…</em></td></tr>`;
+
+            try {
+                const res = await fetch(url);
+                const text = await res.text();
+                let payload;
+                try {
+                    payload = JSON.parse(text);
+                } catch (jsonErr) {
+                    console.error('[Audit] JSON parse error:', jsonErr, 'raw:', text);
+                    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:red;">Response parse error — check console.</td></tr>`;
+                    return;
+                }
+
+                console.log('[Audit] logs API response:', JSON.stringify(payload).substring(0, 500));
+
+                if (!res.ok) {
+                    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:red;">${payload.message || payload.error || 'Error loading logs'}</td></tr>`;
+                    if (_auditPageTracker) _auditPageTracker.error('logs', payload.message || 'HTTP error');
+                    return;
+                }
+
+                // Defensive: handle both {data:[...]} and {items:[...]} shapes
+                const records = payload.data || payload.items || payload.logs || [];
+                const pag = payload.pagination || {};
+                totalPages = pag.pages || 1;
+
+                document.getElementById('pageInfo').innerText = `Page ${currentPage} of ${totalPages} (${pag.total ?? records.length} total)`;
+                document.getElementById('btnPrev').disabled = currentPage <= 1;
+                document.getElementById('btnNext').disabled = currentPage >= totalPages;
+
+                rawData = records;
+                renderTable(records);
+                if (_auditPageTracker) _auditPageTracker.complete('logs');
+
+            } catch (e) {
+                console.error('[Audit] loadLogs fetch error:', e);
+                tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:red;">Connection error: ${e.message}</td></tr>`;
+                if (_auditPageTracker) _auditPageTracker.error('logs', e.message);
+            }
+        }
+
+        function renderTable(data) {
+            const tbody = document.getElementById('auditTbody');
+
+            if (!Array.isArray(data)) {
+                console.error('[Audit] renderTable: expected array, got:', typeof data, data);
+                tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:red;">Unexpected data format — see console.</td></tr>`;
+                return;
+            }
+            if (data.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;">No records found.</td></tr>`;
+                return;
+            }
+
+            let html = '';
+            data.forEach((row, i) => {
+                if (!row || typeof row !== 'object') {
+                    console.warn('[Audit] renderTable: skipping invalid row at index', i, row);
+                    return;
+                }
+                const sno = (currentPage - 1) * 50 + i + 1;
+
+                // Badges
+                let resClass = 'badge-info';
+                if (row.result === 'SUCCESS') resClass = 'badge-success';
+                else if (row.result === 'FAILURE') resClass = 'badge-failure';
+                else if (row.result === 'WARNING' || row.result === 'BLOCKED') resClass = 'badge-warning';
+
+                let sevClass = 'badge-info';
+                if (row.severity === 'CRITICAL') sevClass = 'badge-sev-critical';
+                else if (row.severity === 'HIGH') sevClass = 'badge-sev-high';
+                else if (row.severity === 'WARNING') sevClass = 'badge-sev-warning';
+
+                let dt = '—';
+                try {
+                    if (row.created_at) dt = new Date(row.created_at).toLocaleString();
+                } catch (e) {
+                    console.warn('[Audit] date parse error for created_at:', row.created_at, e);
+                }
+
+                const userId = row.user_id === '00000000-0000-0000-0000-000000000000'
+                    ? 'System'
+                    : (row.user_id || row.actor_user_id || '—');
+
+                html += `
+                    <tr>
+                        <td>${sno}</td>
+                        <td>${dt}</td>
+                        <td title="${(row.action || row.event_type || '').replace(/"/g, '&quot;')}">${row.action || row.event_type || '—'}</td>
+                        <td>${row.category || '—'}</td>
+                        <td><span class="badge ${resClass}">${row.result || '—'}</span></td>
+                        <td title="${userId.replace(/"/g, '&quot;')}">${userId}</td>
+                        <td>${row.ip_address || '—'}</td>
+                        <td><span class="badge ${sevClass}">${row.severity || '—'}</span></td>
+                        <td><button class="btn btn-secondary" style="padding:2px 8px;font-size:0.8rem;" onclick="viewDetails(${i})">View</button></td>
+                    </tr>
+                `;
+            });
+            tbody.innerHTML = html;
+        }
+
+        function viewDetails(index) {
+            const r = rawData[index];
+            let detailsHtml = '';
+            if (typeof r.details === 'object' && r.details !== null) {
+                detailsHtml = JSON.stringify(r.details, null, 2);
+            } else {
+                detailsHtml = r.details || 'None';
+            }
+
+            const body = document.getElementById('modalBody');
+            body.innerHTML = `
+                <div><div class="prop-key">Event</div><div class="prop-val">${r.action}</div></div>
+                <div><div class="prop-key">Timestamp</div><div class="prop-val">${new Date(r.created_at).toLocaleString()}</div></div>
+                <div><div class="prop-key">Category</div><div class="prop-val">${r.category || '-'}</div></div>
+                <div><div class="prop-key">Severity</div><div class="prop-val">${r.severity || '-'}</div></div>
+                <div><div class="prop-key">Result</div><div class="prop-val">${r.result || '-'}</div></div>
+                <div><div class="prop-key">IP Address</div><div class="prop-val">${r.ip_address || '-'}</div></div>
+                <div><div class="prop-key">User ID</div><div class="prop-val">${r.user_id || '-'}</div></div>
+                <div><div class="prop-key">Target User ID</div><div class="prop-val">${r.target_user_id || '-'}</div></div>
+                <div><div class="prop-key">School ID</div><div class="prop-val">${r.school_id || '-'}</div></div>
+                <div><div class="prop-key">System ID</div><div class="prop-val">${r.system_id || '-'}</div></div>
+                <div><div class="prop-key">HTTP Request</div><div class="prop-val">${r.http_method || ''} ${r.request_path || ''} ${r.http_status ? `(${r.http_status})` : ''}</div></div>
+                <div><div class="prop-key">User Agent</div><div class="prop-val">${r.user_agent || '-'}</div></div>
+                <div style="grid-column: 1 / -1; margin-top:1rem;">
+                    <div class="prop-key">Details JSON payload</div>
+                    <pre style="background:#f8fafc; padding:10px; border:1px solid #e2e8f0; border-radius:4px; font-size:0.85rem; overflow-x:auto;">${detailsHtml}</pre>
+                </div>
+            `;
+            document.getElementById('detailsModal').style.display = 'flex';
+        }
+
+        function applyFilters() {
+            currentPage = 1;
+            loadLogs();
+        }
+
+        function changePage(dir) {
+            const newP = currentPage + dir;
+            if (newP >= 1 && newP <= totalPages) {
+                currentPage = newP;
+                loadLogs();
+            }
+        }
+
+        function showExportError(msg) {
+            let errDiv = document.getElementById('exportErr');
+            if (!errDiv) {
+                errDiv = document.createElement('div');
+                errDiv.id = 'exportErr';
+                errDiv.style.cssText = 'position:fixed; top:20px; right:20px; background:#fee2e2; color:#991b1b; padding:15px; border-radius:5px; z-index:9999; box-shadow:0 4px 6px rgba(0,0,0,0.1); border:1px solid #f87171; max-width:350px; font-size:0.9rem;';
+                document.body.appendChild(errDiv);
+            }
+            errDiv.innerHTML = `<strong>❌ Export Failed</strong><br><div style="margin:8px 0;">${msg}</div><button onclick="this.parentElement.remove()" style="background:#dc2626; color:white; border:none; padding:5px 12px; border-radius:3px; cursor:pointer;">Dismiss</button>`;
+            setTimeout(() => { if (errDiv.parentElement) errDiv.remove(); }, 12000);
+        }
+
+        function showExportSuccess(msg) {
+            const d = document.createElement('div');
+            d.style.cssText = 'position:fixed; top:20px; right:20px; background:#dcfce7; color:#166534; padding:15px; border-radius:5px; z-index:9999; box-shadow:0 4px 6px rgba(0,0,0,0.1); border:1px solid #86efac; max-width:350px; font-size:0.9rem;';
+            d.innerHTML = '<strong>✅ ' + msg + '</strong>';
+            document.body.appendChild(d);
+            setTimeout(() => d.remove(), 6000);
+        }
+
+        async function processExport(url, filename) {
+            const res = await fetch(url);
+            const contentType = res.headers.get('Content-Type') || '';
+
+            if (!res.ok || contentType.includes('application/json')) {
+                let errMsg = `Server returned HTTP ${res.status}`;
+                try {
+                    const errData = await res.clone().json();
+                    errMsg = errData.message || errData.error || errMsg;
+                } catch (e) {
+                    try { errMsg = await res.text(); } catch (e2) { }
+                }
+                showExportError(errMsg);
+                return;
+            }
+
+            const blob = await res.blob();
+            if (blob.size < 200) {
+                showExportError('Server returned an invalid/empty file. Database may be temporarily unavailable.');
+                return;
+            }
+
+            const disp = res.headers.get('Content-Disposition') || '';
+            const nameMatch = disp.match(/filename="?([^"]+)"?/);
+            const actualFilename = nameMatch ? nameMatch[1] : filename;
+
+            // Desktop (pywebview) path
+            if (window.pywebview) {
+                const b64Data = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onerror = () => reject(new Error('Failed to encode data for saving.'));
+                    reader.onloadend = () => resolve(reader.result);
+                    reader.readAsDataURL(blob);
+                });
+
+                await _nativeSave(b64Data, actualFilename);
+                return;
+            }
+
+            // Normal browser
+            try {
+                // hide the loader early for browser downloads to prevent stickiness
+                _hideLoaderSafe();
+            } catch (e) { }
+
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = actualFilename;
+            document.body.appendChild(link);
+            link.click();
+            setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 2000);
+        }
+
+        async function exportToExcel() {
+            if (totalLogs === 0) return alert('No data to export.');
+            const search = document.getElementById('flt_search').value;
+            const cat = document.getElementById('flt_cat').value;
+            const resVal = document.getElementById('flt_res').value;
+            const sev = document.getElementById('flt_sev').value;
+            const url = `/api/desktop/audit/export/excel?search=${encodeURIComponent(search)}&category=${encodeURIComponent(cat)}&result=${encodeURIComponent(resVal)}&severity=${encodeURIComponent(sev)}`;
+
+            await withExportLoader(async () => {
+                await processExport(url, 'IndicPro_Audit_Report.xlsx');
+            }, 'Preparing export…', 'Downloading Excel file');
+        }
+
+        async function exportToPDF() {
+            if (totalLogs === 0) return alert('No data to export.');
+            const search = document.getElementById('flt_search').value;
+            const cat = document.getElementById('flt_cat').value;
+            const resVal = document.getElementById('flt_res').value;
+            const sev = document.getElementById('flt_sev').value;
+            const url = `/api/desktop/audit/export/pdf?search=${encodeURIComponent(search)}&category=${encodeURIComponent(cat)}&result=${encodeURIComponent(resVal)}&severity=${encodeURIComponent(sev)}`;
+
+            await withExportLoader(async () => {
+                await processExport(url, 'IndicPro_Audit_Report.pdf');
+            }, 'Preparing export…', 'Downloading PDF file');
+        }
+
+        // ── Init — use PageLoadTracker so the global overlay stays until
+        //    both stats AND logs have returned from the backend.
+        let _auditPageTracker = null;
+
+        document.addEventListener('DOMContentLoaded', function () {
+            // main.js must be loaded before this runs; PageLoadTracker is
+            // defined there. Guard in case of load order issues.
+            if (typeof PageLoadTracker !== 'undefined') {
+                _auditPageTracker = new PageLoadTracker(
+                    ['stats', 'logs'],
+                    'Loading Audit & Security Logs…'
+                );
+            }
+            loadStats();
+            loadLogs();
+        });
+    </script>
+</body>
+
+</html>

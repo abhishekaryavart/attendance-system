@@ -1,16 +1,19 @@
 import '../models/attendance.dart';
+import '../utils/constants.dart';
 import 'api_service.dart';
 import 'auth_service.dart';
 
 class AttendanceResult {
   final bool isSuccess;
   final bool isUnauthorized;
+  final String? errorCode;
   final AttendanceRecord? attendance;
   final String? errorMessage;
 
   AttendanceResult({
     required this.isSuccess,
     this.isUnauthorized = false,
+    this.errorCode,
     this.attendance,
     this.errorMessage,
   });
@@ -35,6 +38,7 @@ class AttendanceScanResult {
 class AttendanceHistoryResult {
   final bool isSuccess;
   final bool isUnauthorized;
+  final String? errorCode;
   final List<AttendanceRecord> history;
   final Map<String, dynamic>? pagination;
   final String? errorMessage;
@@ -42,6 +46,7 @@ class AttendanceHistoryResult {
   AttendanceHistoryResult({
     required this.isSuccess,
     this.isUnauthorized = false,
+    this.errorCode,
     this.history = const [],
     this.pagination,
     this.errorMessage,
@@ -57,6 +62,22 @@ class AttendanceService {
     AuthService? authService,
   })  : _apiService = apiService ?? ApiService(),
         _authService = authService ?? AuthService();
+
+  /// Helper to handle 403 Forbidden status codes cleanly
+  String _parseForbiddenError(dynamic data, String? defaultMsg) {
+    if (data is Map<String, dynamic>) {
+      final errCode = data['error']?.toString() ?? '';
+      final msg = data['message']?.toString() ?? defaultMsg ?? '';
+      if (errCode == 'school_inactive' || msg.toLowerCase().contains('school account is currently inactive') || msg.toLowerCase().contains('school_inactive')) {
+        return AppConstants.inactiveSchoolMessage;
+      }
+      if (errCode == 'teacher_inactive' || msg.toLowerCase().contains('teacher account is currently inactive') || msg.toLowerCase().contains('teacher_inactive')) {
+        return AppConstants.inactiveTeacherMessage;
+      }
+      if (msg.isNotEmpty) return msg;
+    }
+    return defaultMsg ?? 'Access forbidden.';
+  }
 
   /// Fetches today's attendance record for the authenticated teacher from GET /api/attendance/today
   Future<AttendanceResult> getTodayAttendance() async {
@@ -77,6 +98,16 @@ class AttendanceService {
         isSuccess: false,
         isUnauthorized: true,
         errorMessage: 'Session expired. Please sign in again.',
+      );
+    }
+
+    if (response.statusCode == 403) {
+      final errMsg = _parseForbiddenError(response.data, response.errorMessage);
+      final isSchoolInactive = errMsg == AppConstants.inactiveSchoolMessage;
+      return AttendanceResult(
+        isSuccess: false,
+        errorCode: isSchoolInactive ? 'school_inactive' : 'teacher_inactive',
+        errorMessage: errMsg,
       );
     }
 
@@ -143,6 +174,47 @@ class AttendanceService {
       );
     }
 
+    if (response.statusCode == 403) {
+      final data = response.data;
+      String errCode = 'forbidden';
+      String msg = response.errorMessage ?? 'Access forbidden.';
+
+      if (data is Map<String, dynamic>) {
+        errCode = data['error']?.toString() ?? errCode;
+        msg = data['message']?.toString() ?? msg;
+      }
+
+      if (errCode == 'school_inactive' || msg.toLowerCase().contains('school account is currently inactive')) {
+        return AttendanceScanResult(
+          isSuccess: false,
+          errorCode: 'school_inactive',
+          message: AppConstants.inactiveSchoolMessage,
+        );
+      }
+
+      if (errCode == 'teacher_inactive' || msg.toLowerCase().contains('teacher account is currently inactive')) {
+        return AttendanceScanResult(
+          isSuccess: false,
+          errorCode: 'teacher_inactive',
+          message: AppConstants.inactiveTeacherMessage,
+        );
+      }
+
+      if (errCode == 'wrong_school' || errCode == 'school_mismatch' || msg.toLowerCase().contains('different school')) {
+        return AttendanceScanResult(
+          isSuccess: false,
+          errorCode: 'wrong_school',
+          message: AppConstants.wrongSchoolMessage,
+        );
+      }
+
+      return AttendanceScanResult(
+        isSuccess: false,
+        errorCode: errCode,
+        message: msg,
+      );
+    }
+
     if (!response.isSuccess || response.data == null) {
       final data = response.data;
       String? errCode;
@@ -180,6 +252,9 @@ class AttendanceService {
     int page = 1,
     int limit = 20,
     String? month,
+    String? startDate,
+    String? endDate,
+    String? statusFilter,
   }) async {
     final token = await _authService.getToken();
     if (token == null || token.isEmpty) {
@@ -197,6 +272,15 @@ class AttendanceService {
     if (month != null && month.isNotEmpty) {
       queryParams['month'] = month;
     }
+    if (startDate != null && startDate.isNotEmpty) {
+      queryParams['start_date'] = startDate;
+    }
+    if (endDate != null && endDate.isNotEmpty) {
+      queryParams['end_date'] = endDate;
+    }
+    if (statusFilter != null && statusFilter.isNotEmpty && statusFilter != 'ALL') {
+      queryParams['status'] = statusFilter;
+    }
 
     final uri = Uri(path: '/attendance/history', queryParameters: queryParams);
     final response = await _apiService.get(uri.toString(), token: token);
@@ -207,6 +291,16 @@ class AttendanceService {
         isSuccess: false,
         isUnauthorized: true,
         errorMessage: 'Session expired. Please sign in again.',
+      );
+    }
+
+    if (response.statusCode == 403) {
+      final errMsg = _parseForbiddenError(response.data, response.errorMessage);
+      final isSchoolInactive = errMsg == AppConstants.inactiveSchoolMessage;
+      return AttendanceHistoryResult(
+        isSuccess: false,
+        errorCode: isSchoolInactive ? 'school_inactive' : 'teacher_inactive',
+        errorMessage: errMsg,
       );
     }
 

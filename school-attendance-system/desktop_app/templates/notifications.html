@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Super Admin Notifications — IndicPro</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <style>
+        /* ── Page-specific overrides ──────────────────────────────── */
+        .notification-card {
+            background-color: var(--bg-surface);
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: var(--shadow);
+            margin-bottom: 2rem;
+            border: 1px solid var(--border-color);
+        }
+
+        .notification-card h2 {
+            font-size: 1.1rem;
+            font-weight: 600;
+            margin-bottom: 1.25rem;
+            color: var(--text-main);
+        }
+
+        .form-row {
+            margin-bottom: 1rem;
+        }
+
+        .form-row label {
+            display: block;
+            margin-bottom: 0.4rem;
+            font-weight: 500;
+            font-size: 0.9rem;
+            color: var(--text-muted);
+        }
+
+        .form-row select,
+        .form-row input,
+        .form-row textarea {
+            width: 100%;
+            padding: 0.65rem 0.9rem;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 0.95rem;
+            background: var(--bg-primary);
+            color: var(--text-main);
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        .form-row select:focus,
+        .form-row input:focus,
+        .form-row textarea:focus {
+            border-color: var(--accent-primary);
+            box-shadow: 0 0 0 2px rgba(37,99,235,0.15);
+        }
+
+        #teacher-selection-container {
+            display: none;
+            margin-top: 0.75rem;
+            border: 1px solid var(--border-color);
+            padding: 0.75rem 1rem;
+            border-radius: 8px;
+            max-height: 180px;
+            overflow-y: auto;
+            background: var(--bg-primary);
+        }
+
+        .teacher-checkbox { margin-right: 0.4rem; }
+
+        .recipient-preview {
+            margin-top: 1.25rem;
+            padding: 0.9rem 1rem;
+            background-color: rgba(37,99,235,0.06);
+            border-left: 4px solid var(--accent-primary);
+            border-radius: 0 8px 8px 0;
+            display: none;
+        }
+
+        /* History table */
+        table.history-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        table.history-table th {
+            background: rgba(0,0,0,0.03);
+            padding: 0.75rem 1rem;
+            font-size: 0.82rem;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            border-bottom: 1px solid var(--border-color);
+            text-align: left;
+            font-weight: 600;
+        }
+
+        table.history-table td {
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid rgba(0,0,0,0.05);
+            font-size: 0.9rem;
+        }
+
+        table.history-table tr:last-child td { border-bottom: none; }
+        table.history-table tr:hover { background: rgba(0,0,0,0.02); }
+
+        /* Confirm modal */
+        .modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.45);
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+        }
+
+        .modal.open { display: flex; }
+
+        .modal-content {
+            background: var(--bg-primary);
+            padding: 2rem;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 500px;
+            box-shadow: var(--shadow);
+        }
+
+        .modal-content h2 { margin-top: 0; margin-bottom: 1.25rem; }
+        .modal-content p { margin-bottom: 0.5rem; font-size: 0.93rem; }
+    </style>
+</head>
+
+<body>
+    <div class="app-container">
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon" style="color:white;">IP</div>
+                <span class="brand-title">IndicPro</span>
+            </div>
+            <ul class="nav-list">
+                <li><a href="/" class="nav-link">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+                    <span class="nav-text">Dashboard</span>
+                </a></li>
+                <li><a href="/schools" class="nav-link">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+                    <span class="nav-text">School Management</span>
+                </a></li>
+                <li><a href="/notifications" class="nav-link active">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
+                    <span class="nav-text">Notifications</span>
+                </a></li>
+                <li><a href="/audit" class="nav-link">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    <span class="nav-text">Audit</span>
+                </a></li>
+                <li><a href="/settings" class="nav-link">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+                    <span class="nav-text">System Settings</span>
+                </a></li>
+                <li><a href="/change-password" class="nav-link">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+                    <span class="nav-text">Change Password</span>
+                </a></li>
+            </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Admin' }}</span>
+                    <span class="user-role">{{ user.role if user else 'SUPER_ADMIN' }}</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary" style="padding:0.4rem 0.75rem; font-size:0.8rem;">Logout</a>
+            </div>
+        </aside>
+
+        <main class="main-content">
+            <div class="header-bar">
+                <div>
+                    <div class="page-title">Send Notifications</div>
+                    <div class="page-subtitle">Broadcast messages to schools, admins, and teachers</div>
+                </div>
+            </div>
+
+            <div class="notification-card">
+                <h2>Targeting</h2>
+                <div class="form-row">
+                    <label>1. School</label>
+                    <select id="school-select" onchange="cascadeSchoolChange()">
+                        <option value="ALL">All Schools</option>
+                        {% for s in schools %}
+                        <option value="{{ s.id }}">{{ s.school_name }} ({{ s.school_code }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-row">
+                    <label>2. Recipient Type</label>
+                    <select id="recipient-type" onchange="cascadeTypeChange()">
+                        <option value="ALL">All (Teacher Admins &amp; Teachers)</option>
+                        <option value="TEACHER_ADMINS">Teacher Admins Only</option>
+                        <option value="TEACHERS">Teachers Only</option>
+                        <option value="SELECTED_TEACHER" id="opt-selected-teacher" style="display:none;">Selected Teacher(s)</option>
+                    </select>
+                </div>
+
+                <div id="teacher-selection-container">
+                    <strong style="font-size:0.9rem;">Select Teacher(s):</strong>
+                    <div id="teacher-checkboxes" style="margin-top:0.5rem; display:flex; flex-direction:column; gap:0.3rem;"></div>
+                </div>
+
+                <h2 style="margin-top:1.75rem;">Message Content</h2>
+                <div class="form-row">
+                    <label>3. Notification Title</label>
+                    <input type="text" id="notif-title" placeholder="e.g. Important Attendance Update">
+                </div>
+
+                <div class="form-row">
+                    <label>4. Message</label>
+                    <textarea id="notif-message" rows="4" placeholder="Enter message here..."></textarea>
+                </div>
+
+                <div class="form-row">
+                    <label>5. Priority</label>
+                    <select id="notif-priority">
+                        <option value="Normal">Normal</option>
+                        <option value="Important">Important</option>
+                        <option value="Urgent">Urgent</option>
+                    </select>
+                </div>
+
+                <div class="recipient-preview" id="recipient-preview">
+                    <strong>Recipients:</strong> <span id="preview-count">0</span>
+                    <div id="preview-breakdown" style="font-size:0.85rem; margin-top:0.25rem; color:var(--text-muted);"></div>
+                </div>
+
+                <button class="btn btn-primary" style="margin-top:1.25rem; width:100%; padding:0.85rem;" onclick="previewThenConfirm()">
+                    Preview &amp; Send
+                </button>
+            </div>
+
+            <div class="notification-card">
+                <h2>Notification History</h2>
+                <div style="overflow-x:auto;">
+                    <table class="history-table">
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>School Scope</th>
+                                <th>Type</th>
+                                <th>Recipients</th>
+                                <th>Title</th>
+                            </tr>
+                        </thead>
+                        <tbody id="history-tbody">
+                            <tr><td colspan="5" style="text-align:center; color:var(--text-muted);">Loading history...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Confirm Modal -->
+    <div id="confirmModal" class="modal">
+        <div class="modal-content">
+            <h2>Send Notification?</h2>
+            <div style="font-size:0.93rem;">
+                <p><strong>School:</strong> <span id="conf-school"></span></p>
+                <p><strong>Recipient Type:</strong> <span id="conf-type"></span></p>
+                <p><strong>Recipients:</strong> <span id="conf-recipients" style="font-weight:700; color:var(--accent-primary);"></span></p>
+                <div id="conf-breakdown" style="font-size:0.85rem; color:var(--text-muted); margin-bottom:1rem;"></div>
+                <hr style="border:none; border-top:1px solid var(--border-color); margin:0.75rem 0;">
+                <p><strong>Title:</strong> <span id="conf-title"></span></p>
+                <p><strong>Message:</strong><br><span id="conf-msg" style="white-space:pre-wrap;"></span></p>
+                <p><strong>Priority:</strong> <span id="conf-priority"></span></p>
+            </div>
+            <div style="display:flex; gap:0.75rem; justify-content:flex-end; margin-top:1.5rem;">
+                <button class="btn btn-secondary" onclick="document.getElementById('confirmModal').style.display='none'">Cancel</button>
+                <button class="btn btn-primary" onclick="executeSend()">Confirm &amp; Send</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentTeachers = [];
+
+        function cascadeSchoolChange() {
+            const schoolVal = document.getElementById('school-select').value;
+            const recType = document.getElementById('recipient-type');
+            const optSelected = document.getElementById('opt-selected-teacher');
+            const tc = document.getElementById('teacher-selection-container');
+            const preview = document.getElementById('recipient-preview');
+
+            preview.style.display = 'none';
+            tc.style.display = 'none';
+            document.getElementById('teacher-checkboxes').innerHTML = '';
+
+            if (schoolVal === 'ALL') {
+                optSelected.style.display = 'none';
+                if (recType.value === 'SELECTED_TEACHER') recType.value = 'ALL';
+            } else {
+                optSelected.style.display = 'block';
+            }
+        }
+
+        async function cascadeTypeChange() {
+            const schoolVal = document.getElementById('school-select').value;
+            const recType = document.getElementById('recipient-type').value;
+            const tc = document.getElementById('teacher-selection-container');
+            const checkboxes = document.getElementById('teacher-checkboxes');
+
+            if (recType === 'SELECTED_TEACHER' && schoolVal !== 'ALL') {
+                tc.style.display = 'block';
+                checkboxes.innerHTML = 'Loading teachers...';
+                try {
+                    const res = await fetch(`/api/desktop/schools/${schoolVal}/teachers`);
+                    const data = await res.json();
+                    if (res.ok) {
+                        currentTeachers = data.data || [];
+                        checkboxes.innerHTML = currentTeachers.length === 0
+                            ? 'No teachers found for this school.'
+                            : currentTeachers.map(t => `
+                                <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.9rem;cursor:pointer;">
+                                    <input type="checkbox" class="teacher-check" value="${t.id}" data-name="${t.name}">
+                                    ${t.name} (${t.teacher_code})
+                                </label>`).join('');
+                    } else {
+                        checkboxes.innerHTML = 'Error loading teachers: ' + (data.message || 'Unknown');
+                    }
+                } catch (e) {
+                    checkboxes.innerHTML = 'Failed to fetch teachers.';
+                }
+            } else {
+                tc.style.display = 'none';
+                currentTeachers = [];
+            }
+        }
+
+        async function previewThenConfirm() {
+            const schoolSel = document.getElementById('school-select');
+            const schoolVal = schoolSel.value;
+            const schoolText = schoolSel.options[schoolSel.selectedIndex].text;
+            const recTypeSel = document.getElementById('recipient-type');
+            const recType = recTypeSel.value;
+            const typeText = recTypeSel.options[recTypeSel.selectedIndex].text;
+
+            const title   = document.getElementById('notif-title').value.trim();
+            const message = document.getElementById('notif-message').value.trim();
+            const priority = document.getElementById('notif-priority').value;
+
+            if (!title || !message) { alert("Please enter title and message."); return; }
+
+            let selectedTeachers = [], selectedTeacherNames = [];
+            if (recType === 'SELECTED_TEACHER') {
+                document.querySelectorAll('.teacher-check:checked').forEach(cb => {
+                    selectedTeachers.push(cb.value);
+                    selectedTeacherNames.push(cb.getAttribute('data-name'));
+                });
+                if (selectedTeachers.length === 0) { alert("Please select at least one teacher."); return; }
+            }
+
+            try {
+                const res = await fetch('/api/desktop/notifications/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ school_scope: schoolVal, recipient_type: recType, selected_teacher_ids: selectedTeachers })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    const bd = data.breakdown || {};
+                    document.getElementById('conf-school').innerText = schoolText;
+                    document.getElementById('conf-type').innerText = typeText;
+                    document.getElementById('conf-recipients').innerText = bd.total;
+                    document.getElementById('conf-breakdown').innerText =
+                        recType === 'SELECTED_TEACHER'
+                            ? "Selected: " + selectedTeacherNames.join(', ')
+                            : `Teacher Admins: ${bd.teacher_admins} | Teachers: ${bd.teachers}`;
+                    document.getElementById('conf-title').innerText = title;
+                    document.getElementById('conf-msg').innerText = message;
+                    document.getElementById('conf-priority').innerText = priority;
+                    document.getElementById('confirmModal').style.display = 'flex';
+                } else {
+                    alert('Preview failed: ' + (data.message || data.error));
+                }
+            } catch (e) {
+                alert('Connection failed: ' + e.message);
+            }
+        }
+
+        async function executeSend() {
+            const schoolVal  = document.getElementById('school-select').value;
+            const recType    = document.getElementById('recipient-type').value;
+            const title      = document.getElementById('notif-title').value.trim();
+            const message    = document.getElementById('notif-message').value.trim();
+            const priority   = document.getElementById('notif-priority').value;
+            let selectedTeachers = [];
+            if (recType === 'SELECTED_TEACHER')
+                document.querySelectorAll('.teacher-check:checked').forEach(cb => selectedTeachers.push(cb.value));
+
+            try {
+                const res = await fetch('/api/desktop/notifications/send', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ school_scope: schoolVal, recipient_type: recType, selected_teacher_ids: selectedTeachers, title, message, priority })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    alert("Notification sent successfully to " + data.recipient_count + " recipients.");
+                    document.getElementById('confirmModal').style.display = 'none';
+                    document.getElementById('notif-title').value  = '';
+                    document.getElementById('notif-message').value = '';
+                    loadHistory();
+                } else {
+                    alert('Send failed: ' + (data.message || data.error));
+                }
+            } catch (e) {
+                alert('Connection failed: ' + e.message);
+            }
+        }
+
+        async function loadHistory() {
+            const tb = document.getElementById('history-tbody');
+            try {
+                const res = await fetch('/api/desktop/notifications/history');
+                const data = await res.json();
+                if (res.ok) {
+                    const list = data.data || [];
+                    tb.innerHTML = list.length === 0
+                        ? '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);">No notifications sent yet.</td></tr>'
+                        : list.map(n => `
+                            <tr>
+                                <td>${new Date(n.created_at).toLocaleDateString()}</td>
+                                <td>${n.school_scope === 'ALL' ? 'All Schools' : n.school_scope}</td>
+                                <td>${n.recipient_type}</td>
+                                <td>${n.recipient_count}</td>
+                                <td>${n.title}</td>
+                            </tr>`).join('');
+                } else {
+                    tb.innerHTML = '<tr><td colspan="5" style="color:var(--danger);">Failed to load history.</td></tr>';
+                }
+            } catch (e) {
+                tb.innerHTML = '<tr><td colspan="5" style="color:var(--danger);">Connection error.</td></tr>';
+            }
+        }
+
+        cascadeSchoolChange();
+        loadHistory();
+    </script>
+</body>
+
+</html>
+

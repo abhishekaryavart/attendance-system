@@ -6,115 +6,441 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard — School Teacher Attendance System</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script>
+        // Notification Logic
+        let _notifications = [];
+        let _unreadCount = 0;
+
+        function renderNotificationBadge() {
+            const badge = document.getElementById('notification-badge');
+            if (_unreadCount > 0) {
+                badge.style.display = 'block';
+                badge.innerText = _unreadCount > 99 ? '99+' : _unreadCount;
+            } else {
+                badge.style.display = 'none';
+            }
+        }
+
+        function renderNotificationDropdown() {
+            const list = document.getElementById('notification-list');
+            if (_notifications.length === 0) {
+                list.innerHTML = '<div style="padding: 16px; text-align: center; color: #64748b;">You\'re all caught up.</div>';
+                return;
+            }
+
+            list.innerHTML = _notifications.map(n => `
+                <div style="padding: 12px 16px; border-bottom: 1px solid #f1f5f9; cursor: pointer; background: ${n.is_read ? '#ffffff' : '#f0fdf4'};" onclick="openNotification('${n.id}')">
+                    <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                        <span style="font-weight: 600; color: ${n.is_read ? '#475569' : '#0f172a'};">${n.title}</span>
+                        <span style="font-size: 0.75rem; color: #94a3b8;">${new Date(n.created_at).toLocaleDateString()}</span>
+                    </div>
+                    <div style="color: #64748b; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${n.message}</div>
+                </div>
+            `).join('');
+        }
+
+        async function fetchNotifications() {
+            try {
+                const res = await fetch('/api/desktop/notifications');
+                const data = await res.json();
+                if (res.ok) {
+                    _notifications = data.data || [];
+                    _unreadCount = _notifications.filter(n => !n.is_read).length;
+                    renderNotificationBadge();
+                    if (document.getElementById('notification-dropdown').style.display === 'block') {
+                        renderNotificationDropdown();
+                    }
+                }
+            } catch (e) {
+                console.error('Failed to load notifications', e);
+            }
+        }
+
+        async function fetchUnreadCount() {
+            try {
+                const res = await fetch('/api/desktop/notifications/unread-count');
+                const data = await res.json();
+                if (res.ok && data.unread_count !== undefined) {
+                    _unreadCount = data.unread_count;
+                    renderNotificationBadge();
+                }
+            } catch (e) { }
+        }
+
+        function toggleNotificationDropdown() {
+            const dd = document.getElementById('notification-dropdown');
+            if (dd.style.display === 'none' || dd.style.display === '') {
+                dd.style.display = 'block';
+                renderNotificationDropdown();
+            } else {
+                dd.style.display = 'none';
+            }
+        }
+
+        async function openNotification(id) {
+            const notif = _notifications.find(n => n.id === id);
+            if (notif && !notif.is_read) {
+                notif.is_read = true;
+                _unreadCount = Math.max(0, _unreadCount - 1);
+                renderNotificationBadge();
+                renderNotificationDropdown();
+
+                // background call
+                try {
+                    await fetch(`/api/desktop/notifications/${id}/read`, { method: 'POST' });
+                } catch (e) { }
+            }
+            alert(notif.title + "\\n\\n" + notif.message);
+        }
+
+        async function markAllNotificationsRead() {
+            _notifications.forEach(n => n.is_read = true);
+            _unreadCount = 0;
+            renderNotificationBadge();
+            renderNotificationDropdown();
+
+            try {
+                await fetch('/api/desktop/notifications/mark-all-read', { method: 'POST' });
+            } catch (e) { }
+        }
+
+        // Click outside to close
+        document.addEventListener('click', function (e) {
+            const container = document.getElementById('notification-bell-container');
+            const dd = document.getElementById('notification-dropdown');
+            if (container && dd && dd.style.display === 'block' && !container.contains(e.target)) {
+                dd.style.display = 'none';
+            }
+        });
+
+        // Initialize polling
+        fetchNotifications();
+        setInterval(fetchUnreadCount, 30000); // Poll every 30s
+    </script>
 </head>
 
 <body>
     <div class="app-container">
         <!-- Sidebar -->
         <aside class="sidebar">
+            <button class="sidebar-toggle-btn" id="sidebarToggle" title="Toggle Sidebar">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                </svg>
+            </button>
             <div class="brand">
                 <div class="brand-icon">ST</div>
-                <div class="brand-title">Attendance</div>
+                <div class="brand-title">IndicPro Portal</div>
             </div>
             <ul class="nav-list">
-                <li><a href="/" class="nav-link active">Dashboard</a></li>
-                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
-                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
-                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
-                <li><a href="/settings" class="nav-link">School Settings</a></li>
+                {% if is_super_admin %}
+                <li><a href="/" class="nav-link active" title="Dashboard"><svg fill="none" stroke="currentColor"
+                            viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z">
+                            </path>
+                        </svg><span class="nav-text">Dashboard</span></a></li>
+                <li><a href="/schools" class="nav-link" title="School Management"><svg fill="none" stroke="currentColor"
+                            viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4">
+                            </path>
+                        </svg><span class="nav-text">School Management</span></a></li>
+                <li><a href="/qr" class="nav-link" title="QR Code Display"><svg fill="none" stroke="currentColor"
+                            viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z">
+                            </path>
+                        </svg><span class="nav-text">QR Code Display</span></a></li>
+                <li><a href="/teachers" class="nav-link" title="Teachers Directory"><svg fill="none"
+                            stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z">
+                            </path>
+                        </svg><span class="nav-text">Teachers Directory</span></a></li>
+                <li><a href="/reports" class="nav-link" title="Attendance Reports"><svg fill="none"
+                            stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z">
+                            </path>
+                        </svg><span class="nav-text">Attendance Reports</span></a></li>
+                <li><a href="/notifications" class="nav-link" title="Notifications"><svg fill="none"
+                            stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9">
+                            </path>
+                        </svg><span class="nav-text">Notifications</span></a></li>
+                <li><a href="/audit" class="nav-link" title="Audit"><svg fill="none" stroke="currentColor"
+                            viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z">
+                            </path>
+                        </svg><span class="nav-text">Audit</span></a></li>
+                <li><a href="/settings" class="nav-link" title="System Settings"><svg fill="none" stroke="currentColor"
+                            viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z">
+                            </path>
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                        </svg><span class="nav-text">System Settings</span></a></li>
+                <li><a href="/change-password" class="nav-link" title="Change Password"><svg fill="none"
+                            stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z">
+                            </path>
+                        </svg><span class="nav-text">Change Password</span></a></li>
+                {% elif user and user.role == 'QR_OPERATOR' %}
+                <li><a href="/qr" class="nav-link active" title="QR Code Display"><svg fill="none" stroke="currentColor"
+                            viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z">
+                            </path>
+                        </svg><span class="nav-text">QR Code Display</span></a></li>
+                {% else %}
+                <li><a href="/" class="nav-link active" title="Dashboard"><svg fill="none" stroke="currentColor"
+                            viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z">
+                            </path>
+                        </svg><span class="nav-text">Dashboard</span></a></li>
+                <li><a href="/qr" class="nav-link" title="QR Code Display"><svg fill="none" stroke="currentColor"
+                            viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z">
+                            </path>
+                        </svg><span class="nav-text">QR Code Display</span></a></li>
+                <li><a href="/teachers" class="nav-link" title="Teachers Directory"><svg fill="none"
+                            stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z">
+                            </path>
+                        </svg><span class="nav-text">Teachers Directory</span></a></li>
+                <li><a href="/reports" class="nav-link" title="Attendance Reports"><svg fill="none"
+                            stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z">
+                            </path>
+                        </svg><span class="nav-text">Attendance Reports</span></a></li>
+                <li><a href="/settings" class="nav-link" title="School Settings"><svg fill="none" stroke="currentColor"
+                            viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z">
+                            </path>
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                        </svg><span class="nav-text">School Settings</span></a></li>
+                <li><a href="/change-password" class="nav-link" title="Change Password"><svg fill="none"
+                            stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z">
+                            </path>
+                        </svg><span class="nav-text">Change Password</span></a></li>
+                {% endif %}
             </ul>
             <div class="user-footer">
                 <div class="user-info">
                     <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
-                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
+                    <span class="user-role">{{ user.role if user else 'ADMIN' }}</span>
                 </div>
-                <a href="/logout" class="btn btn-secondary"
-                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+                <a href="/logout" class="btn btn-secondary" title="Logout"
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem; display: flex; align-items: center; justify-content: center;"><svg
+                        fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1">
+                        </path>
+                    </svg><span class="nav-text" style="margin-left: 0.4rem;">Logout</span></a>
             </div>
         </aside>
 
         <!-- Main Content -->
-        <main class="main-content">
+        <main class="main-content" style="background-color: #f1f5f9;">
+            {% if inactive_error %}
+            <div
+                style="background-color: #fef9c3; border: 1px solid #facc15; color: #854d0e; padding: 1.25rem; border-radius: 12px; margin-bottom: 2rem; font-weight: 600;">
+                {{ inactive_error }}
+            </div>
+            {% endif %}
+
             <div class="header-bar">
                 <div>
-                    <h1 class="page-title">Admin Dashboard</h1>
-                    <p class="page-subtitle">Overview of today's teacher attendance and system status</p>
+                    <h1 class="page-title" style="color: #1e3a8a;">Admin Dashboard</h1>
+                    <p class="page-subtitle" style="color: #64748b;">Overview of today's teacher attendance and system
+                        status</p>
                 </div>
-                <div style="display: flex; gap: 1rem;">
-                    <a href="/qr" class="btn btn-primary">Open Dynamic QR Display</a>
+                <div style="display: flex; gap: 1rem; align-items: center; position: relative;">
+                    <!-- Notification Bell -->
+                    <div id="notification-bell-container"
+                        style="position: relative; cursor: pointer; margin-right: 15px;">
+                        <div onclick="toggleNotificationDropdown()">
+                            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="28" height="28"
+                                style="color: #64748b;">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9">
+                                </path>
+                            </svg>
+                            <div id="notification-badge"
+                                style="display: none; position: absolute; top: -5px; right: -5px; background: #e11d48; color: white; border-radius: 12px; font-size: 0.75rem; padding: 2px 6px; font-weight: bold;">
+                            </div>
+                        </div>
+
+                        <!-- Dropdown Panel -->
+                        <div id="notification-dropdown"
+                            style="display: none; position: absolute; top: 40px; right: 0; width: 350px; background: white; border: 1px solid #e2e8f0; border-radius: 8px; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); z-index: 1000; overflow: hidden; font-size: 0.9rem;">
+                            <div
+                                style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #e2e8f0; background: #f8fafc;">
+                                <h3 style="margin: 0; font-size: 0.95rem; font-weight: 600; color: #1e293b;">
+                                    Notifications</h3>
+                                <a href="#" onclick="event.stopPropagation(); markAllNotificationsRead(); return false;"
+                                    style="font-size: 0.8rem; color: #2563eb; text-decoration: none;">Mark all as
+                                    read</a>
+                            </div>
+                            <div id="notification-list" style="max-height: 320px; overflow-y: auto; padding: 0;">
+                                <div style="padding: 16px; text-align: center; color: #64748b;">Loading notifications...
+                                </div>
+                            </div>
+                            <div
+                                style="padding: 10px; text-align: center; border-top: 1px solid #e2e8f0; background: #f8fafc;">
+                                <a href="/teacher-notifications"
+                                    style="font-size: 0.85rem; color: #2563eb; text-decoration: none; font-weight: 500;">View
+                                    All Notifications</a>
+                            </div>
+                        </div>
+                    </div>
+
+                    <a href="/qr" class="btn btn-primary" style="background-color: #2563eb; color: #ffffff;">Open
+                        Dynamic QR Display</a>
                 </div>
             </div>
 
             <!-- Stats Grid -->
             <div class="stats-grid">
-                <div class="stat-card">
+                <div class="stat-card" style="border-top: 4px solid #1e3a8a;">
                     <span class="stat-title">Total Teachers</span>
-                    <span class="stat-value" id="stat-total-teachers">{{ stats.total_teachers if stats else 0 }}</span>
+                    <span class="stat-value" id="stat-total-teachers" style="color: #0f172a;">{{ stats.total_teachers if
+                        stats and stats.total_teachers is defined else 0 }}</span>
                 </div>
-                <div class="stat-card">
+                <div class="stat-card" style="border-top: 4px solid #2563eb;">
                     <span class="stat-title">Present Today</span>
-                    <span class="stat-value" style="color: var(--success);" id="stat-present">{{ stats.present_count if
-                        stats else 0 }}</span>
+                    <span class="stat-value" id="stat-present" style="color: #2563eb;">{{ stats.present if stats and
+                        stats.present is defined else 0 }}</span>
                 </div>
-                <div class="stat-card">
+                <div class="stat-card" style="border-top: 4px solid #facc15;">
                     <span class="stat-title">Late Check-ins</span>
-                    <span class="stat-value" style="color: var(--warning);" id="stat-late">{{ stats.late_count if stats
-                        else 0 }}</span>
+                    <span class="stat-value" id="stat-late" style="color: #a16207;">{{ stats.late_in if stats and
+                        stats.late_in is defined else 0 }}</span>
                 </div>
-                <div class="stat-card">
-                    <span class="stat-title">Absent / Missing</span>
-                    <span class="stat-value" style="color: var(--danger);" id="stat-absent">{{ stats.absent_count if
-                        stats else 0 }}</span>
+                <div class="stat-card" style="border-top: 4px solid #eab308;">
+                    <span class="stat-title">Absent / Missing OUT / SP</span>
+                    {% set absent_val = (stats.absent if stats and stats.absent is defined else 0) + (stats.missing_out
+                    if stats and stats.missing_out is defined else 0) + (stats.special if stats and stats.special is
+                    defined else 0) %}
+                    <span class="stat-value" id="stat-absent" style="color: #854d0e;">{{ absent_val }}</span>
                 </div>
             </div>
 
             <!-- Recent Activity Table -->
-            <div class="table-card">
+            <div class="table-card" style="border-radius: 12px; border: 1px solid #d1d5db; background: #ffffff;">
                 <div
-                    style="padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
-                    <h2 style="font-size: 1.1rem; font-weight: 700;">Today's Attendance Stream</h2>
-                    <span class="badge badge-info">Live Sync</span>
+                    style="padding: 1.25rem 1.5rem; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; background: #eff6ff;">
+                    <h2 style="font-size: 1.1rem; font-weight: 700; color: #1e3a8a;">Today's Attendance Stream</h2>
+                    <span class="badge"
+                        style="background-color: #fef9c3; color: #a16207; border: 1px solid #facc15;">Live Sync</span>
                 </div>
-                <table class="custom-table">
-                    <thead>
-                        <tr>
-                            <th>Teacher Code</th>
-                            <th>Name</th>
-                            <th>Department</th>
-                            <th>IN Time</th>
-                            <th>IN Status</th>
-                            <th>OUT Time</th>
-                            <th>OUT Status</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% if recent_records %}
-                        {% for rec in recent_records %}
-                        <tr>
-                            <td><strong>{{ rec.teacher_code }}</strong></td>
-                            <td>{{ rec.teacher_name }}</td>
-                            <td>{{ rec.department }}</td>
-                            <td>{{ rec.in_time or '—' }}</td>
-                            <td><span
-                                    class="badge badge-{{ 'success' if rec.in_status == 'ON_TIME' else ('warning' if rec.in_status == 'LATE_IN' else 'danger') }}">{{
-                                    rec.in_status or '—' }}</span></td>
-                            <td>{{ rec.out_time or '—' }}</td>
-                            <td><span
-                                    class="badge badge-{{ 'success' if rec.out_status == 'ON_TIME_OUT' else 'warning' }}">{{
-                                    rec.out_status or '—' }}</span></td>
-                        </tr>
-                        {% endfor %}
-                        {% else %}
-                        <tr>
-                            <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 2rem;">No
-                                attendance records registered for today yet.</td>
-                        </tr>
-                        {% endif %}
-                    </tbody>
-                </table>
+                <div class="table-scrollable-container"
+                    style="max-height: 480px; overflow-y: auto; border-bottom: 1px solid #e2e8f0;">
+                    <table class="custom-table" style="width: 100%; border-collapse: separate; border-spacing: 0;">
+                        <thead style="position: sticky; top: 0; z-index: 10;">
+                            <tr style="background-color: #fafafa;">
+                                <th
+                                    style="color: #334155; border-bottom: 1px solid #cbd5e1; padding: 0.75rem 1.5rem; text-align: left;">
+                                    Teacher Code</th>
+                                <th
+                                    style="color: #334155; border-bottom: 1px solid #cbd5e1; padding: 0.75rem 1.5rem; text-align: left;">
+                                    Name</th>
+                                <th
+                                    style="color: #334155; border-bottom: 1px solid #cbd5e1; padding: 0.75rem 1.5rem; text-align: left;">
+                                    Department</th>
+                                <th
+                                    style="color: #334155; border-bottom: 1px solid #cbd5e1; padding: 0.75rem 1.5rem; text-align: left;">
+                                    IN Time</th>
+                                <th
+                                    style="color: #334155; border-bottom: 1px solid #cbd5e1; padding: 0.75rem 1.5rem; text-align: left;">
+                                    IN Status</th>
+                                <th
+                                    style="color: #334155; border-bottom: 1px solid #cbd5e1; padding: 0.75rem 1.5rem; text-align: left;">
+                                    OUT Time</th>
+                                <th
+                                    style="color: #334155; border-bottom: 1px solid #cbd5e1; padding: 0.75rem 1.5rem; text-align: left;">
+                                    OUT Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% if recent_records and recent_records | length > 0 %}
+                            {% for rec in recent_records %}
+                            <tr>
+                                <td style="color:#0f172a;"><strong>{{ rec.teacher_code }}</strong></td>
+                                <td style="color:#0f172a;">{{ rec.teacher_name }}</td>
+                                <td style="color:#64748b;">{{ rec.department }}</td>
+                                <td style="color:#0f172a;">{{ rec.in_time or '—' }}</td>
+                                <td>
+                                    {% set in_stat = rec.in_status or '—' %}
+                                    {% if in_stat in ['ON_TIME', 'EARLY_IN'] %}
+                                    <span class="badge" style="background: #eff6ff; color: #2563eb;">{{ in_stat
+                                        }}</span>
+                                    {% elif in_stat in ['LATE_IN', 'SP'] %}
+                                    <span class="badge" style="background: #fef9c3; color: #a16207;">{{ in_stat
+                                        }}</span>
+                                    {% else %}
+                                    <span class="badge" style="background: #f1f5f9; color: #64748b;">{{ in_stat
+                                        }}</span>
+                                    {% endif %}
+                                </td>
+                                <td style="color:#0f172a;">{{ rec.out_time or '—' }}</td>
+                                <td>
+                                    {% set out_stat = rec.out_status or '—' %}
+                                    {% if out_stat in ['ON_TIME_OUT', 'LATE_OUT'] %}
+                                    <span class="badge" style="background: #eff6ff; color: #2563eb;">{{ out_stat
+                                        }}</span>
+                                    {% elif out_stat in ['EARLY_OUT', 'MISSING_OUT'] %}
+                                    <span class="badge" style="background: #fef9c3; color: #a16207;">{{ out_stat
+                                        }}</span>
+                                    {% else %}
+                                    <span class="badge" style="background: #f1f5f9; color: #64748b;">{{ out_stat
+                                        }}</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                            {% else %}
+                            <tr>
+                                <td colspan="7" style="text-align: center; color: #64748b; padding: 3rem;">
+                                    <div style="display:flex; flex-direction:column; align-items:center;">
+                                        <svg style="width: 48px; height: 48px; color: #d1d5db; margin-bottom: 1rem;"
+                                            fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                                            xmlns="http://www.w3.org/2000/svg">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                                        </svg>
+                                        <span style="font-size: 1rem; font-weight: 500;">No attendance records properly
+                                            registered for today yet.</span>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endif %}
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </main>
     </div>
+
+    <script>
+        // Sidebar toggle handled by main.js
+        // Dashboard-specific performance marker
+        console.info('[NavPerf] Dashboard HTML rendered at', performance.now().toFixed(0), 'ms');
+    </script>
 </body>
 
 </html>

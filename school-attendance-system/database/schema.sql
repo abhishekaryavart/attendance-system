@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS teachers (
 -- Stores dynamic QR code session token hashes issued by backend API
 CREATE TABLE IF NOT EXISTS qr_sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
     mode VARCHAR(5) NOT NULL CHECK (mode IN ('IN', 'OUT')),
     token_hash VARCHAR(64) NOT NULL UNIQUE,
     issued_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -74,15 +75,19 @@ CREATE TABLE IF NOT EXISTS qr_sessions (
 -- Stores daily teacher check-in and check-out attendance records
 CREATE TABLE IF NOT EXISTS attendance (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    -- Multi-tenant separation: Attendance belongs to a specific school
+    school_id UUID REFERENCES schools(id) ON DELETE CASCADE,
     -- Historical Data Protection: ON DELETE RESTRICT prevents accidental teacher record deletion if attendance history exists
     teacher_id UUID NOT NULL REFERENCES teachers(id) ON DELETE RESTRICT,
     attendance_date DATE NOT NULL,
     in_time TIMESTAMPTZ,
     out_time TIMESTAMPTZ,
-    -- Updated Attendance Status Model: IN (EARLY_IN, ON_TIME, LATE_IN, ABSENT)
-    in_status VARCHAR(20) CHECK (in_status IN ('EARLY_IN', 'ON_TIME', 'LATE_IN', 'ABSENT')),
+    -- Updated Attendance Status Model: IN (EARLY_IN, ON_TIME, LATE_IN, ABSENT, SP)
+    in_status VARCHAR(20) CHECK (in_status IN ('EARLY_IN', 'ON_TIME', 'LATE_IN', 'ABSENT', 'SP')),
     -- Updated Attendance Status Model: OUT (EARLY_OUT, ON_TIME_OUT, LATE_OUT, MISSING_OUT)
     out_status VARCHAR(20) CHECK (out_status IN ('EARLY_OUT', 'ON_TIME_OUT', 'LATE_OUT', 'MISSING_OUT')),
+    reason TEXT,
+    marked_by TEXT,
     in_qr_session_id UUID REFERENCES qr_sessions(id) ON DELETE SET NULL,
     out_qr_session_id UUID REFERENCES qr_sessions(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,

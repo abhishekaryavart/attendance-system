@@ -13,7 +13,7 @@ def teacher_login():
     Input: {"teacher_code": "...", "password": "..."}
     """
     data = request.get_json(silent=True) or {}
-    teacher_code = data.get('teacher_code', '').strip()
+    teacher_code = (data.get('teacher_code') or data.get('username') or '').strip()
     password = data.get('password', '')
 
     if not teacher_code or not password:
@@ -68,3 +68,24 @@ def teacher_only_test():
         "message": "Teacher access granted.",
         "user_id": g.current_user['user_id']
     }), 200
+
+@auth_bp.route('/api/auth/change-password', methods=['POST'])
+@require_auth
+def change_password_route():
+    """
+    Change Password Endpoint.
+    POST /api/auth/change-password
+    Requires: Authenticated JWT.
+    Payload: {"current_password": "...", "new_password": "..."}
+    """
+    data = request.get_json(silent=True) or {}
+    current_pw = data.get('current_password') or data.get('old_password')
+    new_pw = data.get('new_password')
+    
+    user_id = g.current_user['user_id']
+    user_type = g.current_user['user_type']
+    ip_address = request.remote_addr
+    
+    from services.auth_service import change_password
+    status_code, payload = change_password(user_id, user_type, current_pw, new_pw, ip_address)
+    return jsonify(payload), status_code

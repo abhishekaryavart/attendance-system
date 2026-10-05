@@ -2,236 +2,936 @@
 <html lang="en">
 
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Teachers Directory — School Teacher Attendance System</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Teachers Directory — IndicPro Portal</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+  <style>
+    /* ── modal overlay ───────────────────────────────────────────── */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, .6);
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+
+    .modal-overlay.open {
+      display: flex;
+    }
+
+    .modal-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 2rem;
+      width: 440px;
+      max-width: 95vw;
+      max-height: 90vh;
+      overflow-y: auto;
+      color: var(--text-main);
+      box-shadow: var(--shadow);
+    }
+
+    .modal-title {
+      margin: 0 0 1.25rem;
+      font-size: 1.2rem;
+      font-weight: 700;
+    }
+
+    /* ── form fields inside modal ────────────────────────────────── */
+    .mf-group {
+      display: flex;
+      flex-direction: column;
+      gap: .35rem;
+      margin-bottom: .9rem;
+    }
+
+    .mf-label {
+      font-size: .82rem;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    .mf-label .req {
+      color: var(--danger);
+      margin-left: .15rem;
+    }
+
+    .mf-input {
+      width: 100%;
+      padding: .6rem .85rem;
+      border-radius: 6px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-primary);
+      color: var(--text-main);
+      font-size: .9rem;
+      outline: none;
+    }
+
+    .mf-input:focus {
+      border-color: var(--accent-primary);
+    }
+
+    /* ── success confirmation panel (shown after teacher created) ── */
+    .success-panel {
+      background: rgba(16, 185, 129, .10);
+      border: 1px solid var(--success);
+      border-radius: 10px;
+      padding: 1.25rem 1.4rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .success-panel .sp-heading {
+      font-weight: 700;
+      color: var(--success);
+      margin-bottom: .9rem;
+      font-size: .95rem;
+    }
+
+    .sp-row {
+      margin-top: .65rem;
+    }
+
+    .sp-label {
+      font-size: .72rem;
+      text-transform: uppercase;
+      font-weight: 700;
+      letter-spacing: .6px;
+      color: var(--text-muted);
+      margin-bottom: .15rem;
+    }
+
+    .sp-value {
+      font-weight: 700;
+      color: var(--text-main);
+    }
+
+    .sp-value.id-val {
+      font-size: 1.05rem;
+      color: var(--accent-primary);
+      letter-spacing: .4px;
+    }
+
+    /* ── error banner inside modal ───────────────────────────────── */
+    .modal-error {
+      background: rgba(239, 68, 68, .13);
+      border: 1px solid var(--danger);
+      color: var(--danger);
+      padding: .7rem .9rem;
+      border-radius: 7px;
+      font-size: .88rem;
+      margin-bottom: .9rem;
+      line-height: 1.5;
+    }
+
+    /* ── modal footer ────────────────────────────────────────────── */
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: .75rem;
+      margin-top: 1.25rem;
+    }
+
+    /* ── Teacher ID badge in table ───────────────────────────────── */
+    .tid-badge {
+      font-family: monospace;
+      font-size: .85rem;
+      background: rgba(99, 102, 241, .12);
+      color: var(--accent-primary);
+      border-radius: 5px;
+      padding: .15rem .5rem;
+    }
+  </style>
 </head>
 
 <body>
-    <div class="app-container">
-        <!-- Sidebar -->
-        <aside class="sidebar">
-            <div class="brand">
-                <div class="brand-icon">ST</div>
-                <div class="brand-title">Attendance</div>
-            </div>
-            <ul class="nav-list">
-                <li><a href="/" class="nav-link">Dashboard</a></li>
-                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
-                <li><a href="/teachers" class="nav-link active">Teachers Directory</a></li>
-                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
-                <li><a href="/settings" class="nav-link">School Settings</a></li>
-            </ul>
-            <div class="user-footer">
-                <div class="user-info">
-                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
-                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
-                </div>
-                <a href="/logout" class="btn btn-secondary"
-                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
-            </div>
-        </aside>
+  <div class="app-container">
 
-        <!-- Main Content -->
-        <main class="main-content">
-            <div class="header-bar" style="display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                    <h1 class="page-title">Teacher Management Directory</h1>
-                    <p class="page-subtitle">View and manage registered teachers</p>
-                </div>
-                <button class="btn btn-primary" onclick="openAddModal()">+ Add New Teacher</button>
-            </div>
-
-            <div class="table-card">
-                <table class="custom-table">
-                    <thead>
-                        <tr>
-                            <th>Teacher Code</th>
-                            <th>Full Name</th>
-                            <th>Mobile</th>
-                            <th>Department</th>
-                            <th>Designation</th>
-                            <th>Status</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% if teachers %}
-                        {% for t in teachers %}
-                        {% set next_status = 'inactive' if t.status == 'active' else 'active' %}
-                        <tr>
-                            <td><strong>{{ t.teacher_code }}</strong></td>
-                            <td>{{ t.name }}</td>
-                            <td>{{ t.mobile }}</td>
-                            <td>{{ t.department }}</td>
-                            <td>{{ t.designation }}</td>
-                            <td><span class="badge badge-{{ 'success' if t.status == 'active' else 'danger' }}">{{
-                                    t.status }}</span></td>
-                            <td>
-                                <button class="btn btn-secondary" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;"
-                                    onclick="openEditModal('{{ t.id }}', '{{ t.name }}', '{{ t.mobile }}', '{{ t.department }}', '{{ t.designation }}', '{{ t.status }}')">Edit</button>
-                                <button class="btn btn-{{ 'danger' if t.status == 'active' else 'primary' }}"
-                                    style="padding: 0.25rem 0.5rem; font-size: 0.75rem;"
-                                    onclick="toggleTeacherStatus('{{ t.id }}', '{{ next_status }}')">
-                                    {{ 'Deactivate' if t.status == 'active' else 'Activate' }}
-                                </button>
-                            </td>
-                        </tr>
-                        {% endfor %}
-                        {% else %}
-                        <tr>
-                            <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 2rem;">No
-                                teacher profiles found in system.</td>
-                        </tr>
-                        {% endif %}
-                    </tbody>
-                </table>
-            </div>
-        </main>
-    </div>
-
-    <!-- Modal for Adding/Editing Teacher -->
-    <div id="teacherModal"
-        style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); align-items: center; justify-content: center; z-index: 1000;">
-        <div
-            style="background: var(--bg-card, #1e293b); padding: 2rem; border-radius: 8px; width: 420px; max-width: 90%; color: var(--text-main, #f8fafc);">
-            <h3 id="modalTitle" style="margin-top: 0; margin-bottom: 1rem; font-size: 1.25rem;">Add Teacher</h3>
-            <form id="teacherForm" onsubmit="handleTeacherFormSubmit(event)">
-                <input type="hidden" id="teacherId" name="teacherId">
-                <div style="margin-bottom: 0.75rem;">
-                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Teacher Code</label>
-                    <input type="text" id="teacherCode" required
-                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
-                </div>
-                <div style="margin-bottom: 0.75rem;">
-                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Full Name</label>
-                    <input type="text" id="teacherName" required
-                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
-                </div>
-                <div style="margin-bottom: 0.75rem;">
-                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Mobile</label>
-                    <input type="text" id="teacherMobile" required
-                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
-                </div>
-                <div style="margin-bottom: 0.75rem;" id="passwordGroup">
-                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Password</label>
-                    <input type="password" id="teacherPassword"
-                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
-                </div>
-                <div style="margin-bottom: 0.75rem;">
-                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Department</label>
-                    <input type="text" id="teacherDept" required
-                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
-                </div>
-                <div style="margin-bottom: 1.25rem;">
-                    <label style="display: block; font-size: 0.85rem; margin-bottom: 0.25rem;">Designation</label>
-                    <input type="text" id="teacherDesig" required
-                        style="width: 100%; padding: 0.5rem; border-radius: 4px; border: 1px solid #334155; background: #0f172a; color: white;">
-                </div>
-                <div style="display: flex; justify-content: flex-end; gap: 0.75rem;">
-                    <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Save</button>
-                </div>
-            </form>
+    <!-- ── Sidebar ───────────────────────────────────────────────── -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">IP</div>
+        <div class="brand-title">IndicPro Portal</div>
+      </div>
+      <ul class="nav-list">
+        {% if is_super_admin %}
+        <li><a href="/" class="nav-link">Dashboard</a></li>
+        <li><a href="/schools" class="nav-link">School Management</a></li>
+        <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+        <li><a href="/teachers" class="nav-link active">User Directory</a></li>
+        <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+        <li><a href="/settings" class="nav-link">System Settings</a></li>
+        <li><a href="/change-password" class="nav-link">Change Password</a></li>
+        {% elif user and user.role == 'QR_OPERATOR' %}
+        <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
+        {% else %}
+        <li><a href="/" class="nav-link">Dashboard</a></li>
+        <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+        <li><a href="/teachers" class="nav-link active">User Directory</a></li>
+        <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+        <li><a href="/settings" class="nav-link">School Settings</a></li>
+        <li><a href="/change-password" class="nav-link">Change Password</a></li>
+        {% endif %}
+      </ul>
+      <div class="user-footer">
+        <div class="user-info">
+          <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
+          <span class="user-role">{{ user.role if user else 'ADMIN' }}</span>
         </div>
+        <a href="/logout" class="btn btn-secondary" style="padding:.4rem .75rem; font-size:.8rem;">Logout</a>
+      </div>
+    </aside>
+
+    <!-- ── Main content ───────────────────────────────────────────── -->
+    <main class="main-content">
+
+      {% if inactive_error %}
+      <div style="background:rgba(239,68,68,.15); border:1px solid var(--danger);
+                color:var(--danger); padding:1.25rem; border-radius:12px;
+                margin-bottom:2rem; font-weight:600;">
+        {{ inactive_error }}
+      </div>
+      {% endif %}
+
+      <div class="header-bar">
+        <div>
+          <h1 class="page-title">User Management</h1>
+          <p class="page-subtitle">View and manage registered users and staff</p>
+        </div>
+        <div style="display: flex; gap: 1rem; align-items: center;">
+          <div style="position: relative; display: inline-block;">
+            <button class="btn btn-secondary" onclick="toggleExportMenu()"
+              style="display:flex; align-items:center; gap:0.5rem; padding: 0.6rem 1rem;">
+              Export Users ▼
+            </button>
+            <div id="exportMenu"
+              style="display:none; position:absolute; top:100%; right:0; background:var(--bg-surface); border:1px solid var(--border-color); border-radius:6px; box-shadow:var(--shadow); margin-top:0.5rem; z-index:100; min-width:140px;">
+              <a href="#" onclick="handleExportExcel(event)"
+                style="display:block; padding:0.6rem 1rem; color:var(--text-main); text-decoration:none; font-size:0.9rem; border-bottom:1px solid var(--border-color);">Export
+                Excel</a>
+              <a href="#" onclick="handleExportPDF(event)"
+                style="display:block; padding:0.6rem 1rem; color:var(--text-main); text-decoration:none; font-size:0.9rem;">Export
+                PDF</a>
+            </div>
+          </div>
+          <button class="btn btn-primary" onclick="openAddModal()">+ Add New User</button>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <table class="custom-table">
+          <thead>
+            <tr>
+              <th>User ID</th>
+              <th>Full Name</th>
+              <th>User Type</th>
+              <th>Mobile</th>
+              <th>Department</th>
+              <th>Designation</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% if teachers %}
+            {% for t in teachers %}
+            {% set next_status = 'inactive' if t.status == 'active' else 'active' %}
+            {% set name_clean = (t.name or '') | replace("'", "\\'") %}
+            {% set dept_clean = (t.department or '') | replace("'", "\\'") %}
+            {% set desig_clean = (t.designation or '') | replace("'", "\\'") %}
+            <tr>
+              <td><span class="tid-badge">{{ t.teacher_code }}</span></td>
+              <td>{{ t.name }}</td>
+              <td>
+                {% if t.role == 'QR_STAFF' %}
+                <span class="role-badge"
+                  style="font-size:.75rem; font-weight:600; padding:2px 6px; border-radius:4px; background:var(--bg-secondary); color:var(--text-main);">QR
+                  STAFF</span>
+                {% else %}
+                <span class="role-badge"
+                  style="font-size:.75rem; font-weight:600; padding:2px 6px; border-radius:4px; background:var(--bg-secondary); color:var(--text-main);">TEACHER</span>
+                {% endif %}
+              </td>
+              <td>{{ t.mobile }}</td>
+              <td>{{ t.department or '—' }}</td>
+              <td>{{ t.designation or '—' }}</td>
+              <td>
+                <span class="badge badge-{{ 'success' if t.status == 'active' else 'danger' }}">
+                  {{ t.status }}
+                </span>
+              </td>
+              <td>
+                <button class="btn btn-secondary" style="padding:.25rem .5rem; font-size:.75rem;" onclick="openEditModal(
+                          '{{ t.id }}',
+                          '{{ t.teacher_code }}',
+                          '{{ t.name }}',
+                          '{{ t.mobile }}',
+                          '{{ dept_clean }}',
+                          '{{ desig_clean }}',
+                          '{{ t.status }}',
+                          '{{ t.role }}'
+                        )">Edit</button>
+                <button class="btn btn-secondary" style="padding:.25rem .5rem; font-size:.75rem;"
+                  onclick="openPasswordResetModal('{{ t.id }}', '{{ name_clean }}', '{{ t.teacher_code }}')">Reset
+                  Password</button>
+                <button class="btn btn-{{ 'danger' if t.status == 'active' else 'primary' }}"
+                  style="padding:.25rem .5rem; font-size:.75rem;"
+                  onclick="toggleStatus('{{ t.id }}', '{{ next_status }}')">
+                  {{ 'Deactivate' if t.status == 'active' else 'Activate' }}
+                </button>
+              </td>
+            </tr>
+            {% endfor %}
+            {% else %}
+            <tr>
+              <td colspan="8" style="text-align:center; color:var(--text-muted); padding:2rem;">
+                No user profiles found. Click <strong>+ Add New User</strong> to add one.
+              </td>
+            </tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+
+    </main>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════
+     ADD / EDIT TEACHER MODAL
+     ─────────────────────────────────────────────────────────────
+     Teacher Code is NEVER shown as an input.
+     On Add: backend generates it automatically.
+     On Edit: it is displayed read-only in the success panel only.
+══════════════════════════════════════════════════════════════════ -->
+  <div id="teacherModal" class="modal-overlay" role="dialog" aria-modal="true">
+    <div class="modal-box">
+
+      <h3 class="modal-title" id="modalTitle">Add New User</h3>
+
+      <!-- Success panel — hidden until a teacher is created successfully -->
+      <div class="success-panel" id="successPanel" style="display:none;">
+        <div class="sp-heading">✓ User created successfully.</div>
+        <div class="sp-row">
+          <div class="sp-label">User Name</div>
+          <div class="sp-value" id="spName">—</div>
+        </div>
+        <div class="sp-row">
+          <div class="sp-label">User ID</div>
+          <div class="sp-value id-val" id="spTeacherId">—</div>
+        </div>
+        <div class="sp-row">
+          <div class="sp-label">Login Username</div>
+          <div class="sp-value id-val" id="spUsername">—</div>
+        </div>
+      </div>
+
+      <!-- Error banner — hidden until a failure occurs -->
+      <div class="modal-error" id="modalError" style="display:none;"></div>
+
+      <!-- Form — hidden after successful creation -->
+      <form id="teacherForm" novalidate>
+        <input type="hidden" id="teacherId">
+
+        <!-- User Type -->
+        <div class="mf-group" id="roleGroup">
+          <label class="mf-label" for="userRole">
+            User Type <span class="req">*</span>
+          </label>
+          <select class="mf-input" id="userRole" onchange="toggleUserTypeFields()">
+            <option value="">[ Select User Type ]</option>
+            <option value="TEACHER">Teacher</option>
+            <option value="QR_STAFF">QR Staff</option>
+          </select>
+        </div>
+
+        <!-- Full Name -->
+        <div class="mf-group">
+          <label class="mf-label" for="teacherName">
+            Full Name<span class="req">*</span>
+          </label>
+          <input class="mf-input" type="text" id="teacherName" placeholder="e.g. Rahul Kumar" required maxlength="100">
+        </div>
+
+        <!-- Mobile -->
+        <div class="mf-group">
+          <label class="mf-label" for="teacherMobile">
+            Mobile<span class="req">*</span>
+          </label>
+          <input class="mf-input" type="tel" id="teacherMobile" placeholder="10-digit mobile number" required
+            maxlength="15">
+        </div>
+
+        <!-- Password (shown on Add only) -->
+        <div class="mf-group" id="pwGroup">
+          <label class="mf-label" for="teacherPassword">
+            Password<span class="req">*</span>
+          </label>
+          <input class="mf-input" type="password" id="teacherPassword" placeholder="Minimum 6 characters" minlength="6"
+            autocomplete="new-password">
+          <small style="color:var(--text-muted); font-size:.76rem;">
+            User will use the generated User&nbsp;ID as login username.
+          </small>
+        </div>
+
+        <div id="teacherOnlyFields">
+          <!-- Department (optional) -->
+          <div class="mf-group">
+            <label class="mf-label" for="teacherDept">Department</label>
+            <input class="mf-input" type="text" id="teacherDept" placeholder="e.g. Mathematics" maxlength="100">
+          </div>
+
+          <!-- Designation (optional) -->
+          <div class="mf-group">
+            <label class="mf-label" for="teacherDesig">Designation</label>
+            <input class="mf-input" type="text" id="teacherDesig" placeholder="e.g. Senior Teacher" maxlength="100">
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+          <button type="button" class="btn btn-primary" id="saveBtn" onclick="handleSave()">
+            Save Teacher
+          </button>
+        </div>
+      </form>
+
+      <!-- Shown only after success — replaces the footer buttons -->
+      <div id="afterSuccess" style="display:none;">
+        <div class="modal-footer">
+          <button class="btn btn-secondary" onclick="closeModal()">Close</button>
+          <button class="btn btn-primary" onclick="addAnother()">Add Another Teacher</button>
+        </div>
+      </div>
+
     </div>
+  </div>
 
-    <script>
-        function openAddModal() {
-            document.getElementById('modalTitle').textContent = 'Add Teacher';
-            document.getElementById('teacherId').value = '';
-            document.getElementById('teacherCode').value = '';
-            document.getElementById('teacherCode').disabled = false;
-            document.getElementById('teacherName').value = '';
-            document.getElementById('teacherMobile').value = '';
-            document.getElementById('teacherPassword').value = '';
-            document.getElementById('teacherPassword').required = true;
-            document.getElementById('passwordGroup').style.display = 'block';
-            document.getElementById('teacherDept').value = '';
-            document.getElementById('teacherDesig').value = '';
-            document.getElementById('teacherModal').style.display = 'flex';
+  <!-- ═══════════════════════════════════════════════════════════════
+     RESET PASSWORD MODAL
+  ══════════════════════════════════════════════════════════════════ -->
+  <div id="resetPwModal" class="modal-overlay" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h3 class="modal-title">Reset Password</h3>
+
+      <!-- User info panel -->
+      <div style="background:var(--bg-secondary); padding:1rem; border-radius:8px; margin-bottom:1.25rem;">
+        <div style="font-size:.85rem; color:var(--text-muted); margin-bottom:.25rem;">User</div>
+        <div style="font-weight:600; color:var(--text-main); margin-bottom:.75rem;" id="rpUserName">—</div>
+        <div style="font-size:.85rem; color:var(--text-muted); margin-bottom:.25rem;">User ID</div>
+        <div style="font-family:monospace; color:var(--accent-primary);" id="rpUserCode">—</div>
+      </div>
+
+      <div class="modal-error" id="rpModalError" style="display:none;"></div>
+      <div class="success-panel" id="rpSuccessPanel" style="display:none;">
+        <div class="sp-heading">✓ Password reset successfully.</div>
+      </div>
+
+      <form id="resetPwForm" novalidate>
+        <input type="hidden" id="rpTeacherId">
+
+        <div class="mf-group">
+          <label class="mf-label" for="rpNewPassword">New Password <span class="req">*</span></label>
+          <input class="mf-input" type="password" id="rpNewPassword" placeholder="Minimum 6 characters" minlength="6"
+            required>
+        </div>
+
+        <div class="mf-group">
+          <label class="mf-label" for="rpConfirmPassword">Confirm Password <span class="req">*</span></label>
+          <input class="mf-input" type="password" id="rpConfirmPassword" placeholder="Confirm new password"
+            minlength="6" required>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeResetPwModal()">Cancel</button>
+          <button type="button" class="btn btn-primary" id="rpSaveBtn" onclick="handleResetPassword()">Reset
+            Password</button>
+        </div>
+      </form>
+
+      <div id="rpAfterSuccess" style="display:none;">
+        <div class="modal-footer">
+          <button class="btn btn-secondary" onclick="closeResetPwModal()">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* ──────────────────────────────────────────────────────────────────────────
+       STATE
+       generatedTeacherId is null until the backend confirms a 201 response.
+       It is NEVER set from any frontend-computed value.
+    ────────────────────────────────────────────────────────────────────────── */
+    var _isEditMode = false;
+    var _saving = false;
+
+    /* ── helpers ─────────────────────────────────────────────────────────────── */
+    function $(id) { return document.getElementById(id); }
+
+    function showError(msg) {
+      var el = $('modalError');
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
+    function clearError() {
+      var el = $('modalError');
+      el.textContent = '';
+      el.style.display = 'none';
+    }
+
+    function setSaving(state) {
+      _saving = state;
+      var btn = $('saveBtn');
+      if (btn) {
+        btn.disabled = state;
+        btn.textContent = state ? 'Saving…' : 'Save Teacher';
+      }
+    }
+
+    /* ── open / close ────────────────────────────────────────────────────────── */
+    function toggleUserTypeFields() {
+      var role = $('userRole').value;
+      if (role === 'QR_STAFF') {
+        $('teacherOnlyFields').style.display = 'none';
+        $('teacherDept').value = '';
+        $('teacherDesig').value = '';
+      } else {
+        $('teacherOnlyFields').style.display = 'block';
+      }
+    }
+
+    function openAddModal() {
+      _isEditMode = false;
+      $('modalTitle').textContent = 'Add New User';
+      $('roleGroup').style.display = 'flex';
+      $('userRole').value = '';
+      toggleUserTypeFields();
+      $('teacherId').value = '';
+      $('teacherName').value = '';
+      $('teacherMobile').value = '';
+      $('teacherPassword').value = '';
+      $('teacherDept').value = '';
+      $('teacherDesig').value = '';
+      $('teacherPassword').required = true;
+      $('pwGroup').style.display = 'block';
+      $('successPanel').style.display = 'none';
+      $('afterSuccess').style.display = 'none';
+      $('teacherForm').style.display = 'block';
+      clearError();
+      setSaving(false);
+      $('teacherModal').classList.add('open');
+    }
+
+    function openEditModal(id, teacherCode, name, mobile, dept, desig, status, role) {
+      _isEditMode = true;
+      $('modalTitle').textContent = 'Edit User — ' + teacherCode;
+      $('roleGroup').style.display = 'none';
+      if (role === 'QR_STAFF') {
+        $('teacherOnlyFields').style.display = 'none';
+      } else {
+        $('teacherOnlyFields').style.display = 'block';
+      }
+      $('teacherId').value = id;
+      $('teacherName').value = name;
+      $('teacherMobile').value = mobile;
+      $('teacherPassword').value = '';
+      $('teacherDept').value = dept;
+      $('teacherDesig').value = desig;
+      $('teacherPassword').required = false;
+      $('pwGroup').style.display = 'none';
+      $('successPanel').style.display = 'none';
+      $('afterSuccess').style.display = 'none';
+      $('teacherForm').style.display = 'block';
+      clearError();
+      setSaving(false);
+      $('teacherModal').classList.add('open');
+    }
+
+    function closeModal() {
+      $('teacherModal').classList.remove('open');
+    }
+
+    function openPasswordResetModal(id, name, teacherCode) {
+      $('rpTeacherId').value = id;
+      $('rpUserName').textContent = name || '—';
+      $('rpUserCode').textContent = teacherCode || '—';
+      $('rpNewPassword').value = '';
+      $('rpConfirmPassword').value = '';
+
+      $('rpModalError').style.display = 'none';
+      $('rpSuccessPanel').style.display = 'none';
+      $('rpAfterSuccess').style.display = 'none';
+      $('resetPwForm').style.display = 'block';
+      $('rpSaveBtn').disabled = false;
+      $('rpSaveBtn').textContent = 'Reset Password';
+
+      $('resetPwModal').classList.add('open');
+    }
+
+    function closeResetPwModal() {
+      $('resetPwModal').classList.remove('open');
+    }
+
+    function addAnother() {
+      openAddModal();
+    }
+
+    /* ── save ────────────────────────────────────────────────────────────────── */
+    async function handleSave() {
+      if (_saving) return;
+      clearError();
+
+      var id = $('teacherId').value.trim();
+      var isEdit = !!id;
+      var role = $('userRole').value.trim() || 'TEACHER';
+      var name = $('teacherName').value.trim();
+      var mobile = $('teacherMobile').value.trim();
+      var password = $('teacherPassword').value.trim();
+      var dept = $('teacherDept').value.trim();
+      var desig = $('teacherDesig').value.trim();
+
+      /* ── client-side validation ──────────────────── */
+      if (!isEdit && !role) {
+        showError('Please select a User Type.');
+        return;
+      }
+      if (!name) {
+        showError('Full Name is required.');
+        return;
+      }
+      if (!mobile) {
+        showError('Mobile number is required.');
+        return;
+      }
+      if (!isEdit && !password) {
+        showError('Password is required for new teachers.');
+        return;
+      }
+      if (!isEdit && password.length < 6) {
+        showError('Password must be at least 6 characters.');
+        return;
+      }
+
+      setSaving(true);
+
+      try {
+        var url, method, payload;
+
+        if (isEdit) {
+          /* Edit: PUT /api/desktop/teachers/<id> — no teacher_code or password unless changed */
+          url = '/api/desktop/teachers/' + id;
+          method = 'PUT';
+          payload = { name: name, mobile: mobile, department: dept, designation: desig };
+          if (password) payload.password = password;
+        } else {
+          /* Add: POST /api/desktop/teachers — backend generates teacher_code */
+          url = '/api/desktop/teachers';
+          method = 'POST';
+          payload = {
+            name: name,
+            mobile: mobile,
+            password: password,
+            department: dept,
+            designation: desig,
+            role: role,
+          };
+          /* Do NOT include teacher_code — backend generates it */
         }
 
-        function openEditModal(id, name, mobile, dept, desig, status) {
-            document.getElementById('modalTitle').textContent = 'Edit Teacher';
-            document.getElementById('teacherId').value = id;
-            document.getElementById('teacherCode').value = '';
-            document.getElementById('teacherCode').disabled = true;
-            document.getElementById('teacherName').value = name;
-            document.getElementById('teacherMobile').value = mobile;
-            document.getElementById('teacherPassword').value = '';
-            document.getElementById('teacherPassword').required = false;
-            document.getElementById('passwordGroup').style.display = 'none';
-            document.getElementById('teacherDept').value = dept;
-            document.getElementById('teacherDesig').value = desig;
-            document.getElementById('teacherModal').style.display = 'flex';
+        var res = await fetch(url, {
+          method: method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        var data = await res.json();
+
+        if (!res.ok) {
+          /* Show the actual backend error — never show a fake success */
+          var msg = data.message || data.error || 'Save failed. Please try again.';
+          showError(msg);
+          setSaving(false);
+          return;
         }
 
-        function closeModal() {
-            document.getElementById('teacherModal').style.display = 'none';
+        /* ── Success ──────────────────────────────── */
+        if (isEdit) {
+          /* For edits, just reload the directory table */
+          closeModal();
+          window.location.reload();
+          return;
         }
 
-        async function handleTeacherFormSubmit(e) {
-            e.preventDefault();
-            const id = document.getElementById('teacherId').value;
-            const isEdit = !!id;
+        /* For new teachers: show confirmation panel with generated Teacher ID.
+           generatedTeacherId comes ONLY from the backend 201 response. */
+        var t = data.teacher || {};
+        var teacherCode = t.teacher_code || '—';
+        var teacherName = t.name || name;
 
-            const payload = {
-                name: document.getElementById('teacherName').value.trim(),
-                mobile: document.getElementById('teacherMobile').value.trim(),
-                department: document.getElementById('teacherDept').value.trim(),
-                designation: document.getElementById('teacherDesig').value.trim()
-            };
+        $('spName').textContent = teacherName;
+        $('spTeacherId').textContent = teacherCode;
+        $('spUsername').textContent = teacherCode;  /* teacher_code IS the login username */
 
-            let url = '/api/teachers';
-            let method = 'POST';
+        $('successPanel').style.display = 'block';
+        $('teacherForm').style.display = 'none';
+        $('afterSuccess').style.display = 'block';
+        setSaving(false);
 
-            if (isEdit) {
-                url = '/api/teachers/' + id;
-                method = 'PUT';
-            } else {
-                payload.teacher_code = document.getElementById('teacherCode').value.trim();
-                payload.password = document.getElementById('teacherPassword').value.trim();
+      } catch (err) {
+        showError('Connection error: ' + err.message);
+        setSaving(false);
+      }
+    }
+
+    /* ── status toggle ──────────────────────────────────────────────────────── */
+    async function toggleStatus(id, newStatus) {
+      if (!confirm('Change teacher status to ' + newStatus + '?')) return;
+      try {
+        var res = await fetch('/api/desktop/teachers/' + id, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: newStatus })
+        });
+        var data = await res.json();
+        if (res.ok) {
+          window.location.reload();
+        } else {
+          alert(data.message || data.error || 'Failed to update status.');
+        }
+      } catch (err) {
+        alert('Connection error: ' + err.message);
+      }
+    }
+
+    /* ── close modal on overlay click ────────────────────────────────────────── */
+    document.getElementById('teacherModal').addEventListener('click', function (e) {
+      if (e.target === this) closeModal();
+    });
+    document.getElementById('resetPwModal').addEventListener('click', function (e) {
+      if (e.target === this) closeResetPwModal();
+    });
+
+    /* ── reset password save ─────────────────────────────────────────────────── */
+    async function handleResetPassword() {
+      var btn = $('rpSaveBtn');
+      if (btn.disabled) return;
+
+      var id = $('rpTeacherId').value;
+      var pass = $('rpNewPassword').value;
+      var conf = $('rpConfirmPassword').value;
+      var errEl = $('rpModalError');
+      errEl.style.display = 'none';
+
+      if (!pass || pass.length < 6) {
+        errEl.textContent = 'Password must be at least 6 characters.';
+        errEl.style.display = 'block';
+        return;
+      }
+      if (pass !== conf) {
+        errEl.textContent = 'Passwords do not match.';
+        errEl.style.display = 'block';
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Resetting...';
+
+      try {
+        var res = await fetch('/api/desktop/teachers/' + id + '/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ new_password: pass })
+        });
+        var data = await res.json();
+
+        if (!res.ok) {
+          errEl.textContent = data.message || data.error || 'Password reset failed.';
+          errEl.style.display = 'block';
+          btn.disabled = false;
+          btn.textContent = 'Reset Password';
+          return;
+        }
+
+        $('resetPwForm').style.display = 'none';
+        $('rpSuccessPanel').style.display = 'block';
+        $('rpAfterSuccess').style.display = 'block';
+
+      } catch (err) {
+        errEl.textContent = 'Connection error: ' + err.message;
+        errEl.style.display = 'block';
+        btn.disabled = false;
+        btn.textContent = 'Reset Password';
+      }
+    }
+
+    /* ── export logic ────────────────────────────────────────────────────────── */
+    function toggleExportMenu() {
+      var menu = $('exportMenu');
+      if (menu) menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
+    }
+
+    document.addEventListener('click', function (e) {
+      var btn = document.querySelector('button[onclick="toggleExportMenu()"]');
+      var menu = $('exportMenu');
+      if (btn && menu && !btn.contains(e.target) && !menu.contains(e.target)) {
+        menu.style.display = 'none';
+      }
+    });
+
+    async function fetchSchoolProfile() {
+      try {
+        var res = await fetch('/api/desktop/school-profile');
+        if (res.ok) {
+          var data = await res.json();
+          return data.school || {};
+        }
+      } catch (err) {
+        console.error('Failed to fetch school profile', err);
+      }
+      return {};
+    }
+
+    var rawTeachersData = {{ teachers | tojson | safe if teachers else '[]' }};
+
+    async function handleExportExcel(e) {
+      e.preventDefault();
+      toggleExportMenu();
+      if (!rawTeachersData || rawTeachersData.length === 0) {
+        alert('No user data to export.');
+        return;
+      }
+
+      await withExportLoader(async () => {
+        var exportData = rawTeachersData.map(function (t) {
+          return {
+            'User ID': t.teacher_code || '',
+            'Full Name': t.name || '',
+            'User Type': t.role === 'QR_STAFF' ? 'QR STAFF' : 'TEACHER',
+            'Mobile': t.mobile || '',
+            'Department': t.department || '',
+            'Designation': t.designation || '',
+            'Status': (t.status || '').toUpperCase()
+          };
+        });
+
+        var worksheet = window.XLSX.utils.json_to_sheet(exportData);
+        var workbook = window.XLSX.utils.book_new();
+        window.XLSX.utils.book_append_sheet(workbook, worksheet, "User Directory");
+
+        var d = new Date();
+        var dateStr = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, '0') + "-" + String(d.getDate()).padStart(2, '0');
+        await safeDownloadXLSX(workbook, "IndicPro_User_Directory_" + dateStr + ".xlsx");
+      }, 'Preparing export…', 'Generating Excel file natively');
+    }
+
+    async function handleExportPDF(e) {
+      e.preventDefault();
+      toggleExportMenu();
+
+      if (!rawTeachersData || rawTeachersData.length === 0) {
+        alert('No user data to export.');
+        return;
+      }
+
+      await withExportLoader(async () => {
+        const school = await fetchSchoolProfile();
+        const schoolName = school.school_name || 'IndicPro School';
+        const schoolAddress = school.address || '';
+        const schoolCity = school.city ? (school.city + (school.state ? ', ' + school.state : '')) : '';
+        const schoolContact = (school.official_email ? 'Email: ' + school.official_email : '') +
+          (school.official_phone ? ' | Mobile: ' + school.official_phone : '');
+
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "A4" });
+
+        var d = new Date();
+        var dateStr = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, '0') + "-" + String(d.getDate()).padStart(2, '0');
+
+        var bodyData = rawTeachersData.map(function (t) {
+          return [
+            t.teacher_code || '-',
+            t.name || '-',
+            t.role === 'QR_STAFF' ? 'QR STAFF' : 'TEACHER',
+            t.mobile || '-',
+            t.department || '-',
+            t.designation || '-',
+            (t.status || '').toUpperCase()
+          ];
+        });
+
+        doc.autoTable({
+          startY: 130,
+          head: [['User ID', 'Full Name', 'User Type', 'Mobile', 'Department', 'Designation', 'Status']],
+          body: bodyData,
+          theme: 'grid',
+          headStyles: { fillColor: [41, 128, 185], textColor: 255, fontSize: 10 },
+          bodyStyles: { fontSize: 9 },
+          alternateRowStyles: { fillColor: [245, 245, 245] },
+          margin: { top: 130, bottom: 50, left: 30, right: 30 },
+          didDrawPage: function (data) {
+            // Header (Repeated on every page)
+            doc.setFontSize(16);
+            doc.setTextColor(40);
+            doc.text(schoolName, data.settings.margin.left, 40);
+
+            doc.setFontSize(10);
+            doc.setTextColor(100);
+            var addressLine = schoolAddress + (schoolCity ? ', ' + schoolCity : '');
+            if (addressLine) {
+              doc.text(addressLine, data.settings.margin.left, 55);
+            }
+            if (schoolContact) {
+              doc.text(schoolContact, data.settings.margin.left, 70);
             }
 
-            try {
-                const res = await fetch(url, {
-                    method: method,
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                const data = await res.json();
-                if (res.ok) {
-                    closeModal();
-                    window.location.reload();
-                } else {
-                    alert(data.message || data.error || 'Failed to save teacher.');
-                }
-            } catch (err) {
-                alert('Connection error: ' + err.message);
+            doc.setFontSize(9);
+            doc.text("indicpro.com", doc.internal.pageSize.getWidth() - data.settings.margin.right - 60, 40);
+
+            // Report Title / Stats
+            doc.setFontSize(12);
+            doc.setTextColor(0);
+            doc.text("User Directory Report", data.settings.margin.left, 95);
+
+            doc.setFontSize(9);
+            doc.setTextColor(100);
+            doc.text("Generated On: " + dateStr, data.settings.margin.left, 110);
+            var generatedByText = "Generated By: {{ (user.full_name if user else 'Administrator') | replace("'", "") }}";
+            doc.text(generatedByText, doc.internal.pageSize.getWidth() - data.settings.margin.right - 140, 95);
+            doc.text("Total Users: " + rawTeachersData.length, doc.internal.pageSize.getWidth() - data.settings.margin.right - 140, 110);
+
+            // Footer (Repeated on every page)
+            var str = "Page " + doc.internal.getNumberOfPages();
+            if (typeof doc.putTotalPages === 'function') {
+              str = str + " of " + 'TOTAL_PAGES';
             }
+            doc.setFontSize(9);
+            doc.setTextColor(150);
+            doc.text("© IndicPro.com | In Collaboration with NGAS | All Rights Reserved", data.settings.margin.left, doc.internal.pageSize.getHeight() - 25);
+            doc.text(str, doc.internal.pageSize.getWidth() - data.settings.margin.right - 50, doc.internal.pageSize.getHeight() - 25);
+          }
+        });
+
+        if (typeof doc.putTotalPages === 'function') {
+          doc.putTotalPages('TOTAL_PAGES');
         }
 
-        async function toggleTeacherStatus(id, newStatus) {
-            if (!confirm(`Are you sure you want to change teacher status to ${newStatus}?`)) return;
-            try {
-                const res = await fetch('/api/teachers/' + id, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ status: newStatus })
-                });
-                const data = await res.json();
-                if (res.ok) {
-                    window.location.reload();
-                } else {
-                    alert(data.message || data.error || 'Failed to update status.');
-                }
-            } catch (err) {
-                alert('Connection error: ' + err.message);
-            }
-        }
-    </script>
+        await safeDownloadPDF(doc, "IndicPro_User_Directory_" + dateStr + ".pdf");
+      }, 'Preparing export…', 'Generating PDF file natively');
+    }
+
+
+
+
+
+
+  </script>
 </body>
 
 </html>

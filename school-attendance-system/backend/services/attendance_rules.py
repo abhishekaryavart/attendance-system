@@ -13,7 +13,10 @@ DEFAULT_SCHOOL_SETTINGS = {
     "late_after": "09:10:00",
     "early_out_before": "15:50:00",
     "school_end_time": "16:00:00",
-    "timezone": "Asia/Kolkata"
+    "timezone": "Asia/Kolkata",
+    "auto_absent_enabled": False,
+    "auto_absent_cutoff_time": "12:00:00",
+    "sunday_working": False
 }
 
 
@@ -59,7 +62,10 @@ def validate_school_settings(settings: dict) -> tuple[bool, str | None]:
         "late_after",
         "early_out_before",
         "school_end_time",
-        "timezone"
+        "timezone",
+        "auto_absent_enabled",
+        "auto_absent_cutoff_time",
+        "sunday_working"
     ]
 
     for key in required_keys:
@@ -72,8 +78,16 @@ def validate_school_settings(settings: dict) -> tuple[bool, str | None]:
         l_after = parse_time_string(settings["late_after"])
         e_out = parse_time_string(settings["early_out_before"])
         s_end = parse_time_string(settings["school_end_time"])
+        parse_time_string(settings["auto_absent_cutoff_time"]) # just to validate
     except Exception as e:
         return False, f"Invalid time configuration: {str(e)}"
+    
+    # ensure boolean is correctly typed
+    if str(settings["auto_absent_enabled"]).lower() not in ['true', 'false', '1', '0']:
+        return False, f"Invalid value for auto_absent_enabled: {settings['auto_absent_enabled']}"
+
+    if str(settings.get("sunday_working", False)).lower() not in ['true', 'false', '1', '0']:
+        return False, f"Invalid value for sunday_working: {settings.get('sunday_working')}"
 
     # Validate logical time relationships
     if e_in > l_after:
@@ -95,33 +109,63 @@ def validate_school_settings(settings: dict) -> tuple[bool, str | None]:
     return True, None
 
 
-def get_school_settings() -> dict:
+_mock_teacher_timings = {}
+
+def get_school_settings(school_id: str = None, teacher_id: str = None) -> dict:
     """
-    Retrieves and validates current school_settings from Supabase or fallback defaults.
+    Retrieves and validates current school_settings for a specific school from Supabase or fallback defaults.
+    If teacher_id is provided, attempts to load individual teacher timing first.
     """
-    client = get_supabase_client()
+    try:
+        client = get_supabase_client()
+    except Exception as e:
+        logger.error(f"get_school_settings: DB connection error: {e}")
+        return DEFAULT_SCHOOL_SETTINGS
+
     if client:
+
         try:
-            res = client.table("school_settings").select("*").limit(1).execute()
-            if res.data and len(res.data) > 0:
-                row = res.data[0]
+            row = None
+            if teacher_id:
+                t_query = client.table("teacher_timings").select("*").eq("teacher_id", teacher_id)
+                if school_id:
+                    t_query = t_query.eq("school_id", str(school_id).strip())
+                t_res = t_query.limit(1).execute()
+                if t_res.data and len(t_res.data) > 0:
+                    row = t_res.data[0]
+            
+            if not row:
+                query = client.table("school_settings").select("*")
+                if school_id:
+                    query = query.eq("school_id", str(school_id).strip())
+                res = query.limit(1).execute()
+                if res.data and len(res.data) > 0:
+                    row = res.data[0]
+
+            if row:
                 merged = {
                     "early_in_before": str(row.get("early_in_before", DEFAULT_SCHOOL_SETTINGS["early_in_before"])),
                     "school_start_time": str(row.get("school_start_time", DEFAULT_SCHOOL_SETTINGS["school_start_time"])),
                     "late_after": str(row.get("late_after", DEFAULT_SCHOOL_SETTINGS["late_after"])),
                     "early_out_before": str(row.get("early_out_before", DEFAULT_SCHOOL_SETTINGS["early_out_before"])),
                     "school_end_time": str(row.get("school_end_time", DEFAULT_SCHOOL_SETTINGS["school_end_time"])),
-                    "timezone": str(row.get("timezone", DEFAULT_SCHOOL_SETTINGS["timezone"]))
+                    "timezone": str(row.get("timezone", DEFAULT_SCHOOL_SETTINGS["timezone"])),
+                    "auto_absent_enabled": str(row.get("auto_absent_enabled", DEFAULT_SCHOOL_SETTINGS["auto_absent_enabled"])).lower() in ['true', '1', 't'],
+                    "auto_absent_cutoff_time": str(row.get("auto_absent_cutoff_time", DEFAULT_SCHOOL_SETTINGS["auto_absent_cutoff_time"])),
+                    "sunday_working": str(row.get("sunday_working", DEFAULT_SCHOOL_SETTINGS["sunday_working"])).lower() in ['true', '1', 't']
                 }
                 is_valid, err = validate_school_settings(merged)
                 if is_valid:
                     return merged
                 else:
                     logger.warning(f"Invalid settings in database ({err}), using default settings.")
+                    return DEFAULT_SCHOOL_SETTINGS
         except Exception as e:
             logger.error(f"Error loading school settings: {str(e)}")
-
-    return DEFAULT_SCHOOL_SETTINGS.copy()
+            # Fall through to return defaults below since mock database shouldn't crash it fully
+            
+    # When DB is offline or doesn't return rows, gracefully fallback instead of crashing Dashboard UI natively
+    return DEFAULT_SCHOOL_SETTINGS
 
 
 def convert_to_school_local_time(dt: datetime | str, tz_name: str = 'Asia/Kolkata') -> time:
@@ -207,11 +251,14 @@ def calculate_out_status(out_time: datetime | str, settings: dict = None) -> str
         return "LATE_OUT"
 
 
-def finalize_daily_attendance(attendance_date: str, settings: dict = None) -> dict:
+def finalize_daily_attendance(attendance_date: str, settings: dict = None, school_id: str = None) -> dict:
     """
     Finalizes daily attendance records for a specific attendance_date.
 
     Rules:
+    - Runs only if auto_absent_enabled is True.
+    - Runs only if current server time (in school's timezone) is past auto_absent_cutoff_time.
+    - Runs only if attendance_date is a normal working day (Mon-Sat).
     1. Active teachers with NO check-in record for attendance_date are marked in_status = 'ABSENT'.
     2. Teachers with check-in (in_time IS NOT NULL) but NO check-out (out_time IS NULL) are marked out_status = 'MISSING_OUT'.
     3. Idempotent: Can be run multiple times safely. Does not overwrite existing times or duplicate records.
@@ -222,7 +269,59 @@ def finalize_daily_attendance(attendance_date: str, settings: dict = None) -> di
     from services.attendance_service import _mock_attendance_records
 
     if settings is None:
-        settings = get_school_settings()
+        settings = get_school_settings(school_id)
+
+    # 1. Check if feature is enabled
+    if not settings.get("auto_absent_enabled", False):
+        return {
+            "status": "skipped",
+            "reason": "Automatic absence finalization is disabled.",
+            "school_id": school_id,
+            "attendance_date": attendance_date,
+            "absent_count": 0,
+            "missing_out_count": 0
+        }
+
+    # 2. Check if normal working day
+    # Convert attendance_date to datetime and check weekday
+    try:
+        date_obj = datetime.strptime(attendance_date, "%Y-%m-%d")
+        if date_obj.weekday() == 6 and not settings.get("sunday_working", False): # 0 is Monday, 6 is Sunday
+            return {
+                "status": "skipped",
+                "reason": "Target date is Sunday (Weekly Off) and sunday_working is disabled.",
+                "school_id": school_id,
+                "attendance_date": attendance_date,
+                "absent_count": 0,
+                "missing_out_count": 0
+            }
+    except Exception as e:
+        logger.error(f"Error parsing attendance date: {str(e)}")
+
+    # 3. Check if past cutoff time
+    cutoff = parse_time_string(settings["auto_absent_cutoff_time"])
+    tz_name = settings.get("timezone", "Asia/Kolkata")
+    now_local = convert_to_school_local_time(datetime.now(timezone.utc), tz_name)
+    current_localdt = datetime.now(timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        current_localdt = current_localdt.astimezone(ZoneInfo(tz_name.strip()))
+    except Exception:
+        current_localdt = current_localdt.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    
+    # We only restrict by cutoff if the target date is today in local time.
+    # If the target date is in the past, it's already past the cutoff of that day.
+    target_date_str = current_localdt.strftime("%Y-%m-%d")
+    
+    if attendance_date == target_date_str and now_local < cutoff:
+        return {
+            "status": "skipped",
+            "reason": f"Cutoff time ({cutoff}) has not been reached for the target date.",
+            "school_id": school_id,
+            "attendance_date": attendance_date,
+            "absent_count": 0,
+            "missing_out_count": 0
+        }
 
     client = get_supabase_client()
     absent_count = 0
@@ -234,11 +333,17 @@ def finalize_daily_attendance(attendance_date: str, settings: dict = None) -> di
     if client:
         try:
             # 1. Fetch active teachers
-            t_res = client.table("teachers").select("id").eq("status", "active").execute()
+            t_query = client.table("teachers").select("id").eq("status", "active")
+            if school_id:
+                t_query = t_query.eq("school_id", school_id)
+            t_res = t_query.execute()
             active_teachers = t_res.data or []
 
             # 2. Fetch existing attendance records for the date
-            att_res = client.table("attendance").select("*").eq("attendance_date", attendance_date).execute()
+            att_query = client.table("attendance").select("*").eq("attendance_date", attendance_date)
+            if school_id:
+                att_query = att_query.eq("school_id", school_id)
+            att_res = att_query.execute()
             attendance_records = att_res.data or []
         except Exception as e:
             logger.error(f"Database error during attendance finalization: {str(e)}")
@@ -260,6 +365,7 @@ def finalize_daily_attendance(attendance_date: str, settings: dict = None) -> di
             if client:
                 try:
                     new_absent = {
+                        "school_id": school_id,
                         "teacher_id": t_id,
                         "attendance_date": attendance_date,
                         "in_time": None,
@@ -280,12 +386,13 @@ def finalize_daily_attendance(attendance_date: str, settings: dict = None) -> di
                     "in_status": "ABSENT",
                     "out_status": None,
                     "in_qr_session_id": None,
-                    "out_qr_session_id": None
+                    "out_qr_session_id": None,
+                    "school_id": school_id
                 })
         else:
             # Teacher has a record
             # Check if IN missing on finalized day
-            if rec.get('in_time') is None and rec.get('in_status') != 'ABSENT':
+            if rec.get('in_time') is None and rec.get('in_status') not in ('ABSENT', 'SP'):
                 absent_count += 1
                 rec['in_status'] = 'ABSENT'
                 if client:
@@ -313,7 +420,10 @@ def finalize_daily_attendance(attendance_date: str, settings: dict = None) -> di
 
     return {
         "status": "success",
+        "school_id": school_id,
         "attendance_date": attendance_date,
+        "cutoff_time": settings.get("auto_absent_cutoff_time"),
+        "total_active_teachers": len(active_teachers),
         "absent_count": absent_count,
         "missing_out_count": missing_out_count
     }

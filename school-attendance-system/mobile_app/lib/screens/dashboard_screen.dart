@@ -5,6 +5,8 @@ import '../models/attendance.dart';
 import '../services/auth_service.dart';
 import '../services/attendance_service.dart';
 import '../widgets/status_badge.dart';
+import '../widgets/app_footer.dart';
+import '../services/notification_service.dart';
 
 class DashboardScreen extends StatefulWidget {
   final AuthService? authService;
@@ -28,6 +30,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   AttendanceRecord? _todayAttendance;
   bool _isLoading = true;
   String? _errorMessage;
+  int _unreadCount = 0;
+  final NotificationService _notificationService = NotificationService();
 
   @override
   void initState() {
@@ -77,6 +81,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _errorMessage = 'Network error occurred. Please check your connection.';
         _isLoading = false;
+      });
+    }
+    
+    // Poll notifications
+    _pollUnreadCount();
+  }
+
+  Future<void> _pollUnreadCount() async {
+    final count = await _notificationService.getUnreadCount();
+    if (mounted) {
+      setState(() {
+        _unreadCount = count;
       });
     }
   }
@@ -129,14 +145,195 @@ class _DashboardScreenState extends State<DashboardScreen> {
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh',
-            onPressed: _loadDashboardData,
+            onPressed: () {
+              _loadDashboardData();
+              _pollUnreadCount();
+            },
           ),
-          IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Logout',
-            onPressed: _handleLogout,
+          Stack(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.notifications),
+                onPressed: () {
+                  Navigator.pushNamed(context, AppConstants.routeNotifications).then((_) {
+                    if (mounted) _pollUnreadCount();
+                  });
+                },
+              ),
+              if (_unreadCount > 0)
+                Positioned(
+                  right: 6,
+                  top: 6,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: Colors.red,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    constraints: const BoxConstraints(
+                      minWidth: 16,
+                      minHeight: 16,
+                    ),
+                    child: Text(
+                      '${_unreadCount > 99 ? '99+' : _unreadCount}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
+      ),
+      drawer: Drawer(
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView(
+                padding: EdgeInsets.zero,
+                children: [
+                  DrawerHeader(
+                    decoration: BoxDecoration(color: theme.colorScheme.primary),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        const Text(
+                          'IndicPro',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'School Teacher Attendance',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        if (_teacher != null) ...[
+                          Text(
+                            _teacher!.name.isNotEmpty ? _teacher!.name : 'Teacher Name',
+                            style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500),
+                          ),
+                          Text(
+                            'ID: ${_teacher!.teacherCode.isNotEmpty ? _teacher!.teacherCode : "N/A"}',
+                            style: const TextStyle(color: Colors.white70, fontSize: 13),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.home),
+                    title: const Text('Home'),
+                    selected: true,
+                    selectedColor: theme.colorScheme.primary,
+                    onTap: () {
+                      Navigator.pop(context);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.history),
+                    title: const Text('Attendance History'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.pushNamed(context, AppConstants.routeAttendanceHistory);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.notifications),
+                    title: _unreadCount > 0 
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Notifications'),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.red,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '$_unreadCount',
+                                style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                              ),
+                            )
+                          ],
+                        )
+                      : const Text('Notifications'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.pushNamed(context, AppConstants.routeNotifications).then((_) {
+                        if(mounted) _pollUnreadCount();
+                      });
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.analytics),
+                    title: const Text('My Attendance Report'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.pushNamed(context, AppConstants.routeAttendanceReport);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.lock_reset),
+                    title: const Text('Change Password'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _showChangePasswordDialog();
+                    },
+                  ),
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(Icons.logout, color: Colors.red),
+                    title: const Text('Sign Out', style: TextStyle(color: Colors.red)),
+                    onTap: () async {
+                      Navigator.pop(context);
+                      final confirm = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Sign Out'),
+                          content: const Text('Are you sure you want to sign out?'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Sign Out', style: TextStyle(color: Colors.red)),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirm == true) {
+                        _handleLogout();
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 20.0),
+              child: Text(
+                '© IndicPro.com | In Collaboration with NGAS | All Rights Reserved',
+                style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+        ),
       ),
       body: RefreshIndicator(
         onRefresh: _loadDashboardData,
@@ -179,7 +376,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    'Code: ${_teacher?.teacherCode.isNotEmpty == true ? _teacher!.teacherCode : "N/A"}',
+                                    'Code: ${_teacher?.teacherCode.isNotEmpty == true ? _teacher!.teacherCode : "N/A"}'
+                                    '${_teacher?.schoolCode != null ? " • School: ${_teacher!.schoolCode}" : ""}',
                                     style: TextStyle(
                                       color: Colors.grey.shade700,
                                       fontSize: 13,
@@ -188,7 +386,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '${_teacher?.designation.isNotEmpty == true ? _teacher!.designation : "Teacher"} • ${_teacher?.department.isNotEmpty == true ? _teacher!.department : "Department Not Specified"}',
+                                    '${_teacher?.designation.isNotEmpty == true ? _teacher!.designation : "Teacher"} • ${_teacher?.department.isNotEmpty == true ? _teacher!.department : "Department Not Specified"}'
+                                    '${_teacher?.schoolName != null ? " • ${_teacher!.schoolName}" : ""}',
                                     style: TextStyle(
                                       color: Colors.grey.shade600,
                                       fontSize: 12,
@@ -389,41 +588,128 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 16),
-
-                    // Attendance History Button
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.history),
-                      label: const Text('Attendance History'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      onPressed: () {
-                        Navigator.pushNamed(context, AppConstants.routeAttendanceHistory);
-                      },
-                    ),
-                    const SizedBox(height: 24),
-
-                    // Sign Out Button
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.power_settings_new, color: Colors.red),
-                      label: const Text('Sign Out', style: TextStyle(color: Colors.red)),
-                      style: OutlinedButton.styleFrom(
-                        side: BorderSide(color: Colors.red.shade300),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      onPressed: _handleLogout,
-                    ),
                   ],
                 ),
               ),
       ),
+      bottomNavigationBar: const AppFooter(),
+    );
+  }
+
+  Future<void> _showChangePasswordDialog() async {
+    final oldPassController = TextEditingController();
+    final newPassController = TextEditingController();
+    final confirmPassController = TextEditingController();
+    final dialogFormKey = GlobalKey<FormState>();
+    String? dialogError;
+    bool isSubmitting = false;
+
+    await showDialog(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Change Password'),
+              content: SingleChildScrollView(
+                child: Form(
+                  key: dialogFormKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (dialogError != null) ...[
+                        Text(
+                          dialogError!,
+                          style: const TextStyle(color: Colors.red, fontSize: 12),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      TextFormField(
+                        controller: oldPassController,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Current Password',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (val) => val == null || val.isEmpty ? 'Required' : null,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: newPassController,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'New Password',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (val) {
+                          if (val == null || val.length < 8) {
+                            return 'Password must be at least 8 characters';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: confirmPassController,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Confirm New Password',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (val) {
+                          if (val != newPassController.text) {
+                            return 'Passwords do not match';
+                          }
+                          return null;
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: isSubmitting
+                      ? null
+                      : () async {
+                          if (!dialogFormKey.currentState!.validate()) return;
+                          setDialogState(() {
+                            isSubmitting = true;
+                            dialogError = null;
+                          });
+
+                          final result = await _authService.changePassword(
+                            oldPassword: oldPassController.text,
+                            newPassword: newPassController.text,
+                          );
+
+                          if (!context.mounted) return;
+
+                          if (result.isSuccess) {
+                            Navigator.of(context).pop();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Password updated successfully!')),
+                            );
+                          } else {
+                            setDialogState(() {
+                              isSubmitting = false;
+                              dialogError = result.errorMessage ?? 'Failed to change password.';
+                            });
+                          }
+                        },
+                  child: isSubmitting
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Text('Update Password'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }

@@ -1,0 +1,20 @@
+PostgreSQL init failed: connection to server at "127.0.0.1", port 15432 failed: Connection refused (0x0000274D/10061)
+	Is the server running on that host and accepting TCP/IP connections?
+
+setUpClass (__main__.TestAutoAbsence) ... ERROR
+
+======================================================================
+ERROR: setUpClass (__main__.TestAutoAbsence)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "E:\school attendance app\school-attendance-system\backend\tests\test_auto_absence.py", line 20, in setUpClass
+    cls.client = get_supabase_client()
+                 ~~~~~~~~~~~~~~~~~~~^^
+  File "E:\school attendance app\school-attendance-system\backend\services\supabase_service.py", line 240, in get_supabase_client
+    raise Exception("CRITICAL ERROR: Unable to connect to the PostgreSQL database. In-memory / mock fallbacks have been disabled.")
+Exception: CRITICAL ERROR: Unable to connect to the PostgreSQL database. In-memory / mock fallbacks have been disabled.
+
+----------------------------------------------------------------------
+Ran 0 tests in 2.054s
+
+FAILED (errors=1)

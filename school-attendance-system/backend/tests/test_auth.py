@@ -22,7 +22,7 @@ def client():
 # --- Test Accounts Fixtures ---
 
 TEST_TEACHER_HASH = hash_password("DevTeacherPass123!")
-TEST_ADMIN_HASH = hash_password("admin123")
+TEST_ADMIN_HASH = hash_password("DevAdminPass123!")
 
 MOCK_TEACHER_ACTIVE = {
     "id": "22222222-2222-2222-2222-222222222222",
@@ -86,7 +86,7 @@ def test_successful_teacher_login(mock_get_supabase, client):
     json_data = response.get_json()
     assert "token" in json_data
     assert json_data["user"]["teacher_code"] == "TCH-1001"
-    assert json_data["user"]["role"] == "teacher"
+    assert json_data["user"]["role"] == "TEACHER"
 
     # O & P: Confirm password_hash and secrets are NOT returned
     response_str = str(json_data)
@@ -103,14 +103,14 @@ def test_successful_admin_login(mock_get_supabase, client):
 
     response = client.post('/api/admin/login', json={
         "username": "admin_dev",
-        "password": "admin123"
+        "password": "DevAdminPass123!"
     })
 
     assert response.status_code == 200
     json_data = response.get_json()
     assert "token" in json_data
     assert json_data["user"]["username"] == "admin_dev"
-    assert json_data["user"]["role"] == "super_admin"
+    assert json_data["user"]["role"] == "SUPER_ADMIN"
 
     # O & P: Confirm password_hash and secrets are NOT returned
     response_str = str(json_data)
@@ -181,7 +181,7 @@ def test_non_existent_admin(mock_get_supabase, client):
 
     response = client.post('/api/admin/login', json={
         "username": "admin_does_not_exist",
-        "password": "admin123"
+        "password": "DevAdminPass123!"
     })
 
     assert response.status_code == 401
@@ -217,7 +217,7 @@ def test_inactive_admin(mock_get_supabase, client):
 
     response = client.post('/api/admin/login', json={
         "username": "admin_inactive",
-        "password": "admin123"
+        "password": "DevAdminPass123!"
     })
 
     assert response.status_code == 401

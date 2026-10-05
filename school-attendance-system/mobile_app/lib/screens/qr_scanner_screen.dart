@@ -24,7 +24,7 @@ class QrScannerScreen extends StatefulWidget {
   State<QrScannerScreen> createState() => _QrScannerScreenState();
 }
 
-class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingObserver {
+class _QrScannerScreenState extends State<QrScannerScreen> {
   late final QrService _qrService;
   late final AttendanceService _attendanceService;
   late final AuthService _authService;
@@ -38,7 +38,6 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _qrService = widget.qrService ?? QrService();
     _authService = widget.authService ?? AuthService();
     _attendanceService = widget.attendanceService ?? AttendanceService(authService: _authService);
@@ -51,21 +50,20 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      if (!_isSubmitting && !_isProcessingScan && !_isCameraPermissionDenied) {
-        _controller.start();
-      }
-    }
-  }
-
   String _mapErrorMessage(String? errorCode, String? rawMessage) {
+    if (errorCode == 'school_inactive') {
+      return AppConstants.inactiveSchoolMessage;
+    }
+    if (errorCode == 'teacher_inactive') {
+      return AppConstants.inactiveTeacherMessage;
+    }
+    if (errorCode == 'wrong_school' || errorCode == 'school_mismatch') {
+      return AppConstants.wrongSchoolMessage;
+    }
     if (errorCode == 'qr_expired' || errorCode == 'qr_invalid') {
       return 'QR Code Expired or Invalid.\nPlease scan the current QR code.';
     }
@@ -167,30 +165,12 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
         foregroundColor: Colors.white,
         actions: [
           IconButton(
-            icon: ValueListenableBuilder<MobileScannerState>(
-              valueListenable: _controller,
-              builder: (context, state, child) {
-                switch (state.torchState) {
-                  case TorchState.off:
-                  case TorchState.unavailable:
-                    return const Icon(Icons.flash_off, color: Colors.white);
-                  case TorchState.on:
-                    return const Icon(Icons.flash_on, color: Colors.yellow);
-                  case TorchState.auto:
-                    return const Icon(Icons.flash_auto, color: Colors.yellow);
-                }
-              },
-            ),
+            icon: const Icon(Icons.flash_on, color: Colors.white),
             tooltip: 'Toggle Flashlight',
             onPressed: () => _controller.toggleTorch(),
           ),
           IconButton(
-            icon: ValueListenableBuilder<MobileScannerState>(
-              valueListenable: _controller,
-              builder: (context, state, child) {
-                return const Icon(Icons.cameraswitch, color: Colors.white);
-              },
-            ),
+            icon: const Icon(Icons.cameraswitch, color: Colors.white),
             tooltip: 'Switch Camera',
             onPressed: () => _controller.switchCamera(),
           ),
@@ -199,72 +179,19 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
       body: Stack(
         children: [
           // Camera scanner viewfinder
-          if (!_isCameraPermissionDenied)
+          if (!_isCameraPermissionDenied && _errorMessage == null)
             MobileScanner(
               controller: _controller,
               onDetect: _handleBarcodeCapture,
-              placeholderBuilder: (context, child) {
-                return ColoredBox(
-                  color: Colors.black,
-                  child: Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        CircularProgressIndicator(color: accentColor),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'Starting camera...',
-                          style: TextStyle(color: Colors.white70, fontSize: 14),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
               errorBuilder: (context, error, child) {
-                if (error.errorCode == MobileScannerErrorCode.permissionDenied) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted && !_isCameraPermissionDenied) {
-                      setState(() {
-                        _isCameraPermissionDenied = true;
-                      });
-                    }
-                  });
-                  return const SizedBox.shrink();
-                }
-
-                return ColoredBox(
-                  color: Colors.black,
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24.0),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.videocam_off_outlined, size: 64, color: Colors.red.shade400),
-                          const SizedBox(height: 16),
-                          const Text(
-                            'Camera Error',
-                            style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            error.errorDetails?.message ?? 'Failed to initialize camera (${error.errorCode.name}).',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: Colors.white70, fontSize: 13),
-                          ),
-                          const SizedBox(height: 24),
-                          AppButton(
-                            text: 'Retry Camera',
-                            icon: Icons.refresh,
-                            backgroundColor: accentColor,
-                            onPressed: _resetScanner,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && !_isCameraPermissionDenied) {
+                    setState(() {
+                      _isCameraPermissionDenied = true;
+                    });
+                  }
+                });
+                return const SizedBox.shrink();
               },
             ),
 
@@ -295,7 +222,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingOb
           // Error State UI Overlay
           if (_errorMessage != null && !_isSubmitting)
             Container(
-              color: const Color(0xE6000000),
+              color: Colors.black.withValues(alpha: 0.9),
               child: Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24.0),

@@ -1,0 +1,18 @@
+============================= test session starts =============================
+platform win32 -- Python 3.14.6, pytest-9.1.1, pluggy-1.6.0
+rootdir: E:\school attendance app\school-attendance-system\backend
+plugins: anyio-4.15.0
+collected 208 items
+
+tests\test_admin_routes.py .....F...                                     [  4%]
+tests\test_attendance.py ............FFF.FFFF                            [ 13%]
+tests\test_attendance_rules.py ..........FF.                             [ 20%]
+tests\test_auth.py FFFF..FF......                                        [ 26%]
+tests\test_auto_absence.py ...........                                   [ 32%]
+tests\test_auto_teacher_id.py FF.FFFFF                                   [ 36%]
+tests\test_desktop_app.py .......F..                                     [ 40%]
+tests\test_health.py ..FFF....F                                          [ 45%]
+tests\test_qr.py ............                                            [ 51%]
+tests\test_qr_security_phase2g.py ....................                   [ 61%]
+tests\test_rbac_multi_tenant.py ..........                               [ 65%]
+tests\test_reports.py 

@@ -1,13 +1,21 @@
 import 'package:flutter/material.dart';
 import 'utils/constants.dart';
 import 'services/auth_service.dart';
+import 'services/push_notification_service.dart';
 import 'screens/login_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/qr_scanner_screen.dart';
 import 'screens/attendance_result_screen.dart';
 import 'screens/attendance_history_screen.dart';
+import 'screens/attendance_report_screen.dart';
+import 'screens/notifications_screen.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Initialize local notifications + workmanager for background push
+  await PushNotificationService.initialize();
+
   runApp(const TeacherAttendanceApp());
 }
 
@@ -46,6 +54,8 @@ class TeacherAttendanceApp extends StatelessWidget {
         AppConstants.routeQrScanner: (context) => const QrScannerScreen(),
         AppConstants.routeAttendanceResult: (context) => const AttendanceResultScreen(),
         AppConstants.routeAttendanceHistory: (context) => const AttendanceHistoryScreen(),
+        AppConstants.routeAttendanceReport: (context) => const AttendanceReportScreen(),
+        AppConstants.routeNotifications: (context) => const NotificationsScreen(),
       },
     );
   }
@@ -83,19 +93,49 @@ class _AuthCheckScreenState extends State<AuthCheckScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
+    return Scaffold(
+      backgroundColor: Colors.white,
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.school, size: 72, color: Colors.indigo),
-            SizedBox(height: 24),
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('Verifying session...', style: TextStyle(color: Colors.grey)),
+            const Icon(Icons.school, size: 80, color: Colors.indigo),
+            const SizedBox(height: 24),
+            const Text(
+              'IndicPro',
+              style: TextStyle(
+                fontSize: 36,
+                fontWeight: FontWeight.bold,
+                color: Colors.indigo,
+                letterSpacing: 1.2,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Teacher Attendance System',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: Colors.amber.shade700,
+                letterSpacing: 0.5,
+              ),
+            ),
+            const SizedBox(height: 48),
+            const CircularProgressIndicator(
+              valueColor: AlwaysStoppedAnimation<Color>(Colors.indigo),
+            ),
           ],
+        ),
+      ),
+      bottomNavigationBar: const Padding(
+        padding: EdgeInsets.all(16.0),
+        child: Text(
+          '© IndicPro.com | In Collaboration with NGAS | All Rights Reserved',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 10, color: Colors.grey),
         ),
       ),
     );
   }
 }
+

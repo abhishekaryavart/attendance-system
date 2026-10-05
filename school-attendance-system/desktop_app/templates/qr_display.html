@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dynamic QR Display — School Teacher Attendance System</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
     <script src="{{ url_for('static', filename='js/qrcode.min.js') }}"></script>
 </head>
 
@@ -15,19 +16,32 @@
         <aside class="sidebar">
             <div class="brand">
                 <div class="brand-icon">ST</div>
-                <div class="brand-title">Attendance</div>
+                <div class="brand-title">IndicPro Portal</div>
             </div>
             <ul class="nav-list">
+                {% if is_super_admin %}
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/schools" class="nav-link">School Management</a></li>
+                <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link">System Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+                {% elif user and user.role == 'QR_OPERATOR' %}
+                <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
+                {% else %}
                 <li><a href="/" class="nav-link">Dashboard</a></li>
                 <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
                 <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
                 <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
                 <li><a href="/settings" class="nav-link">School Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+                {% endif %}
             </ul>
             <div class="user-footer">
                 <div class="user-info">
                     <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
-                    <span class="user-role">{{ user.role if user else 'admin' }}</span>
+                    <span class="user-role">{{ user.role if user else 'QR_OPERATOR' }}</span>
                 </div>
                 <a href="/logout" class="btn btn-secondary"
                     style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
@@ -77,3 +91,4 @@
 </body>
 
 </html>
+

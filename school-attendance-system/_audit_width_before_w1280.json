@@ -1,0 +1,168 @@
+{
+  "viewport": {
+    "w": 1266,
+    "h": 700,
+    "dpr": 1.5
+  },
+  "page": {
+    "docClientW": 1266,
+    "docScrollW": 1266,
+    "bodyScrollW": 1266,
+    "hScroll": false
+  },
+  "mainContent": {
+    "x": 260,
+    "w": 1006,
+    "clientW": 1006,
+    "scrollW": 1006,
+    "overflowX": "hidden",
+    "padL": "32px",
+    "padR": "32px"
+  },
+  "siblings": {
+    "headerBar": 942,
+    "statsGrid": 942,
+    "filters": 942
+  },
+  "tableContainer": {
+    "x": 292,
+    "w": 942,
+    "clientW": 925,
+    "scrollW": 1027,
+    "cssWidth": "942px",
+    "cssMaxWidth": "100%",
+    "overflowX": "auto",
+    "overflowY": "auto",
+    "hScroll": true
+  },
+  "table": {
+    "x": 293,
+    "w": 1027,
+    "offsetW": 1027,
+    "cssWidth": "1027px",
+    "cssMinWidth": "960px",
+    "tableLayout": "fixed"
+  },
+  "columns": [
+    {
+      "t": "S.No.",
+      "w": 52
+    },
+    {
+      "t": "Timestamp",
+      "w": 150
+    },
+    {
+      "t": "Event",
+      "w": 180
+    },
+    {
+      "t": "Category",
+      "w": 130
+    },
+    {
+      "t": "Result",
+      "w": 90
+    },
+    {
+      "t": "User/Actor ID",
+      "w": 150
+    },
+    {
+      "t": "IP Address",
+      "w": 115
+    },
+    {
+      "t": "Severity",
+      "w": 90
+    },
+    {
+      "t": "Action",
+      "w": 70
+    }
+  ],
+  "chain": [
+    {
+      "sel": "div.table-container",
+      "rectW": 942,
+      "cssWidth": "942px",
+      "cssMinWidth": "auto",
+      "cssMaxWidth": "100%",
+      "display": "block",
+      "boxSizing": "border-box",
+      "overflowX": "auto",
+      "overflowY": "auto",
+      "flex": "0 1 auto",
+      "alignSelf": "auto",
+      "alignItems": "normal",
+      "clientW": 925,
+      "scrollW": 1027
+    },
+    {
+      "sel": "main.main-content",
+      "rectW": 1006,
+      "cssWidth": "1006px",
+      "cssMinWidth": "0px",
+      "cssMaxWidth": "none",
+      "display": "flex",
+      "boxSizing": "border-box",
+      "overflowX": "hidden",
+      "overflowY": "auto",
+      "flex": "1 1 0%",
+      "alignSelf": "auto",
+      "alignItems": "normal",
+      "clientW": 1006,
+      "scrollW": 1006
+    },
+    {
+      "sel": "div.app-container",
+      "rectW": 1266,
+      "cssWidth": "1266px",
+      "cssMinWidth": "auto",
+      "cssMaxWidth": "none",
+      "display": "flex",
+      "boxSizing": "border-box",
+      "overflowX": "hidden",
+      "overflowY": "hidden",
+      "flex": "0 1 auto",
+      "alignSelf": "auto",
+      "alignItems": "normal",
+      "clientW": 1266,
+      "scrollW": 1266
+    },
+    {
+      "sel": "body",
+      "rectW": 1266,
+      "cssWidth": "1266px",
+      "cssMinWidth": "0px",
+      "cssMaxWidth": "none",
+      "display": "flex",
+      "boxSizing": "border-box",
+      "overflowX": "hidden",
+      "overflowY": "auto",
+      "flex": "0 1 auto",
+      "alignSelf": "auto",
+      "alignItems": "normal",
+      "clientW": 1266,
+      "scrollW": 1266
+    },
+    {
+      "sel": "html",
+      "rectW": 1266,
+      "cssWidth": "1266px",
+      "cssMinWidth": "0px",
+      "cssMaxWidth": "none",
+      "display": "block",
+      "boxSizing": "border-box",
+      "overflowX": "visible",
+      "overflowY": "visible",
+      "flex": "0 1 auto",
+      "alignSelf": "auto",
+      "alignItems": "normal",
+      "clientW": 1266,
+      "scrollW": 1266
+    }
+  ],
+  "tableGap": -102,
+  "containerGap": null
+}

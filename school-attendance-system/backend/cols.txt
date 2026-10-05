@@ -1,0 +1,2 @@
+['id', 'teacher_id', 'attendance_date', 'in_time', 'out_time', 'in_status', 'out_status', 'in_qr_session_id', 'out_qr_session_id', 'created_at', 'updated_at', 'school_id']
+['id', 'teacher_code', 'name', 'mobile', 'email', 'password_hash', 'department', 'designation', 'status', 'created_at', 'updated_at', 'school_id', 'role']

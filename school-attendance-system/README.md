@@ -93,7 +93,7 @@ static const String apiBaseUrl = 'http://<AAPKA_PC_IP>:5000/api';
 // Example: 'http://192.168.0.100:5000/api'
 Backend Server running rakhein:
 cmd
-cd backend
+cd backend;.
 python app.py
 New APK build karein:
 cmd
@@ -104,13 +104,42 @@ Emulator ke andar browser kholkar http://10.0.2.2:5000/api/health check karein.
 
 
 
+pyinstaller --clean AttendanceSystem.spec
+
+..\backend\venv\Scripts\pyinstaller --clean AttendanceSystem.spec
+
+python -m PyInstaller --clean AttendanceSystem.spec
+
+
+
 
 
 
 
 . Desktop Admin Portal (
-
+yes
 AttendanceSystem.exe
 )
 Username: admin_dev
 Password: DevTestAdmin123!
+
+
+
+
+
+
+
+
+3. SSH tunnel दोबारा शुरू करें
+
+अपने सामान्य SSH command का उपयोग करें:
+
+ssh -N -L 15432:127.0.0.1:5432 yogmath@118.139.164.30
+
+Password या SSH key manually enter करें। Password को किसी prompt या source code में share न करें।
+
+4. Tunnel running होने के बाद नया PowerShell खोलें
+
+Port check करें:
+
+Test-NetConnection 127.0.0.1 -Port 15432

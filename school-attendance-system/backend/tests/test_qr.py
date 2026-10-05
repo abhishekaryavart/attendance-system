@@ -15,6 +15,8 @@ from services.qr_service import (
 )
 from services.supabase_service import reset_supabase_client
 
+SCHOOL_A_ID = "a0000000-0000-0000-0000-000000001001"
+
 
 @pytest.fixture
 def client():
@@ -33,7 +35,8 @@ def admin_headers(client):
         token = generate_jwt_token(
             user_id="11111111-1111-1111-1111-111111111111",
             role="super_admin",
-            user_type="ADMIN"
+            user_type="ADMIN",
+            school_id=SCHOOL_A_ID
         )
     return {"Authorization": f"Bearer {token}"}
 
@@ -45,12 +48,26 @@ def teacher_headers(client):
         token = generate_jwt_token(
             user_id="22222222-2222-2222-2222-222222222222",
             role="teacher",
-            user_type="TEACHER"
+            user_type="TEACHER",
+            school_id=SCHOOL_A_ID
         )
     return {"Authorization": f"Bearer {token}"}
 
 
-# --- A & B: Admin Can Generate IN / OUT QR ---
+@pytest.fixture
+def qr_staff_headers(client):
+    """Fixture providing headers for an authenticated QR_STAFF."""
+    with client.application.app_context():
+        token = generate_jwt_token(
+            user_id="33333333-3333-3333-3333-333333333333",
+            role="qr_staff",
+            user_type="ADMIN",
+            school_id=SCHOOL_A_ID
+        )
+    return {"Authorization": f"Bearer {token}"}
+
+
+# --- A & B: Admin/Staff Can Generate IN / OUT QR ---
 
 def test_admin_generate_in_qr(client, admin_headers):
     """Test A: Admin can generate IN QR session."""
@@ -76,6 +93,26 @@ def test_admin_generate_out_qr(client, admin_headers):
     assert json_data["mode"] == "OUT"
     assert "token" in json_data
     assert json_data["expires_in"] == 60
+
+
+# --- A2 & B2: QR Staff Can Generate IN / OUT QR ---
+
+def test_qr_staff_generate_in_qr(client, qr_staff_headers):
+    """Test A2: QR Staff can generate IN QR session."""
+    response = client.post('/api/qr/generate', json={"mode": "IN"}, headers=qr_staff_headers)
+    assert response.status_code == 200
+    json_data = response.get_json()
+    assert json_data["mode"] == "IN"
+    assert "token" in json_data
+
+
+def test_qr_staff_generate_out_qr(client, qr_staff_headers):
+    """Test B2: QR Staff can generate OUT QR session."""
+    response = client.post('/api/qr/generate', json={"mode": "OUT"}, headers=qr_staff_headers)
+    assert response.status_code == 200
+    json_data = response.get_json()
+    assert json_data["mode"] == "OUT"
+    assert "token" in json_data
 
 
 # --- C & D: Authorization Enforcement ---
@@ -147,7 +184,7 @@ def test_qr_expiration_and_validation(client, admin_headers):
 
     # Valid token initially
     with client.application.app_context():
-        is_valid, error, session = validate_qr_token(raw_token, expected_mode="IN")
+        is_valid, error, session = validate_qr_token(raw_token, expected_mode="IN", expected_school_id=SCHOOL_A_ID)
         assert is_valid is True
         assert error == "valid"
 
@@ -158,7 +195,7 @@ def test_qr_expiration_and_validation(client, admin_headers):
             s['expires_at'] = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
 
     with client.application.app_context():
-        is_valid, error, session = validate_qr_token(raw_token, expected_mode="IN")
+        is_valid, error, session = validate_qr_token(raw_token, expected_mode="IN", expected_school_id=SCHOOL_A_ID)
         assert is_valid is False
         assert error == "expired_token"
 
@@ -169,7 +206,7 @@ def test_qr_expiration_and_validation(client, admin_headers):
             s['is_active'] = False
 
     with client.application.app_context():
-        is_valid, error, session = validate_qr_token(raw_token, expected_mode="IN")
+        is_valid, error, session = validate_qr_token(raw_token, expected_mode="IN", expected_school_id=SCHOOL_A_ID)
         assert is_valid is False
         assert error == "inactive_session"
 
@@ -185,17 +222,17 @@ def test_session_deactivation_rules(client, admin_headers):
 
     # O: Generating OUT does not deactivate IN
     with client.application.app_context():
-        is_valid_in1, _, _ = validate_qr_token(res_in1["token"], expected_mode="IN")
-        is_valid_out1, _, _ = validate_qr_token(res_out1["token"], expected_mode="OUT")
+        is_valid_in1, _, _ = validate_qr_token(res_in1["token"], expected_mode="IN", expected_school_id=SCHOOL_A_ID)
+        is_valid_out1, _, _ = validate_qr_token(res_out1["token"], expected_mode="OUT", expected_school_id=SCHOOL_A_ID)
         assert is_valid_in1 is True
         assert is_valid_out1 is True
 
     # M: Generating IN session 2 deactivates IN session 1
     res_in2 = client.post('/api/qr/generate', json={"mode": "IN"}, headers=admin_headers).get_json()
     with client.application.app_context():
-        is_valid_in1, err_in1, _ = validate_qr_token(res_in1["token"], expected_mode="IN")
-        is_valid_in2, _, _ = validate_qr_token(res_in2["token"], expected_mode="IN")
-        is_valid_out1, _, _ = validate_qr_token(res_out1["token"], expected_mode="OUT")
+        is_valid_in1, err_in1, _ = validate_qr_token(res_in1["token"], expected_mode="IN", expected_school_id=SCHOOL_A_ID)
+        is_valid_in2, _, _ = validate_qr_token(res_in2["token"], expected_mode="IN", expected_school_id=SCHOOL_A_ID)
+        is_valid_out1, _, _ = validate_qr_token(res_out1["token"], expected_mode="OUT", expected_school_id=SCHOOL_A_ID)
 
         assert is_valid_in1 is False
         assert err_in1 == "inactive_session"
@@ -205,8 +242,8 @@ def test_session_deactivation_rules(client, admin_headers):
     # N: Generating OUT session 2 deactivates OUT session 1
     res_out2 = client.post('/api/qr/generate', json={"mode": "OUT"}, headers=admin_headers).get_json()
     with client.application.app_context():
-        is_valid_out1, err_out1, _ = validate_qr_token(res_out1["token"], expected_mode="OUT")
-        is_valid_out2, _, _ = validate_qr_token(res_out2["token"], expected_mode="OUT")
+        is_valid_out1, err_out1, _ = validate_qr_token(res_out1["token"], expected_mode="OUT", expected_school_id=SCHOOL_A_ID)
+        is_valid_out2, _, _ = validate_qr_token(res_out2["token"], expected_mode="OUT", expected_school_id=SCHOOL_A_ID)
 
         assert is_valid_out1 is False
         assert err_out1 == "inactive_session"

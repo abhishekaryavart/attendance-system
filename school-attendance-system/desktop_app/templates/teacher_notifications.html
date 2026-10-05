@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Notifications — School Teacher Attendance System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <style>
+        .page-content {
+            padding: 2rem;
+            max-width: 900px;
+            margin: 0 auto;
+        }
+
+        .header-box {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 2rem;
+        }
+
+        .notif-card {
+            background: white;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 1.5rem;
+            margin-bottom: 1rem;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+            transition: all 0.2s;
+        }
+
+        .notif-unread {
+            background: #f0fdf4;
+            border-left: 4px solid #10b981;
+        }
+
+        .notif-title {
+            font-weight: 600;
+            font-size: 1.1rem;
+            color: #0f172a;
+            margin-bottom: 0.5rem;
+        }
+
+        .notif-meta {
+            font-size: 0.85rem;
+            color: #64748b;
+            margin-bottom: 1rem;
+            display: flex;
+            gap: 1rem;
+        }
+
+        .notif-message {
+            color: #475569;
+            line-height: 1.5;
+        }
+
+        .priority-badge {
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 0.75rem;
+            font-weight: bold;
+        }
+
+        .priority-Urgent {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
+
+        .priority-Important {
+            background: #fef08a;
+            color: #a16207;
+        }
+
+        .priority-Normal {
+            background: #f1f5f9;
+            color: #475569;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">ST</div>
+                <div class="brand-title">IndicPro Portal</div>
+            </div>
+            <ul class="nav-list">
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/teacher-notifications" class="nav-link active">Notifications</a></li>
+                <li><a href="/settings" class="nav-link">System Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+            </ul>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content" style="background-color: #f8fafc;">
+            <div class="page-content">
+                <div class="header-box">
+                    <div>
+                        <h1 style="color: #1e293b; margin-bottom: 0.5rem;">Your Notifications</h1>
+                        <p style="color: #64748b; margin: 0;">Stay updated with important announcements</p>
+                    </div>
+                    <button class="btn btn-secondary" onclick="markAllRead()"
+                        style="background: white; border: 1px solid #cbd5e1;">Mark all as read</button>
+                </div>
+
+                <div id="full-notification-list">
+                    <div style="text-align: center; color: #64748b; padding: 2rem;">Loading notifications...</div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        async function fetchNotifications() {
+            try {
+                const res = await fetch('/api/desktop/notifications');
+                const data = await res.json();
+                if (res.ok) {
+                    renderCards(data.data || []);
+                } else {
+                    document.getElementById('full-notification-list').innerHTML = `<div style="color: #ef4444; text-align: center; padding: 2rem;">Unable to load notifications.</div>`;
+                }
+            } catch (e) {
+                document.getElementById('full-notification-list').innerHTML = `<div style="color: #ef4444; text-align: center; padding: 2rem;">Unable to load notifications.</div>`;
+            }
+        }
+
+        function renderCards(notifs) {
+            const list = document.getElementById('full-notification-list');
+            if (notifs.length === 0) {
+                list.innerHTML = `<div style="text-align: center; color: #64748b; padding: 3rem; background: white; border-radius: 8px;">You're all caught up. No notifications found.</div>`;
+                return;
+            }
+
+            list.innerHTML = notifs.map(n => `
+                <div class="notif-card ${n.is_read ? '' : 'notif-unread'}" onclick="markAsRead('${n.id}', ${n.is_read})" style="cursor: ${n.is_read ? 'default' : 'pointer'}">
+                    <div class="notif-title">${n.title}</div>
+                    <div class="notif-meta">
+                        <span class="priority-badge priority-${n.priority || 'Normal'}">${n.priority || 'Normal'}</span>
+                        <span>${new Date(n.created_at).toLocaleString()}</span>
+                    </div>
+                    <div class="notif-message">${n.message.replace(/\\n/g, '<br>')}</div>
+                </div>
+            `).join('');
+        }
+
+        async function markAsRead(id, is_read) {
+            if (is_read) return;
+            try {
+                await fetch(`/api/desktop/notifications/${id}/read`, { method: 'POST' });
+                fetchNotifications(); // Reload list to update styling
+            } catch (e) { }
+        }
+
+        async function markAllRead() {
+            try {
+                await fetch('/api/desktop/notifications/mark-all-read', { method: 'POST' });
+                fetchNotifications();
+            } catch (e) { }
+        }
+
+        fetchNotifications();
+    </script>
+</body>
+
+</html>

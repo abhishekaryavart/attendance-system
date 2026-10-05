@@ -23,7 +23,8 @@ def admin_headers(client):
         token = generate_jwt_token(
             user_id="11111111-1111-1111-1111-111111111111",
             role="super_admin",
-            user_type="ADMIN"
+            user_type="ADMIN",
+            school_id="a0000000-0000-0000-0000-000000001001"
         )
     return {"Authorization": f"Bearer {token}"}
 
@@ -97,7 +98,6 @@ def test_get_single_teacher_not_found(client, admin_headers):
 def test_create_teacher_success(client, admin_headers):
     """Test creating a new teacher account."""
     new_teacher_payload = {
-        "teacher_code": "TCH-2001",
         "name": "Sarah Connor",
         "mobile": "9876549999",
         "password": "TempPass123!",
@@ -111,16 +111,15 @@ def test_create_teacher_success(client, admin_headers):
     res_data = response.get_json()
     assert res_data["status"] == "success"
     teacher = res_data["teacher"]
-    assert teacher["teacher_code"] == "TCH-2001"
+    assert teacher["teacher_code"].startswith("NGAS-1001-")
     assert "password_hash" not in teacher
 
 
-def test_create_duplicate_teacher_code_rejected(client, admin_headers):
-    """Test duplicate teacher_code returns 409 conflict."""
+def test_create_duplicate_teacher_mobile_rejected(client, admin_headers):
+    """Test duplicate mobile number returns 409 conflict."""
     duplicate_payload = {
-        "teacher_code": "TCH-1001",  # Already exists in mock seed
         "name": "Duplicate Test",
-        "mobile": "9876548888",
+        "mobile": "9876543210",  # Already exists in mock seed
         "password": "TempPass123!",
         "department": "Science",
         "designation": "Teacher"

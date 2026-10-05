@@ -1,29 +1,68 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Admin Login — School Teacher Attendance System</title>
+  <title>Admin Login — IndicPro School Attendance System</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <style>
+    .login-spinner {
+      display: none;
+      width: 18px;
+      height: 18px;
+      border: 3px solid rgba(255, 255, 255, 0.4);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: ls-spin 0.7s linear infinite;
+      margin-right: 0.5rem;
+    }
+
+    @keyframes ls-spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    .login-btn-loading .login-spinner {
+      display: inline-block;
+    }
+
+    .login-btn-loading .login-btn-text::before {
+      content: 'Signing in…';
+    }
+
+    .login-btn-loading .login-btn-text {
+      font-size: 0;
+    }
+
+    .login-btn-loading .login-btn-text::before {
+      font-size: 1rem;
+    }
+  </style>
 </head>
+
 <body class="login-body">
   <div class="login-card">
     <div class="brand" style="justify-content: center; border-bottom: none; margin-bottom: 1rem;">
       <div class="brand-icon">ST</div>
       <div class="brand-title">Admin Portal</div>
     </div>
-    <h2 style="text-align: center; margin-bottom: 1.5rem; font-size: 1.25rem; color: var(--text-muted);">Sign in to access admin console</h2>
+    <h2 style="text-align: center; margin-bottom: 1.5rem; font-size: 1.25rem; color: var(--text-muted);">Sign in to
+      access admin console</h2>
 
     {% if error %}
-    <div style="background-color: rgba(239, 68, 68, 0.15); border: 1px solid var(--danger); color: var(--danger); padding: 0.75rem; border-radius: 8px; margin-bottom: 1.25rem; font-size: 0.9rem;">
+    <div
+      style="background-color: rgba(239, 68, 68, 0.15); border: 1px solid var(--danger); color: var(--danger); padding: 0.75rem; border-radius: 8px; margin-bottom: 1.25rem; font-size: 0.9rem;">
       {{ error }}
     </div>
     {% endif %}
 
-    <form action="/login" method="POST">
+    <form action="/login" method="POST" id="loginForm">
       <div class="form-group">
         <label class="form-label" for="username">Username</label>
-        <input type="text" id="username" name="username" class="form-control" placeholder="Enter admin username" required autofocus>
+        <input type="text" id="username" name="username" class="form-control" placeholder="Enter admin username"
+          required autofocus>
       </div>
 
       <div class="form-group" style="margin-bottom: 2rem;">
@@ -31,8 +70,26 @@
         <input type="password" id="password" name="password" class="form-control" placeholder="Enter password" required>
       </div>
 
-      <button type="submit" class="btn btn-primary" style="width: 100%;">Sign In</button>
+      <button type="submit" id="loginBtn" class="btn btn-primary"
+        style="width: 100%; display: flex; align-items: center; justify-content: center;">
+        <span class="login-spinner" id="loginSpinner"></span>
+        <span class="login-btn-text">Sign In</span>
+      </button>
     </form>
+    <p style="text-align: center; margin: 1rem 0 0; font-size: 0.95rem;">
+      New School? <a href="{{ url_for('register_school') }}"
+        style="color: var(--accent-primary); font-weight: 700;">Register Your School</a>
+    </p>
   </div>
+  <script>
+    document.getElementById('loginForm').addEventListener('submit', function () {
+      const btn = document.getElementById('loginBtn');
+      const spinner = document.getElementById('loginSpinner');
+      btn.disabled = true;
+      btn.classList.add('login-btn-loading');
+      spinner.style.display = 'inline-block';
+    });
+  </script>
 </body>
+
 </html>

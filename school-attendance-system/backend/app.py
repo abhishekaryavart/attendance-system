@@ -55,6 +55,21 @@ def create_app(config_object=None):
     # Register Error Handlers
     register_error_handlers(app)
 
+    import uuid
+    from flask import request, g
+
+    @app.before_request
+    def set_request_context():
+        g.request_id = f"REQ-{uuid.uuid4().hex[:8].upper()}"
+        
+        # Secure IP resolution avoiding arbitrary spoofing.
+        # Only trust proxy headers if explicitly configured to, otherwise fallback to remote_addr
+        trust_proxy = app.config.get('TRUST_PROXY', False)
+        if trust_proxy and request.headers.get('X-Forwarded-For'):
+            g.client_ip = request.headers.get('X-Forwarded-For').split(',')[0].strip()
+        else:
+            g.client_ip = request.remote_addr or ""
+
     # Register Blueprint Routes
     register_routes(app)
 
