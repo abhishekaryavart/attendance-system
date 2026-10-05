@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 load_dotenv()
 from utils.security import generate_jwt_token
 
-API_URL = "http://10.52.131.13:5000/api"
+API_URL = "http://118.139.164.30:5000/api"
 
 def run():
     out = []

@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 load_dotenv()
 from utils.security import generate_jwt_token
 
-API_URL = "http://10.52.131.13:5000/api"
+API_URL = "http://118.139.164.30:5000/api"
 db_url = os.getenv('DATABASE_URL','').replace('yogmath:Abhishekngasonline@#', 'yogmath:Abhishekngasonline%40%23')
 
 def get_live_db_data(query, params=None):

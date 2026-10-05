@@ -66,12 +66,8 @@ _setup_paths()
 _BACKEND_PORT = int(os.getenv('BACKEND_PORT', '5000'))
 _BACKEND_HOST = '127.0.0.1'
 
-# If INDICPRO_API_URL is set to a remote server the EXE delegates to that
-# server instead of starting a local one.
-_USE_REMOTE_BACKEND = bool(
-    os.getenv('INDICPRO_API_URL', '').strip()
-    and not os.getenv('INDICPRO_API_URL', '').startswith(f'http://{_BACKEND_HOST}')
-)
+# Hardcoded to use remote backend (118.139.164.30)
+_USE_REMOTE_BACKEND = True
 
 
 def _start_backend_thread():

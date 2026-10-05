@@ -1,0 +1,36 @@
+00:00 +0: loading E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart
+00:00 +0: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: Login Input Validators Tests validateTeacherCode rejects empty code
+00:00 +1: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: Login Input Validators Tests validateTeacherCode rejects short code (<3 chars)
+00:00 +2: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: Login Input Validators Tests validateTeacherCode accepts valid code
+00:00 +3: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: Login Input Validators Tests validatePassword rejects empty password
+00:00 +4: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: Login Input Validators Tests validatePassword rejects short password (<6 chars)
+00:00 +5: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: Login Input Validators Tests validatePassword accepts valid password
+00:00 +6: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: Teacher Model Security & Multi-Tenant Tests Teacher model parses valid JSON with school metadata and omits secrets
+00:00 +7: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: Teacher Model Security & Multi-Tenant Tests Teacher model correctly identifies non-TEACHER roles
+00:00 +8: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: Teacher Model Security & Multi-Tenant Tests Teacher model detects inactive school status
+00:00 +9: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: Attendance Model Tests AttendanceRecord parsing handles null check-out and status
+00:00 +10: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: AttendanceHistoryResult Model Tests AttendanceHistoryResult parses list and pagination data correctly
+00:00 +11: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: QR Service Tests isValidTokenFormat rejects null or empty strings
+00:00 +12: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: QR Service Tests isValidTokenFormat accepts valid urlsafe tokens
+00:00 +13: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: AuthService Storage & Session Tests saveToken and getToken work securely
+00:00 +14: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: AuthService Storage & Session Tests logout clears stored token and teacher profile for cross-tenant isolation
+00:00 +14 -1: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: AuthService Storage & Session Tests logout clears stored token and teacher profile for cross-tenant isolation [E]
+  UnimplementedError: No implementation found for workmanager on this platform.
+  package:workmanager_platform_interface/src/workmanager_platform_interface.dart 328:5  _PlaceholderImplementation.cancelByUniqueName
+  package:workmanager/src/workmanager_impl.dart 533:17                                  Workmanager.cancelByUniqueName
+  package:mobile_app/services/push_notification_service.dart 214:25                     PushNotificationService.stopBackgroundPolling
+  package:mobile_app/services/auth_service.dart 183:35                                  AuthService.logout
+  
+00:00 +14 -1: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: AppConstants & API URL Configuration Tests apiBaseUrl defaults to LAN URL http://118.139.164.30:5000/api
+00:00 +15 -1: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: AppConstants & API URL Configuration Tests ApiService.normalizeUrl formats LAN IP correctly without prepending api.
+00:00 +16 -1: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: AppConstants & API URL Configuration Tests ApiService.normalizeUrl formats production URL correctly
+00:00 +17 -1: E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: AppConstants & API URL Configuration Tests Exact inactive school error message matches Phase 2C specification
+00:00 +18 -1: E:/school attendance app/school-attendance-system/mobile_app/test/widget_test.dart: LoginScreen displays title, input fields, and Sign In button
+00:01 +19 -1: E:/school attendance app/school-attendance-system/mobile_app/test/widget_test.dart: StatusBadge renders correctly for different statuses
+00:01 +20 -1: E:/school attendance app/school-attendance-system/mobile_app/test/widget_test.dart: AttendanceResultScreen renders confirmation details
+00:01 +21 -1: E:/school attendance app/school-attendance-system/mobile_app/test/widget_test.dart: AttendanceHistoryScreen displays title and filter dropdown
+00:01 +22 -1: E:/school attendance app/school-attendance-system/mobile_app/test/widget_test.dart: QrScannerScreen renders IN and OUT titles correctly
+00:02 +23 -1: Some tests failed.
+
+Failing tests:
+  E:/school attendance app/school-attendance-system/mobile_app/test/unit_test.dart: AuthService Storage & Session Tests logout clears stored token and teacher profile for cross-tenant isolation

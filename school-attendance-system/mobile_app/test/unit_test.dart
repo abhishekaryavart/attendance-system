@@ -264,20 +264,20 @@ void main() {
   });
 
   group('AppConstants & API URL Configuration Tests', () {
-    test('apiBaseUrl defaults to LAN URL http://10.52.131.13:5000/api', () {
-      expect(AppConstants.apiBaseUrl, 'http://10.52.131.13:5000/api');
+    test('apiBaseUrl defaults to LAN URL http://118.139.164.30:5000/api', () {
+      expect(AppConstants.apiBaseUrl, 'http://118.139.164.30:5000/api');
     });
 
     test('ApiService.normalizeUrl formats LAN IP correctly without prepending api.', () {
-      final normalizedLan = ApiService.normalizeUrl('http://10.52.131.13:5000');
-      expect(normalizedLan, 'http://10.52.131.13:5000/api');
+      final normalizedLan = ApiService.normalizeUrl('http://118.139.164.30:5000');
+      expect(normalizedLan, 'http://118.139.164.30:5000/api');
 
       final uri = Uri.parse('$normalizedLan/auth/login');
       expect(uri.scheme, 'http');
-      expect(uri.host, '10.52.131.13');
+      expect(uri.host, '118.139.164.30');
       expect(uri.port, 5000);
       expect(uri.path, '/api/auth/login');
-      expect(uri.toString(), 'http://10.52.131.13:5000/api/auth/login');
+      expect(uri.toString(), 'http://118.139.164.30:5000/api/auth/login');
       expect(uri.host.contains('api.'), false);
     });
 

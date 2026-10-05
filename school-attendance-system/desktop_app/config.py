@@ -20,18 +20,9 @@ class DesktopConfig:
     # 3. Auto-detect: if local backend is running use localhost, else use LAN IP
     @classmethod
     def _resolve_api_url(cls) -> str:
-        explicit = os.getenv('INDICPRO_API_URL', '').strip() or os.getenv('API_BASE_URL', '').strip()
-        if explicit:
-            return explicit
-        # Prefer local backend if reachable
-        if _local_backend_reachable('127.0.0.1', 5000):
-            return 'http://127.0.0.1:5000'
-        # Fall back to LAN server
-        return 'http://10.52.131.13:5000'
+        return 'http://118.139.164.30:5000'
 
-    API_BASE_URL  = os.getenv('INDICPRO_API_URL', '').strip() \
-                    or os.getenv('API_BASE_URL', '').strip() \
-                    or 'http://127.0.0.1:5000'
+    API_BASE_URL  = 'http://118.139.164.30:5000'
 
     APP_TITLE     = "IndicPro School Attendance — Desktop Portal"
     WINDOW_WIDTH  = 1280

@@ -3,7 +3,7 @@ class AppConstants {
   static const String appVersion = '1.0.0';
 
   // Base URL for physical mobile testing
-  static const String baseUrl = 'http://10.52.131.13:5000';
+  static const String baseUrl = 'http://118.139.164.30:5000';
 
   // Centralized Flask API Base URL
   static const String apiBaseUrl = String.fromEnvironment(
