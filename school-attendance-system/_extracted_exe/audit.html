@@ -6,11 +6,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Audit & Security Logs — IndicPro Admin</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    <!-- Include SheetJS for Excel Export -->
-    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
-    <!-- Include jsPDF for PDF Export -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <!-- Export libraries (local — works offline and in PyWebView) -->
+    <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
     <style>
         .stats-grid {
             display: grid;
@@ -78,13 +79,80 @@
             background: white;
             border-radius: 8px;
             border: 1px solid #e2e8f0;
+            /* Independent horizontal scroll context — scrollbar belongs ONLY to this element */
             overflow-x: auto;
+            overflow-y: visible;
+            width: 100%;
+            max-width: 100%;
+            box-sizing: border-box;
         }
 
-        table {
+        #auditTable {
+            /* min-width wider than container → triggers h-scroll on .table-container only */
+            min-width: 960px;
             width: 100%;
             border-collapse: collapse;
             text-align: left;
+            table-layout: fixed;
+        }
+
+        /* Column widths — readable without wasting space */
+        #auditTable colgroup col:nth-child(1) {
+            width: 52px;
+        }
+
+        /* S.No. */
+        #auditTable colgroup col:nth-child(2) {
+            width: 150px;
+        }
+
+        /* Timestamp */
+        #auditTable colgroup col:nth-child(3) {
+            width: 180px;
+        }
+
+        /* Event */
+        #auditTable colgroup col:nth-child(4) {
+            width: 130px;
+        }
+
+        /* Category */
+        #auditTable colgroup col:nth-child(5) {
+            width: 90px;
+        }
+
+        /* Result */
+        #auditTable colgroup col:nth-child(6) {
+            width: 150px;
+        }
+
+        /* User/Actor */
+        #auditTable colgroup col:nth-child(7) {
+            width: 115px;
+        }
+
+        /* IP Address */
+        #auditTable colgroup col:nth-child(8) {
+            width: 90px;
+        }
+
+        /* Severity */
+        #auditTable colgroup col:nth-child(9) {
+            width: 70px;
+        }
+
+        /* Action */
+
+        /* Truncate long cell content with tooltip via title attr */
+        #auditTable td {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* Allow wrapping only in timestamp — it's predictable width */
+        #auditTable td:nth-child(2) {
+            white-space: normal;
         }
 
         th,
@@ -190,6 +258,39 @@
             font-size: 0.95rem;
             word-break: break-all;
         }
+
+
+        /* Page scroll karne de, table box ko shrink na hone de */
+        .main-content {
+            overflow-y: auto;
+            height: 100vh;
+            box-sizing: border-box;
+        }
+
+        .table-container {
+            flex: 0 0 auto;
+            /* shrink band */
+            min-height: 450px;
+            /* kam se kam itni height */
+            max-height: 70vh;
+            /* lambi list ho to table ke andar scroll */
+            overflow: auto;
+            /* x aur y dono scroll */
+        }
+
+        /* Scroll karte time header upar chipka rahe */
+        #auditTable thead th {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+        }
+
+        /* 6 stat cards ek hi line me (wide window par) */
+        @media (min-width: 1400px) {
+            .stats-grid {
+                grid-template-columns: repeat(6, 1fr);
+            }
+        }
     </style>
 </head>
 
@@ -208,8 +309,15 @@
                 <li><a href="/audit" class="nav-link active">🛡 Audit</a></li>
                 <li><a href="/settings" class="nav-link">System Settings</a></li>
                 <li><a href="/change-password" class="nav-link">Change Password</a></li>
-                <li><a href="/logout" class="nav-link" style="color: #ef4444;">Logout</a></li>
             </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
+                    <span class="user-role">{{ user.role if user else 'SUPER_ADMIN' }}</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary"
+                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+            </div>
         </aside>
 
         <!-- Main Content -->
@@ -301,6 +409,17 @@
 
             <div class="table-container">
                 <table id="auditTable">
+                    <colgroup>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                        <col>
+                    </colgroup>
                     <thead>
                         <tr>
                             <th>S.No.</th>
@@ -360,7 +479,11 @@
                     document.getElementById('st_sec').innerText = data.security_events;
                     document.getElementById('st_sus').innerText = data.suspicious_events;
                 }
-            } catch (e) { }
+                if (_auditPageTracker) _auditPageTracker.complete('stats');
+            } catch (e) {
+                console.error('[Audit] loadStats error:', e);
+                if (_auditPageTracker) _auditPageTracker.error('stats', e.message);
+            }
         }
 
         async function loadLogs() {
@@ -371,26 +494,57 @@
 
             const url = `/api/desktop/audit/logs?page=${currentPage}&limit=50&search=${encodeURIComponent(search)}&category=${cat}&result=${resVal}&severity=${sev}`;
 
+            const tbody = document.getElementById('auditTbody');
+            tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;"><em>Loading…</em></td></tr>`;
+
             try {
                 const res = await fetch(url);
-                const payload = await res.json();
-                if (res.ok) {
-                    rawData = payload.data;
-                    totalPages = payload.pagination.pages;
-                    document.getElementById('pageInfo').innerText = `Page ${currentPage} of ${totalPages}`;
-                    document.getElementById('btnPrev').disabled = currentPage <= 1;
-                    document.getElementById('btnNext').disabled = currentPage >= totalPages;
-                    renderTable(payload.data);
-                } else {
-                    document.getElementById('auditTbody').innerHTML = `<tr><td colspan="9" style="text-align:center; color:red;">${payload.message || 'Error'}</td></tr>`;
+                const text = await res.text();
+                let payload;
+                try {
+                    payload = JSON.parse(text);
+                } catch (jsonErr) {
+                    console.error('[Audit] JSON parse error:', jsonErr, 'raw:', text);
+                    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:red;">Response parse error — check console.</td></tr>`;
+                    return;
                 }
+
+                console.log('[Audit] logs API response:', JSON.stringify(payload).substring(0, 500));
+
+                if (!res.ok) {
+                    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:red;">${payload.message || payload.error || 'Error loading logs'}</td></tr>`;
+                    if (_auditPageTracker) _auditPageTracker.error('logs', payload.message || 'HTTP error');
+                    return;
+                }
+
+                // Defensive: handle both {data:[...]} and {items:[...]} shapes
+                const records = payload.data || payload.items || payload.logs || [];
+                const pag = payload.pagination || {};
+                totalPages = pag.pages || 1;
+
+                document.getElementById('pageInfo').innerText = `Page ${currentPage} of ${totalPages} (${pag.total ?? records.length} total)`;
+                document.getElementById('btnPrev').disabled = currentPage <= 1;
+                document.getElementById('btnNext').disabled = currentPage >= totalPages;
+
+                rawData = records;
+                renderTable(records);
+                if (_auditPageTracker) _auditPageTracker.complete('logs');
+
             } catch (e) {
-                document.getElementById('auditTbody').innerHTML = `<tr><td colspan="9" style="text-align:center; color:red;">Connection error</td></tr>`;
+                console.error('[Audit] loadLogs fetch error:', e);
+                tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:red;">Connection error: ${e.message}</td></tr>`;
+                if (_auditPageTracker) _auditPageTracker.error('logs', e.message);
             }
         }
 
         function renderTable(data) {
             const tbody = document.getElementById('auditTbody');
+
+            if (!Array.isArray(data)) {
+                console.error('[Audit] renderTable: expected array, got:', typeof data, data);
+                tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:red;">Unexpected data format — see console.</td></tr>`;
+                return;
+            }
             if (data.length === 0) {
                 tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;">No records found.</td></tr>`;
                 return;
@@ -398,6 +552,10 @@
 
             let html = '';
             data.forEach((row, i) => {
+                if (!row || typeof row !== 'object') {
+                    console.warn('[Audit] renderTable: skipping invalid row at index', i, row);
+                    return;
+                }
                 const sno = (currentPage - 1) * 50 + i + 1;
 
                 // Badges
@@ -411,19 +569,28 @@
                 else if (row.severity === 'HIGH') sevClass = 'badge-sev-high';
                 else if (row.severity === 'WARNING') sevClass = 'badge-sev-warning';
 
-                const dt = new Date(row.created_at).toLocaleString();
+                let dt = '—';
+                try {
+                    if (row.created_at) dt = new Date(row.created_at).toLocaleString();
+                } catch (e) {
+                    console.warn('[Audit] date parse error for created_at:', row.created_at, e);
+                }
+
+                const userId = row.user_id === '00000000-0000-0000-0000-000000000000'
+                    ? 'System'
+                    : (row.user_id || row.actor_user_id || '—');
 
                 html += `
                     <tr>
                         <td>${sno}</td>
                         <td>${dt}</td>
-                        <td style="font-weight:600;">${row.action || row.event_type || '-'}</td>
-                        <td>${row.category || '-'}</td>
-                        <td><span class="badge ${resClass}">${row.result || '-'}</span></td>
-                        <td style="max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${row.user_id}">${row.user_id === '00000000-0000-0000-0000-000000000000' ? 'System' : (row.user_id || row.actor_user_id || '-')}</td>
-                        <td>${row.ip_address || '-'}</td>
-                        <td><span class="badge ${sevClass}">${row.severity || '-'}</span></td>
-                        <td><button class="btn btn-secondary" style="padding: 2px 8px; font-size:0.8rem;" onclick="viewDetails(${i})">View</button></td>
+                        <td title="${(row.action || row.event_type || '').replace(/"/g, '&quot;')}">${row.action || row.event_type || '—'}</td>
+                        <td>${row.category || '—'}</td>
+                        <td><span class="badge ${resClass}">${row.result || '—'}</span></td>
+                        <td title="${userId.replace(/"/g, '&quot;')}">${userId}</td>
+                        <td>${row.ip_address || '—'}</td>
+                        <td><span class="badge ${sevClass}">${row.severity || '—'}</span></td>
+                        <td><button class="btn btn-secondary" style="padding:2px 8px;font-size:0.8rem;" onclick="viewDetails(${i})">View</button></td>
                     </tr>
                 `;
             });
@@ -474,112 +641,121 @@
             }
         }
 
-        function exportToExcel() {
-            if (rawData.length === 0) return alert("No data to export");
-
-            const wsData = [];
-            wsData.push(["S.No.", "Timestamp", "Event", "Category", "Result", "Severity", "Actor", "IP Address", "Details"]);
-
-            rawData.forEach((r, i) => {
-                const sno = (currentPage - 1) * 50 + i + 1;
-                wsData.push([
-                    sno,
-                    new Date(r.created_at).toLocaleString(),
-                    r.action,
-                    r.category || '',
-                    r.result || '',
-                    r.severity || '',
-                    r.user_id || r.actor_user_id || '',
-                    r.ip_address || '',
-                    typeof r.details === 'object' ? JSON.stringify(r.details) : (r.details || '')
-                ]);
-            });
-
-            const wb = XLSX.utils.book_new();
-            const ws = XLSX.utils.aoa_to_sheet(wsData);
-
-            // Adjust col width
-            ws['!cols'] = [{ wch: 5 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 10 }, { wch: 10 }, { wch: 36 }, { wch: 15 }, { wch: 50 }];
-
-            XLSX.utils.book_append_sheet(wb, ws, "Audit Logs");
-            const dateStr = new Date().toISOString().slice(0, 10);
-            XLSX.writeFile(wb, `Audit_Security_Report_${dateStr}.xlsx`);
+        function showExportError(msg) {
+            let errDiv = document.getElementById('exportErr');
+            if (!errDiv) {
+                errDiv = document.createElement('div');
+                errDiv.id = 'exportErr';
+                errDiv.style.cssText = 'position:fixed; top:20px; right:20px; background:#fee2e2; color:#991b1b; padding:15px; border-radius:5px; z-index:9999; box-shadow:0 4px 6px rgba(0,0,0,0.1); border:1px solid #f87171; max-width:350px; font-size:0.9rem;';
+                document.body.appendChild(errDiv);
+            }
+            errDiv.innerHTML = `<strong>❌ Export Failed</strong><br><div style="margin:8px 0;">${msg}</div><button onclick="this.parentElement.remove()" style="background:#dc2626; color:white; border:none; padding:5px 12px; border-radius:3px; cursor:pointer;">Dismiss</button>`;
+            setTimeout(() => { if (errDiv.parentElement) errDiv.remove(); }, 12000);
         }
 
-        function exportToPDF() {
-            if (rawData.length === 0) return alert("No data to export");
-
-            const { jsPDF } = window.jspdf;
-            const doc = new jsPDF('landscape');
-
-            const dateStr = new Date().toLocaleString();
-
-            const header = () => {
-                doc.setFontSize(16);
-                doc.setTextColor(30, 58, 138); // #1e3a8a
-                doc.text("School Attendance System", 14, 15);
-
-                doc.setFontSize(10);
-                doc.setTextColor(100);
-                doc.text("Email: contact@indicpro.com | Mobile: +91-XXXX-XXXXXX", 14, 22);
-                doc.text("indicpro.com", 14, 27);
-
-                doc.setDrawColor(200);
-                doc.line(14, 30, 280, 30);
-
-                doc.setFontSize(14);
-                doc.setTextColor(50);
-                doc.text("AUDIT & SECURITY REPORT", 14, 38);
-
-                doc.setFontSize(9);
-                doc.text(`Generated On: ${dateStr}`, 14, 44);
-            };
-
-            const footer = (data) => {
-                const str = `Page ${data.pageNumber} of ${data.pageCount}`;
-                doc.setFontSize(8);
-                doc.setTextColor(100);
-                doc.text("© IndicPro.com | In Collaboration with NGAS | All Rights Reserved", 14, doc.internal.pageSize.height - 10);
-                doc.text(str, doc.internal.pageSize.width - 25, doc.internal.pageSize.height - 10);
-            };
-
-            const tableColumn = ["#", "Timestamp", "Event", "Category", "Result", "Severity", "Actor", "IP"];
-            const tableRows = [];
-
-            rawData.forEach((r, i) => {
-                const sno = (currentPage - 1) * 50 + i + 1;
-                tableRows.push([
-                    sno.toString(),
-                    new Date(r.created_at).toLocaleString(),
-                    r.action || '',
-                    r.category || '',
-                    r.result || '',
-                    r.severity || '',
-                    r.user_id === '00000000-0000-0000-0000-000000000000' ? 'System' : (r.user_id || '').substring(0, 18) + '...',
-                    r.ip_address || ''
-                ]);
-            });
-
-            doc.autoTable({
-                head: [tableColumn],
-                body: tableRows,
-                startY: 50,
-                theme: 'grid',
-                styles: { fontSize: 8 },
-                headStyles: { fillColor: [30, 58, 138] },
-                didDrawPage: function (data) {
-                    header();
-                    footer(data);
-                },
-                margin: { top: 50, bottom: 20 }
-            });
-
-            doc.save(`Audit_Security_Report_${new Date().toISOString().slice(0, 10)}.pdf`);
+        function showExportSuccess(msg) {
+            const d = document.createElement('div');
+            d.style.cssText = 'position:fixed; top:20px; right:20px; background:#dcfce7; color:#166534; padding:15px; border-radius:5px; z-index:9999; box-shadow:0 4px 6px rgba(0,0,0,0.1); border:1px solid #86efac; max-width:350px; font-size:0.9rem;';
+            d.innerHTML = '<strong>✅ ' + msg + '</strong>';
+            document.body.appendChild(d);
+            setTimeout(() => d.remove(), 6000);
         }
 
-        // Init
-        loadStats();
-        loadLogs();
+        async function processExport(url, filename) {
+            const res = await fetch(url);
+            const contentType = res.headers.get('Content-Type') || '';
+
+            if (!res.ok || contentType.includes('application/json')) {
+                let errMsg = `Server returned HTTP ${res.status}`;
+                try {
+                    const errData = await res.clone().json();
+                    errMsg = errData.message || errData.error || errMsg;
+                } catch (e) {
+                    try { errMsg = await res.text(); } catch (e2) { }
+                }
+                showExportError(errMsg);
+                return;
+            }
+
+            const blob = await res.blob();
+            if (blob.size < 200) {
+                showExportError('Server returned an invalid/empty file. Database may be temporarily unavailable.');
+                return;
+            }
+
+            const disp = res.headers.get('Content-Disposition') || '';
+            const nameMatch = disp.match(/filename="?([^"]+)"?/);
+            const actualFilename = nameMatch ? nameMatch[1] : filename;
+
+            // Desktop (pywebview) path
+            if (window.pywebview) {
+                const b64Data = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onerror = () => reject(new Error('Failed to encode data for saving.'));
+                    reader.onloadend = () => resolve(reader.result);
+                    reader.readAsDataURL(blob);
+                });
+
+                await _nativeSave(b64Data, actualFilename);
+                return;
+            }
+
+            // Normal browser
+            try {
+                // hide the loader early for browser downloads to prevent stickiness
+                _hideLoaderSafe();
+            } catch (e) { }
+
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = actualFilename;
+            document.body.appendChild(link);
+            link.click();
+            setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 2000);
+        }
+
+        async function exportToExcel() {
+            if (totalLogs === 0) return alert('No data to export.');
+            const search = document.getElementById('flt_search').value;
+            const cat = document.getElementById('flt_cat').value;
+            const resVal = document.getElementById('flt_res').value;
+            const sev = document.getElementById('flt_sev').value;
+            const url = `/api/desktop/audit/export/excel?search=${encodeURIComponent(search)}&category=${encodeURIComponent(cat)}&result=${encodeURIComponent(resVal)}&severity=${encodeURIComponent(sev)}`;
+
+            await withExportLoader(async () => {
+                await processExport(url, 'IndicPro_Audit_Report.xlsx');
+            }, 'Preparing export…', 'Downloading Excel file');
+        }
+
+        async function exportToPDF() {
+            if (totalLogs === 0) return alert('No data to export.');
+            const search = document.getElementById('flt_search').value;
+            const cat = document.getElementById('flt_cat').value;
+            const resVal = document.getElementById('flt_res').value;
+            const sev = document.getElementById('flt_sev').value;
+            const url = `/api/desktop/audit/export/pdf?search=${encodeURIComponent(search)}&category=${encodeURIComponent(cat)}&result=${encodeURIComponent(resVal)}&severity=${encodeURIComponent(sev)}`;
+
+            await withExportLoader(async () => {
+                await processExport(url, 'IndicPro_Audit_Report.pdf');
+            }, 'Preparing export…', 'Downloading PDF file');
+        }
+
+        // ── Init — use PageLoadTracker so the global overlay stays until
+        //    both stats AND logs have returned from the backend.
+        let _auditPageTracker = null;
+
+        document.addEventListener('DOMContentLoaded', function () {
+            // main.js must be loaded before this runs; PageLoadTracker is
+            // defined there. Guard in case of load order issues.
+            if (typeof PageLoadTracker !== 'undefined') {
+                _auditPageTracker = new PageLoadTracker(
+                    ['stats', 'logs'],
+                    'Loading Audit & Security Logs…'
+                );
+            }
+            loadStats();
+            loadLogs();
+        });
     </script>
 </body>
 
