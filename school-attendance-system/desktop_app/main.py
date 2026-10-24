@@ -55,13 +55,12 @@ from desktop_app.config import DesktopConfig  # noqa: E402
 
 
 bundle_dir = get_bundle_dir()
-template_dir = os.path.join(bundle_dir, 'templates')
-static_dir = os.path.join(bundle_dir, 'static')
 
 app = Flask(
     __name__,
-    template_folder=template_dir,
-    static_folder=static_dir
+    root_path=bundle_dir,
+    template_folder='templates',
+    static_folder='static'
 )
 app.secret_key = DesktopConfig.SECRET_KEY
 API_BASE_URL = DesktopConfig.API_BASE_URL
@@ -881,23 +880,13 @@ def run_desktop_app():
     port = 5050
     print(f"Starting IndicPro Desktop Portal on http://127.0.0.1:{port}")
 
-    # Health check — bail early with a visible error if the backend is down.
+    # Health check — check if backend is reachable, but DO NOT exit if it is not.
+    # The login page UI will handle and show backend connection errors gracefully.
     try:
-        health_resp = requests.get(f"{API_BASE_URL}/api/health", timeout=30)
+        health_resp = requests.get(f"{API_BASE_URL}/api/health", timeout=3)
         health_resp.raise_for_status()
     except Exception as e:
-        error_msg = f"Startup Error: Backend API at {API_BASE_URL} is unavailable.\n\nDetails: {str(e)}"
-        print(f"FATAL: {error_msg}")
-        try:
-            import tkinter as tk
-            from tkinter import messagebox
-            root = tk.Tk()
-            root.withdraw()
-            messagebox.showerror("Backend Connection Error", error_msg)
-            root.destroy()
-        except ImportError:
-            pass
-        sys.exit(1)
+        print(f"WARNING: Backend API at {API_BASE_URL} is unavailable on startup. UI will show error. Details: {e}")
 
     # Always try PyWebView first — works in both dev and frozen EXE.
     try:

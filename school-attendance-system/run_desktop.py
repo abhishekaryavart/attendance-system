@@ -45,6 +45,21 @@ def _setup_paths():
         meipass = sys._MEIPASS
         if meipass not in sys.path:
             sys.path.insert(0, meipass)
+            
+        # DEBUG START
+        try:
+            with open('pyinst_debug.txt', 'w') as f:
+                f.write(f"sys._MEIPASS: {meipass}\n")
+                dirs = os.listdir(meipass)
+                f.write(f"MEIPASS root contents: {dirs}\n")
+                if 'templates' in dirs:
+                    f.write(f"Templates contents: {os.listdir(os.path.join(meipass, 'templates'))}\n")
+                else:
+                    f.write("TEMPLATES FOLDER MISSING IN MEIPASS!\n")
+        except Exception as e:
+            pass
+        # DEBUG END
+        
         return
 
     # Development / source: resolve relative to THIS file's location.

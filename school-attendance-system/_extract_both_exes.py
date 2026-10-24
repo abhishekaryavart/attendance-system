@@ -29,7 +29,7 @@ def main() -> int:
         r = CArchiveReader(exe)
         names = list(r.toc.keys())
         wanted = [n for n in names
-                  if n.replace("/", "\\").endswith(("audit.html", "style.css"))]
+                  if "login.html" in n or "templates" in n]
         print(f"\n== {exe} ({len(names)} entries) ==")
         print("   matched:", wanted)
         os.makedirs(outdir, exist_ok=True)
