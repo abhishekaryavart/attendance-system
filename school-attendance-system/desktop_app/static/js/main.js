@@ -25,6 +25,21 @@ const PAGE_LABEL_MAP = {
     '/settings': 'System Settings',
     '/change-password': 'Change Password',
     '/qr': 'QR Code Display',
+    '/face': 'Face Attendance',
+    '/erp/workspace': 'ERP Workspace',
+    '/erp/academics': 'Academic Management',
+    '/erp/students': 'Admissions & Student Records',
+    '/erp/billing': 'Fees & Billing',
+    '/erp/payments': 'Manual Payments & Receipts',
+    '/erp/exams': 'Examinations & Report Cards',
+    '/erp/transport': 'Transport Management',
+    '/erp/student-attendance': 'Student Attendance Reports',
+    '/erp/communication': 'School Notices',
+    '/erp/reports': 'Centralized Reports Hub',
+    '/erp/settings': 'ERP School Settings & Branding',
+    '/erp/mobile-devices': 'Mobile Device Approval',
+    '/erp/platform': 'ERP Platform Console',
+    '/erp/pending': 'ERP Module Status',
     '/logout': 'Signing out…',
     '/register-school': 'School Registration',
 };
@@ -222,6 +237,15 @@ function _setupNavInterception() {
 
 /* ── Performance measurement ─────────────────────────────────────────────────── */
 
+window.escHtml = function escHtml(val) {
+    return String(val === null || val === undefined ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+};
+
 function _reportNavigationTiming() {
     try {
         const [nav] = performance.getEntriesByType('navigation');
@@ -291,10 +315,35 @@ class PageLoadTracker {
     }
 }
 
+function _setupDesktopCsrfFetch() {
+    if (window._indicproCsrfFetchInstalled || typeof window.fetch !== 'function') return;
+    window._indicproCsrfFetchInstalled = true;
+    const origFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+        const opts = init ? Object.assign({}, init) : {};
+        const method = String(opts.method || 'GET').toUpperCase();
+        const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+        const isSameOrigin = !urlStr || urlStr.startsWith('/') || urlStr.startsWith(window.location.origin);
+        if (isSameOrigin && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+            const meta = document.querySelector('meta[name="desktop-csrf-token"]');
+            const token = meta ? meta.getAttribute('content') : '';
+            if (token) {
+                const headers = new Headers(opts.headers || {});
+                if (!headers.has('X-CSRF-Token')) {
+                    headers.set('X-CSRF-Token', token);
+                }
+                opts.headers = headers;
+            }
+        }
+        return origFetch(input, opts);
+    };
+}
+
 /* ── Bootstrap — runs exactly once ──────────────────────────────────────────── */
 
 (function init() {
     function setup() {
+        _setupDesktopCsrfFetch();
         _injectOverlayIfNeeded();
         _setupNavInterception();   // guarded by _navListenerRegistered — safe to call multiple times
         _initSidebar();

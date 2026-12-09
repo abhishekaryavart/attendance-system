@@ -94,28 +94,7 @@
 <body>
     <div class="app-container">
         <!-- Sidebar -->
-        <aside class="sidebar">
-            <div class="brand">
-                <div class="brand-icon">SA</div>
-                <div class="brand-title">Super Admin</div>
-            </div>
-            <ul class="nav-list">
-                <li><a href="/" class="nav-link">Dashboard</a></li>
-                <li><a href="/schools" class="nav-link active">School Management</a></li>
-                <li><a href="/notifications" class="nav-link">Notifications</a></li>
-                <li><a href="/audit" class="nav-link">🛡 Audit</a></li>
-                <li><a href="/settings" class="nav-link">System Settings</a></li>
-                <li><a href="/change-password" class="nav-link">Change Password</a></li>
-            </ul>
-            <div class="user-footer">
-                <div class="user-info">
-                    <span class="user-name">{{ user.full_name if user else 'Super Admin' }}</span>
-                    <span class="user-role">PLATFORM SUPER ADMIN</span>
-                </div>
-                <a href="/logout" class="btn btn-secondary"
-                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
-            </div>
-        </aside>
+        {% include '_sidebar.html' %}
 
         <!-- Main Content -->
         <main class="main-content">
@@ -125,6 +104,7 @@
                     <p class="page-subtitle">Inspect registered tenant schools and manage lifecycle statuses (Approval,
                         Deactivation, Reactivation)</p>
                 </div>
+                <a href="/erp/platform" class="btn btn-primary" style="font-size: 0.85rem;">ERP Platform Console</a>
             </div>
 
             {% if error %}
@@ -204,6 +184,8 @@
                     <div class="school-actions" id="actions-{{ s.id }}" style="flex-wrap: wrap;">
                         <button onclick="viewSchoolDetails('{{ s.id }}')" class="btn btn-secondary"
                             style="flex: 1 1 45%; padding: 0.5rem; font-size: 0.85rem;">View Details</button>
+                        <a href="/erp/platform?school_id={{ s.id }}" class="btn btn-secondary"
+                            style="flex: 1 1 45%; padding: 0.5rem; font-size: 0.85rem; text-align: center; text-decoration: none;">ERP Entitlements</a>
                         <button
                             onclick="showResetPasswordModal('{{ s.id }}', '{{ s.school_name | replace("'", "") }}', '{{ s.teacher_admin_username | replace("'", "") }}')"
                             class="btn btn-secondary" style="flex: 1 1 45%; padding: 0.5rem; font-size: 0.85rem;">Reset

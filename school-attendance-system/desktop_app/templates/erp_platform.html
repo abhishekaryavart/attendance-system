@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ERP Platform Console — IndicPro Super Admin</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</head>
+<body>
+    <div class="app-container">
+        {% include '_sidebar.html' %}
+
+        <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title" style="color: #1e3a8a;">ERP Platform Super Admin Console</h1>
+                    <p class="page-subtitle" style="color: #64748b;">Isolated platform control for non-test business metrics, school subscriptions, modules, and features</p>
+                </div>
+                <div style="display: flex; gap: 0.5rem;">
+                    {% if has_legacy_session %}
+                    <a href="/schools" class="btn btn-secondary" style="font-size: 0.85rem;">Legacy School Approval</a>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div id="platform-banner" style="display: none; padding: 0.9rem 1.1rem; border-radius: 8px; margin-bottom: 1.25rem; font-weight: 600;"></div>
+
+            {% if platform_error %}
+            <div style="background: #fef2f2; border: 1px solid #ef4444; color: #991b1b; padding: 1rem; border-radius: 8px; margin-bottom: 1.25rem;">
+                <strong>{{ platform_error.get('code') }}:</strong> {{ platform_error.get('message') }}
+            </div>
+            {% endif %}
+
+            {% if not has_platform_token %}
+            <div class="stat-card" style="background: #ffffff; max-width: 480px; margin: 1.5rem auto;">
+                <h2 style="font-size: 1.1rem; font-weight: 700; color: #0f172a; margin-bottom: 0.5rem;">Authenticate ERP Platform Session</h2>
+                <p style="font-size: 0.86rem; color: #64748b; margin-bottom: 1rem;">
+                    ERP Platform governance uses an isolated 15-minute <code>PLATFORM_SUPER_ADMIN</code> credential separate from school-scoped tokens.
+                </p>
+                <form action="/erp/platform/auth" method="POST" style="display: flex; flex-direction: column; gap: 0.85rem;">
+                    <input type="hidden" name="_csrf_token" value="{{ desktop_csrf_token }}">
+                    <div>
+                        <label style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 0.25rem;">Platform Username</label>
+                        <input type="text" name="username" required class="form-control" value="{{ user.get('username') if user else '' }}">
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 0.25rem;">Platform Password</label>
+                        <input type="password" name="password" required class="form-control">
+                    </div>
+                    <button type="submit" class="btn btn-primary">Unlock ERP Platform Console</button>
+                </form>
+            </div>
+            {% else %}
+
+            <!-- 1. Non-Test Platform Business Summary -->
+            <div class="stat-card" style="background: #ffffff; margin-bottom: 1.5rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem;">
+                    <h2 style="font-size: 1.05rem; font-weight: 700; color: #0f172a;">1. Non-Test Platform Business Summary</h2>
+                    <span class="badge" style="background: #eff6ff; color: #1d4ed8;">Confirmed Test Schools Excluded</span>
+                </div>
+                {% set ps = platform_summary or {} %}
+                <div class="stats-grid">
+                    <div class="stat-card" style="border-top: 4px solid #1e3a8a;">
+                        <span class="stat-title">Active Non-Test Schools</span>
+                        <span class="stat-value">{{ ps.get('active_schools', ps.get('total_active_schools', '—')) }}</span>
+                    </div>
+                    <div class="stat-card" style="border-top: 4px solid #2563eb;">
+                        <span class="stat-title">Total Non-Test Schools</span>
+                        <span class="stat-value">{{ ps.get('total_non_test_schools', '—') }}</span>
+                        <span style="font-size: 0.78rem; color: #64748b;">Excluded Test Schools: {{ ps.get('excluded_test_schools_count', 0) }}</span>
+                    </div>
+                    <div class="stat-card" style="border-top: 4px solid #10b981;">
+                        <span class="stat-title">Active Students</span>
+                        <span class="stat-value">{{ ps.get('active_students', ps.get('total_active_students', '—')) }}</span>
+                    </div>
+                    <div class="stat-card" style="border-top: 4px solid #eab308;">
+                        <span class="stat-title">Active Staff (ERP Registry)</span>
+                        <span class="stat-value">{{ ps.get('active_staff', ps.get('total_active_staff', '—')) }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. School Entitlement, Subscription, Module & Feature Governance -->
+            <div class="stat-card" style="background: #ffffff; margin-bottom: 1.5rem;">
+                <h2 style="font-size: 1.05rem; font-weight: 700; color: #0f172a; margin-bottom: 0.85rem;">2. School Subscription, Module &amp; Feature Control</h2>
+                <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: end; margin-bottom: 1.25rem;">
+                    {% if schools %}
+                    <div style="flex: 1; min-width: 240px;">
+                        <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #475569; margin-bottom: 0.25rem;">Select School from Registry</label>
+                        <select id="plat_school_select" onchange="onSelectRegistrySchool()" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px;">
+                            <option value="">-- Choose a school --</option>
+                            {% for sch in schools %}
+                            <option value="{{ sch.get('id') }}" {{ 'selected' if sch.get('id') == selected_school_id else '' }}>
+                                {{ sch.get('school_name') }} ({{ sch.get('school_code') }} · {{ sch.get('status') }})
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    {% endif %}
+                    <div style="flex: 1; min-width: 260px;">
+                        <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #475569; margin-bottom: 0.25rem;">Target School UUID</label>
+                        <input type="text" id="plat_school_id" value="{{ selected_school_id }}" placeholder="00000000-0000-0000-0000-000000000000" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px;">
+                    </div>
+                    <button type="button" class="btn btn-primary" onclick="loadSchoolGovernance()">Load School Entitlements</button>
+                </div>
+
+                <div id="school-governance-panel" style="display: none; border-top: 1px solid #e2e8f0; padding-top: 1.25rem;">
+                    <h3 style="font-size: 0.98rem; font-weight: 700; margin-bottom: 0.6rem;">Subscriptions</h3>
+                    <div id="plat-subs-list" style="margin-bottom: 1rem; font-size: 0.88rem;"></div>
+
+                    <form onsubmit="createSchoolSubscription(event)" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; background: #f8fafc; padding: 0.9rem; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 1.25rem; align-items: end;">
+                        <div>
+                            <label style="font-size: 0.78rem; font-weight: 600;">Scope</label>
+                            <select id="sub_scope" style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                                <option value="ERP">ERP</option>
+                                <option value="ATTENDANCE">ATTENDANCE</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="font-size: 0.78rem; font-weight: 600;">Status</label>
+                            <select id="sub_status" style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                                <option value="ACTIVE">ACTIVE</option>
+                                <option value="TRIAL">TRIAL</option>
+                                <option value="GRACE">GRACE</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="font-size: 0.78rem; font-weight: 600;">Grace Policy</label>
+                            <select id="sub_grace_policy" style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                                <option value="READ_ONLY">READ_ONLY</option>
+                                <option value="LOCKED">LOCKED</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="font-size: 0.78rem; font-weight: 600;">Plan Code *</label>
+                            <input type="text" id="sub_plan_code" value="ERP_PHASE1_STD" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.78rem; font-weight: 600;">Plan Name *</label>
+                            <input type="text" id="sub_plan_name" value="Phase 1 Standard" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.78rem; font-weight: 600;">Starts At (ISO) *</label>
+                            <input type="date" id="sub_starts_at" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.78rem; font-weight: 600;">Ends At (ISO) *</label>
+                            <input type="date" id="sub_ends_at" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                        </div>
+                        <button type="submit" class="btn btn-primary" style="padding: 0.45rem 0.75rem; font-size: 0.82rem;">Add Subscription</button>
+                    </form>
+
+                    <h3 style="font-size: 0.98rem; font-weight: 700; margin-bottom: 0.6rem;">Modules &amp; Features</h3>
+                    <div id="plat-modules-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.75rem; margin-bottom: 1rem;"></div>
+                    <div id="plat-features-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.75rem;"></div>
+                </div>
+            </div>
+
+            <!-- 3. Recent Platform Audit Logs -->
+            <div class="stat-card" style="background: #ffffff;">
+                <h2 style="font-size: 1.05rem; font-weight: 700; color: #0f172a; margin-bottom: 0.75rem;">3. Recent ERP Platform Audit Logs</h2>
+                <div style="overflow-x: auto;">
+                    <table class="custom-table" style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
+                        <thead>
+                            <tr style="background: #f8fafc; text-align: left;">
+                                <th style="padding: 0.6rem; border-bottom: 1px solid #cbd5e1;">Timestamp</th>
+                                <th style="padding: 0.6rem; border-bottom: 1px solid #cbd5e1;">Actor</th>
+                                <th style="padding: 0.6rem; border-bottom: 1px solid #cbd5e1;">Action</th>
+                                <th style="padding: 0.6rem; border-bottom: 1px solid #cbd5e1;">Target</th>
+                                <th style="padding: 0.6rem; border-bottom: 1px solid #cbd5e1;">Result</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for log in audit_logs %}
+                            <tr>
+                                <td style="padding: 0.6rem; border-bottom: 1px solid #e2e8f0;">{{ log.get('created_at') or '—' }}</td>
+                                <td style="padding: 0.6rem; border-bottom: 1px solid #e2e8f0;">{{ log.get('actor_user_code') or log.get('actor_role') }}</td>
+                                <td style="padding: 0.6rem; border-bottom: 1px solid #e2e8f0;"><strong>{{ log.get('action') }}</strong></td>
+                                <td style="padding: 0.6rem; border-bottom: 1px solid #e2e8f0;">{{ log.get('target_type') or '' }} {{ log.get('target_code') or log.get('target_id') or '' }}</td>
+                                <td style="padding: 0.6rem; border-bottom: 1px solid #e2e8f0;">{{ log.get('result') }}</td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="5" style="padding: 1.25rem; text-align: center; color: #64748b;">No platform audit log entries returned.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            {% endif %}
+        </main>
+    </div>
+
+    <script>
+        function showPlatformBanner(msg, isError) {
+            const el = document.getElementById('platform-banner');
+            el.style.display = 'block';
+            el.style.background = isError ? '#fef2f2' : '#dcfce7';
+            el.style.border = isError ? '1px solid #ef4444' : '1px solid #22c55e';
+            el.style.color = isError ? '#991b1b' : '#166534';
+            el.textContent = msg;
+        }
+
+        function onSelectRegistrySchool() {
+            const sel = document.getElementById('plat_school_select');
+            if (sel && sel.value) {
+                document.getElementById('plat_school_id').value = sel.value;
+                loadSchoolGovernance();
+            }
+        }
+
+        async function loadSchoolGovernance() {
+            const schoolId = (document.getElementById('plat_school_id').value || '').trim();
+            if (!schoolId) {
+                showPlatformBanner('Select or enter a School UUID first.', true);
+                return;
+            }
+            const [accRes, subRes] = await Promise.all([
+                fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/effective-access`),
+                fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/subscriptions`)
+            ]);
+            const accBody = await accRes.json();
+            const subBody = await subRes.json();
+            if (!accRes.ok || !accBody.success) {
+                showPlatformBanner((accBody.error && accBody.error.message) || 'Failed to load school entitlements.', true);
+                return;
+            }
+            document.getElementById('school-governance-panel').style.display = 'block';
+
+            const subs = (subBody.data && subBody.data.subscriptions) || [];
+            const subsEl = document.getElementById('plat-subs-list');
+            subsEl.innerHTML = subs.length === 0
+                ? '<div style="color:#64748b;">No subscriptions configured yet for this school.</div>'
+                : subs.map(s => `
+                    <div style="display:flex;justify-content:space-between;align-items:center;padding:0.5rem 0.75rem;border:1px solid #e2e8f0;border-radius:6px;margin-bottom:0.4rem;background:#fff;">
+                        <span><strong>${s.subscription_scope}</strong> · ${s.plan_name} (${s.plan_code}) · Status: <strong>${s.status}</strong> · ${s.starts_at} → ${s.ends_at}</span>
+                    </div>
+                `).join('');
+
+            const mods = Object.values((accBody.data && accBody.data.modules) || {});
+            document.getElementById('plat-modules-grid').innerHTML = mods.map(m => `
+                <div style="border:1px solid #cbd5e1;border-radius:8px;padding:0.75rem;background:#f8fafc;display:flex;justify-content:space-between;align-items:center;">
+                    <div>
+                        <strong style="font-size:0.86rem;">${m.module_key}</strong>
+                        <div style="font-size:0.76rem;color:#64748b;">Scope: ${m.subscription_scope} · Effective: ${m.effective_enabled ? 'ON' : 'OFF'}</div>
+                    </div>
+                    <input type="checkbox" ${m.configured_enabled ? 'checked' : ''} onchange="toggleSchoolModule('${schoolId}', '${m.module_key}', this.checked)">
+                </div>
+            `).join('');
+
+            const feats = Object.values((accBody.data && accBody.data.features) || {});
+            document.getElementById('plat-features-grid').innerHTML = feats.map(f => `
+                <div style="border:1px solid #e2e8f0;border-radius:8px;padding:0.65rem;background:#ffffff;display:flex;justify-content:space-between;align-items:center;">
+                    <div>
+                        <strong style="font-size:0.82rem;">${f.feature_key}</strong>
+                        <div style="font-size:0.74rem;color:#64748b;">Module: ${f.module_key}</div>
+                    </div>
+                    <input type="checkbox" ${f.configured_enabled ? 'checked' : ''} onchange="toggleSchoolFeature('${schoolId}', '${f.feature_key}', this.checked)">
+                </div>
+            `).join('');
+        }
+
+        async function createSchoolSubscription(e) {
+            e.preventDefault();
+            const schoolId = (document.getElementById('plat_school_id').value || '').trim();
+            if (!schoolId) return;
+            const payload = {
+                subscription_scope: document.getElementById('sub_scope').value,
+                status: document.getElementById('sub_status').value,
+                grace_policy: document.getElementById('sub_grace_policy').value,
+                plan_code: document.getElementById('sub_plan_code').value.trim(),
+                plan_name: document.getElementById('sub_plan_name').value.trim(),
+                starts_at: document.getElementById('sub_starts_at').value + 'T00:00:00Z',
+                ends_at: document.getElementById('sub_ends_at').value + 'T23:59:59Z'
+            };
+            const res = await fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/subscriptions`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                showPlatformBanner('School subscription created.', false);
+                loadSchoolGovernance();
+            } else {
+                showPlatformBanner((body.error && body.error.message) || 'Failed to create subscription.', true);
+            }
+        }
+
+        async function toggleSchoolModule(schoolId, moduleKey, isEnabled) {
+            const res = await fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/modules/${encodeURIComponent(moduleKey)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ is_enabled: isEnabled })
+            });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                showPlatformBanner(`Module ${moduleKey} updated.`, false);
+                loadSchoolGovernance();
+            } else {
+                showPlatformBanner((body.error && body.error.message) || 'Module update failed.', true);
+                loadSchoolGovernance();
+            }
+        }
+
+        async function toggleSchoolFeature(schoolId, featureKey, isEnabled) {
+            const res = await fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/features/${encodeURIComponent(featureKey)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ is_enabled: isEnabled })
+            });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                showPlatformBanner(`Feature ${featureKey} updated.`, false);
+                loadSchoolGovernance();
+            } else {
+                showPlatformBanner((body.error && body.error.message) || 'Feature update failed.', true);
+                loadSchoolGovernance();
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const initId = (document.getElementById('plat_school_id') && document.getElementById('plat_school_id').value || '').trim();
+            if (initId) loadSchoolGovernance();
+        });
+    </script>
+</body>
+</html>

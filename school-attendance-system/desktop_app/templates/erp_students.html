@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admissions &amp; Student Records — IndicPro ERP</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/erp_documents.js') }}"></script>
+    <style>
+        .tab-bar { display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1rem; }
+        .tab-pane { display:none; }
+        .tab-pane.active { display:block; }
+        .fgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px,1fr)); gap:0.65rem; }
+        .fg { display:flex; flex-direction:column; gap:0.2rem; }
+        .fg label { font-size:0.78rem; font-weight:600; color:#475569; }
+        .fg input, .fg select { padding:0.44rem 0.6rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; background:#fff; }
+        fieldset.adm-grp { border:1px solid #cbd5e1; border-radius:8px; padding:0.85rem; margin-bottom:0.85rem; background:#f8fafc; }
+        fieldset.adm-grp legend { font-weight:700; font-size:0.86rem; color:#1e3a8a; padding:0 0.4rem; }
+        .modal-bg { display:none; position:fixed; inset:0; background:rgba(15,23,42,0.7); z-index:1000; align-items:center; justify-content:center; }
+        .modal-card { width:min(900px, 95vw); max-height:90vh; overflow-y:auto; background:#fff; border-radius:12px; padding:1.4rem; }
+    </style>
+</head>
+<body>
+<div class="app-container">
+    {% include '_sidebar.html' %}
+    <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+        <div class="header-bar">
+            <div>
+                <h1 class="page-title" style="color: #1e3a8a;">Admissions, Students, Guardians &amp; Promotion</h1>
+                <p class="page-subtitle" style="color: #64748b;">Server-authoritative admission numbers &amp; student IDs with client-side photo compression &amp; exports</p>
+            </div>
+            <div style="display:flex; gap:0.5rem;">
+                <button type="button" class="btn btn-secondary" onclick="exportStudentDirectory('pdf')">Directory PDF</button>
+                <button type="button" class="btn btn-secondary" onclick="exportStudentDirectory('xlsx')">Directory Excel</button>
+            </div>
+        </div>
+
+        <div id="stu-alert" style="display:none; padding:0.85rem 1rem; border-radius:8px; margin-bottom:1rem; font-weight:600;"></div>
+
+        <div class="tab-bar">
+            <button type="button" class="btn btn-primary tab-btn" onclick="switchStuTab('directory', this)">Student Directory</button>
+            {% if stu_caps.admissions_read %}
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchStuTab('admissions', this)">Admissions</button>
+            {% endif %}
+            {% if stu_caps.guardians_read %}
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchStuTab('guardians', this)">Guardians</button>
+            {% endif %}
+            {% if stu_caps.import_execute and not erp_grace_read_only %}
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchStuTab('import', this)">Bulk Import</button>
+            {% endif %}
+            {% if stu_caps.promotion_execute and not erp_grace_read_only %}
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchStuTab('promotion', this)">Annual Promotion</button>
+            {% endif %}
+        </div>
+
+        <!-- TAB 1: STUDENT DIRECTORY -->
+        <section id="tab-directory" class="tab-pane active stat-card" style="background:#fff;">
+            <div class="fgrid" style="margin-bottom:0.9rem; align-items:end;">
+                <div class="fg"><label>Search (Name / ID / Adm No)</label><input id="dir_search" placeholder="Search..."></div>
+                <div class="fg"><label>Academic Session</label><select id="dir_ay"><option value="">All Sessions</option></select></div>
+                <div class="fg"><label>Class</label><select id="dir_cls" onchange="filterDirSections()"><option value="">All Classes</option></select></div>
+                <div class="fg"><label>Section</label><select id="dir_sec"><option value="">All Sections</option></select></div>
+                <div class="fg"><label>Status</label><select id="dir_status"><option value="">All</option><option value="ACTIVE">ACTIVE</option><option value="TRANSFERRED">TRANSFERRED</option><option value="WITHDRAWN">WITHDRAWN</option><option value="GRADUATED">GRADUATED</option></select></div>
+                <button type="button" class="btn btn-primary" onclick="loadStudents(0)">Search</button>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.55rem;">Student ID</th><th style="padding:0.55rem;">Admission No</th><th style="padding:0.55rem;">Full Name</th><th style="padding:0.55rem;">Class / Sec / Roll</th><th style="padding:0.55rem;">Status</th><th style="padding:0.55rem; text-align:right;">Actions</th></tr></thead>
+                    <tbody id="dir-tbody"></tbody>
+                </table>
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.75rem;">
+                <button type="button" class="btn btn-secondary" onclick="loadStudents(Math.max(0, dirOffset - 50))">Previous</button>
+                <button type="button" class="btn btn-secondary" onclick="loadStudents(dirOffset + 50)">Next</button>
+            </div>
+        </section>
+
+        <!-- TAB 2: ADMISSIONS -->
+        {% if stu_caps.admissions_read %}
+        <section id="tab-admissions" class="tab-pane stat-card" style="background:#fff;">
+            {% if stu_caps.admissions_create and not erp_grace_read_only %}
+            <details style="margin-bottom:1rem;">
+                <summary style="cursor:pointer; font-weight:700; color:#1e3a8a; font-size:1rem;">+ New Admission Application (Official IDs Generated on Server)</summary>
+                <form onsubmit="createAdmission(event)" style="margin-top:0.75rem;">
+                    <fieldset class="adm-grp"><legend>Student Details &amp; Academic Placement</legend>
+                        <div class="fgrid">
+                            <div class="fg"><label>Academic Session *</label><select id="adm_ay" required></select></div>
+                            <div class="fg"><label>Applied Class *</label><select id="adm_cls" required onchange="filterAdmSections()"></select></div>
+                            <div class="fg"><label>Section</label><select id="adm_sec"><option value="">-- Optional --</option></select></div>
+                            <div class="fg"><label>Student Full Name *</label><input id="adm_name" required></div>
+                            <div class="fg"><label>DOB</label><input type="date" id="adm_dob"></div>
+                            <div class="fg"><label>Gender</label><select id="adm_gender"><option value="">--</option><option value="MALE">MALE</option><option value="FEMALE">FEMALE</option><option value="OTHER">OTHER</option></select></div>
+                            <div class="fg"><label>Blood Group</label><input id="adm_blood" placeholder="O+"></div>
+                            <div class="fg"><label>Admission Type</label><select id="adm_type"><option value="NEW">NEW</option><option value="TRANSFER">TRANSFER</option><option value="READMISSION">READMISSION</option></select></div>
+                            <div class="fg"><label>Roll No</label><input id="adm_roll"></div>
+                        </div>
+                    </fieldset>
+                    <fieldset class="adm-grp"><legend>Parent / Guardian &amp; Sibling Link</legend>
+                        <div class="fgrid">
+                            <div class="fg"><label>Existing Guardian (Optional Sibling Link)</label><select id="adm_existing_guardian" onchange="applyExistingGuardian()"><option value="">-- New Guardian --</option></select></div>
+                            <div class="fg"><label>Guardian Name *</label><input id="adm_g_name" required></div>
+                            <div class="fg"><label>Guardian Phone *</label><input id="adm_g_phone" required></div>
+                            <div class="fg"><label>Relationship</label><select id="adm_g_rel"><option value="FATHER">FATHER</option><option value="MOTHER">MOTHER</option><option value="GUARDIAN">GUARDIAN</option><option value="OTHER">OTHER</option></select></div>
+                            <div class="fg"><label>Guardian Email</label><input type="email" id="adm_g_email"></div>
+                        </div>
+                    </fieldset>
+                    <fieldset class="adm-grp"><legend>Current &amp; Permanent Address + Previous School / TC</legend>
+                        <div class="fgrid">
+                            <div class="fg"><label>Current Address Line 1</label><input id="adm_addr1"></div>
+                            <div class="fg"><label>City</label><input id="adm_city"></div>
+                            <div class="fg"><label>State</label><input id="adm_state"></div>
+                            <div class="fg"><label>Pincode</label><input id="adm_pin"></div>
+                            <div class="fg"><label><input type="checkbox" id="adm_same_addr" checked> Permanent same as current</label></div>
+                            <div class="fg"><label>Permanent Address Line 1</label><input id="adm_p_addr1"></div>
+                            <div class="fg"><label>Previous School</label><input id="adm_prev_school"></div>
+                            <div class="fg"><label>TC Number</label><input id="adm_tc_no"></div>
+                            <div class="fg"><label>TC Date</label><input type="date" id="adm_tc_date"></div>
+                        </div>
+                    </fieldset>
+                    {% if stu_caps.admissions_approve and stu_caps.enrollments_manage %}
+                    <label style="font-size:0.85rem; font-weight:600; display:block; margin-bottom:0.6rem;">
+                        <input type="checkbox" id="adm_direct"> Direct Admit &amp; Enroll Immediately (Generates Official Admission &amp; Student IDs)
+                    </label>
+                    {% endif %}
+                    <button type="submit" class="btn btn-primary">Submit Admission</button>
+                </form>
+            </details>
+            {% endif %}
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Admission Applications</h2>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.55rem;">Application Code</th><th style="padding:0.55rem;">Student</th><th style="padding:0.55rem;">Guardian</th><th style="padding:0.55rem;">Status</th><th style="padding:0.55rem; text-align:right;">Actions</th></tr></thead>
+                    <tbody id="adm-tbody"></tbody>
+                </table>
+            </div>
+        </section>
+        {% endif %}
+
+        <!-- TAB 3: GUARDIANS -->
+        {% if stu_caps.guardians_read %}
+        <section id="tab-guardians" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Parent &amp; Guardian Directory</h2>
+            {% if stu_caps.guardians_manage and not erp_grace_read_only %}
+            <form onsubmit="createGuardian(event)" class="fgrid" style="margin-bottom:1rem; padding-bottom:1rem; border-bottom:1px solid #e2e8f0; align-items:end;">
+                <div class="fg"><label>Full Name *</label><input id="gd_name" required></div>
+                <div class="fg"><label>Mobile *</label><input id="gd_mobile" required></div>
+                <div class="fg"><label>Email</label><input type="email" id="gd_email"></div>
+                <div class="fg"><label>Occupation</label><input id="gd_occ"></div>
+                <button type="submit" class="btn btn-primary">Create Guardian</button>
+            </form>
+            {% endif %}
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.55rem;">Name</th><th style="padding:0.55rem;">Mobile</th><th style="padding:0.55rem;">Email</th><th style="padding:0.55rem;">Occupation</th></tr></thead>
+                    <tbody id="gd-tbody"></tbody>
+                </table>
+            </div>
+        </section>
+        {% endif %}
+
+        <!-- TAB 4: BULK IMPORT -->
+        {% if stu_caps.import_execute and not erp_grace_read_only %}
+        <section id="tab-import" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.5rem;">Bulk Student Import (SheetJS Local Check + Two-Phase Server Import)</h2>
+            <p style="font-size:0.84rem; color:#64748b; margin-bottom:0.9rem;">Restricted medical/PEN/APAAR columns are prohibited in bulk import files. Preview validates every row before explicit confirmation.</p>
+            <div style="display:flex; gap:0.6rem; flex-wrap:wrap; margin-bottom:1rem; align-items:center;">
+                <a href="/api/desktop/erp/students/import/template?format=csv" class="btn btn-secondary">Download CSV Template</a>
+                <a href="/api/desktop/erp/students/import/template?format=xlsx" class="btn btn-secondary">Download XLSX Template</a>
+                <input type="file" id="imp_file" accept=".csv,.xlsx,.xls" onchange="inspectImportFile()">
+                <button type="button" class="btn btn-primary" onclick="runServerImportPreview()">1. Upload &amp; Server Preview</button>
+                <button type="button" id="imp_confirm_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="executeServerImport()">2. Confirm &amp; Execute Import</button>
+            </div>
+            <div id="imp-local-preview" style="margin-bottom:0.9rem;"></div>
+            <div id="imp-server-preview"></div>
+        </section>
+        {% endif %}
+
+        <!-- TAB 5: ANNUAL PROMOTION -->
+        {% if stu_caps.promotion_execute and not erp_grace_read_only %}
+        <section id="tab-promotion" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.5rem;">Annual Student Promotion &amp; Rollover</h2>
+            <p style="font-size:0.84rem; color:#64748b; margin-bottom:0.85rem;">Uses explicit class progression config; preserves permanent student IDs, historical enrollments &amp; fee dues; never auto-closes academic sessions.</p>
+            <div class="fgrid" style="margin-bottom:0.9rem; align-items:end;">
+                <div class="fg"><label>Source Session *</label><select id="pro_src_ay"></select></div>
+                <div class="fg"><label>Source Class *</label><select id="pro_src_cls"></select></div>
+                <div class="fg"><label>Destination Session (for Promote/Repeat)</label><select id="pro_dst_ay"><option value="">-- Optional for COMPLETE --</option></select></div>
+                <div class="fg"><label>Decision *</label><select id="pro_decision"><option value="PROMOTE">PROMOTE</option><option value="REPEAT">REPEAT</option><option value="HOLD">HOLD</option><option value="COMPLETE">COMPLETE</option></select></div>
+                <button type="button" class="btn btn-secondary" onclick="loadPromotionRoster()">Load Source Enrollments</button>
+                <button type="button" class="btn btn-primary" onclick="previewPromotion()">Preview Selected</button>
+                <button type="button" id="pro_exec_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="executePromotion()">Confirm Promotion</button>
+            </div>
+            <div id="pro-roster" style="overflow-x:auto; margin-bottom:0.75rem;"></div>
+            <div id="pro-preview-box"></div>
+        </section>
+        {% endif %}
+    </main>
+</div>
+
+<!-- STUDENT PROFILE MODAL -->
+<div id="stuModal" class="modal-bg">
+    <div class="modal-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.8rem; border-bottom:1px solid #e2e8f0; padding-bottom:0.6rem;">
+            <h2 id="sm_title" style="font-size:1.15rem;">Student Profile</h2>
+            <div style="display:flex; gap:0.5rem;">
+                <button type="button" class="btn btn-secondary" onclick="exportCurrentStudentPDF()">Export Profile PDF</button>
+                <button type="button" class="btn btn-secondary" onclick="document.getElementById('stuModal').style.display='none'">Close</button>
+            </div>
+        </div>
+        <div id="sm_body"></div>
+    </div>
+</div>
+
+<script>
+const STU_CAPS = {{ stu_caps | tojson }};
+const GRACE_RO = {{ 'true' if erp_grace_read_only else 'false' }};
+let acadCache = { sessions: [], classes: [], sections: [] };
+let dirStudents = [], dirOffset = 0;
+let guardiansCache = [];
+let activeStudentBundle = null;
+let lastImportBatch = null;
+let promoEnrollments = [], lastPromoPreview = null;
+
+function showStuAlert(msg, isErr) {
+    const el = document.getElementById('stu-alert');
+    el.style.display = 'block';
+    el.style.background = isErr ? '#fef2f2' : '#dcfce7';
+    el.style.color = isErr ? '#991b1b' : '#166534';
+    el.textContent = msg;
+}
+
+function switchStuTab(name, btn) {
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('btn-primary'); b.classList.add('btn-secondary'); });
+    document.getElementById('tab-' + name).classList.add('active');
+    if (btn) { btn.classList.remove('btn-secondary'); btn.classList.add('btn-primary'); }
+}
+
+async function initStudentsPage() {
+    try {
+        const [sR, cR, secR] = await Promise.all([
+            fetch('/api/desktop/erp/academics/sessions?limit=50').then(r => r.json()).catch(() => ({})),
+            fetch('/api/desktop/erp/academics/classes?limit=100').then(r => r.json()).catch(() => ({})),
+            fetch('/api/desktop/erp/academics/sections?limit=200').then(r => r.json()).catch(() => ({})),
+        ]);
+        acadCache.sessions = (sR.data && sR.data.sessions) || [];
+        acadCache.classes = (cR.data && cR.data.classes) || [];
+        acadCache.sections = (secR.data && secR.data.sections) || [];
+
+        const sessOpts = acadCache.sessions.map(s => `<option value="${window.ErpDocs.escHtml(s.id)}" ${s.status === 'ACTIVE' ? 'selected' : ''}>${window.ErpDocs.escHtml(s.name)} (${window.ErpDocs.escHtml(s.status)})</option>`).join('');
+        const clsOpts = acadCache.classes.map(c => `<option value="${window.ErpDocs.escHtml(c.id)}">${window.ErpDocs.escHtml(c.name)}</option>`).join('');
+        ['dir_ay', 'pro_src_ay', 'pro_dst_ay'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = '<option value="">-- Any --</option>' + sessOpts; });
+        if (document.getElementById('adm_ay')) document.getElementById('adm_ay').innerHTML = sessOpts;
+        ['dir_cls', 'adm_cls', 'pro_src_cls'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = (id === 'dir_cls' ? '<option value="">All Classes</option>' : '') + clsOpts; });
+        filterAdmSections();
+    } catch (e) {}
+
+    loadStudents(0);
+    if (STU_CAPS.admissions_read) loadAdmissions();
+    if (STU_CAPS.guardians_read) loadGuardians();
+}
+
+function filterDirSections() {
+    const cid = document.getElementById('dir_cls').value;
+    const rows = cid ? acadCache.sections.filter(s => s.class_id === cid) : acadCache.sections;
+    document.getElementById('dir_sec').innerHTML = '<option value="">All Sections</option>' + rows.map(s => `<option value="${window.ErpDocs.escHtml(s.id)}">${window.ErpDocs.escHtml(s.name)}</option>`).join('');
+}
+
+function filterAdmSections() {
+    const elCls = document.getElementById('adm_cls'), elSec = document.getElementById('adm_sec');
+    if (!elCls || !elSec) return;
+    const rows = acadCache.sections.filter(s => s.class_id === elCls.value);
+    elSec.innerHTML = '<option value="">-- Optional --</option>' + rows.map(s => `<option value="${window.ErpDocs.escHtml(s.id)}">${window.ErpDocs.escHtml(s.name)}</option>`).join('');
+}
+
+async function loadStudents(offset) {
+    dirOffset = offset || 0;
+    const qs = new URLSearchParams({ limit: '50', offset: String(dirOffset) });
+    if (document.getElementById('dir_search').value.trim()) qs.set('search', document.getElementById('dir_search').value.trim());
+    if (document.getElementById('dir_ay').value) qs.set('academic_year_id', document.getElementById('dir_ay').value);
+    if (document.getElementById('dir_cls').value) qs.set('class_id', document.getElementById('dir_cls').value);
+    if (document.getElementById('dir_sec').value) qs.set('section_id', document.getElementById('dir_sec').value);
+    if (document.getElementById('dir_status').value) qs.set('status', document.getElementById('dir_status').value);
+
+    const res = await fetch('/api/desktop/erp/students?' + qs);
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Failed to load students.', true);
+    dirStudents = body.data.students || [];
+    document.getElementById('dir-tbody').innerHTML = dirStudents.map(s => `
+        <tr>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><strong>${window.ErpDocs.escHtml(s.student_code || '—')}</strong></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.ErpDocs.escHtml(s.admission_no || '—')}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.ErpDocs.escHtml(s.full_name)}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.ErpDocs.escHtml(s.class_name || '—')} ${window.ErpDocs.escHtml(s.section_name || '')} ${s.roll_no ? '(Roll ' + window.ErpDocs.escHtml(s.roll_no) + ')' : ''}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><span class="badge">${window.ErpDocs.escHtml(s.status)}</span></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0; text-align:right;">
+                <button class="btn btn-primary" style="font-size:0.76rem; padding:0.25rem 0.6rem;" data-sid="${window.ErpDocs.escHtml(s.id)}" onclick="openStudentProfile(this.dataset.sid)">View Profile</button>
+            </td>
+        </tr>`).join('') || '<tr><td colspan="6" style="padding:1.25rem; text-align:center; color:#64748b;">No students found.</td></tr>';
+}
+
+async function openStudentProfile(studentId) {
+    const res = await fetch(`/api/desktop/erp/students/${studentId}`);
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Failed to load profile.', true);
+    activeStudentBundle = body.data;
+    const stu = body.data.student || body.data;
+
+    let gHtml = '', eHtml = '', medHtml = '', idHtml = '', sibHtml = '';
+    const [eRes, gRes, sRes] = await Promise.all([
+        fetch(`/api/desktop/erp/students/${studentId}/enrollments`).then(r => r.json()).catch(() => ({})),
+        STU_CAPS.guardians_read ? fetch(`/api/desktop/erp/students/${studentId}/guardians`).then(r => r.json()).catch(() => ({})) : Promise.resolve({}),
+        STU_CAPS.guardians_read ? fetch(`/api/desktop/erp/students/${studentId}/siblings`).then(r => r.json()).catch(() => ({})) : Promise.resolve({}),
+    ]);
+    const enrs = (eRes.data && eRes.data.enrollments) || [];
+    const gds = (gRes.data && gRes.data.guardians) || [];
+    const sibs = (sRes.data && sRes.data.siblings) || [];
+
+    if (STU_CAPS.medical_read) {
+        const mR = await fetch(`/api/desktop/erp/students/${studentId}/medical-profile`).then(r => r.json()).catch(() => ({}));
+        const m = (mR.data && mR.data.medical_profile) || {};
+        medHtml = `<div style="margin-top:0.7rem; padding:0.6rem; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:0.84rem;"><strong>Restricted Medical Profile:</strong> Allergies: ${window.ErpDocs.escHtml(m.allergies || 'None')} · Emergency: ${window.ErpDocs.escHtml(m.emergency_contact_name || '—')} (${window.ErpDocs.escHtml(m.emergency_contact_number || '—')})</div>`;
+    }
+    if (STU_CAPS.identifiers_read) {
+        const iR = await fetch(`/api/desktop/erp/students/${studentId}/identifiers`).then(r => r.json()).catch(() => ({}));
+        const idf = (iR.data && iR.data.identifiers) || {};
+        idHtml = `<div style="margin-top:0.5rem; font-size:0.84rem;"><strong>Restricted Govt IDs:</strong> PEN: ${window.ErpDocs.escHtml(idf.pen_number_masked || idf.pen_number || '—')} · APAAR: ${window.ErpDocs.escHtml(idf.apaar_id_masked || idf.apaar_id || '—')}</div>`;
+    }
+
+    const photoHtml = stu.photo_file_id
+        ? `<img src="/api/desktop/erp/files/${window.ErpDocs.escHtml(stu.photo_file_id)}/download" alt="Student Photo" style="width:92px; height:92px; object-fit:cover; border-radius:8px; border:1px solid #cbd5e1;">`
+        : `<div style="width:92px; height:92px; background:#e2e8f0; border-radius:8px; display:flex; align-items:center; justify-content:center; font-size:0.75rem; color:#64748b;">No Photo</div>`;
+
+    document.getElementById('sm_title').textContent = `${stu.full_name} (${stu.student_code || ''})`;
+    document.getElementById('sm_body').innerHTML = `
+        <div style="display:flex; gap:1rem; align-items:flex-start; margin-bottom:0.85rem;">
+            ${photoHtml}
+            <div style="font-size:0.86rem;">
+                <div><strong>Admission No:</strong> ${window.ErpDocs.escHtml(stu.admission_no || '—')} · <strong>Status:</strong> ${window.ErpDocs.escHtml(stu.status)}</div>
+                <div><strong>DOB / Gender:</strong> ${window.ErpDocs.escHtml(stu.date_of_birth || '—')} / ${window.ErpDocs.escHtml(stu.gender || '—')} · <strong>Prev School / TC:</strong> ${window.ErpDocs.escHtml(stu.previous_school || '—')} ${window.ErpDocs.escHtml(stu.tc_number || '')}</div>
+                <div><strong>Current Address:</strong> ${window.ErpDocs.escHtml((stu.current_address && stu.current_address.display) || stu.address || '—')}</div>
+                <div><strong>Permanent Address:</strong> ${window.ErpDocs.escHtml((stu.permanent_address && stu.permanent_address.display) || '—')}</div>
+                ${idHtml}
+            </div>
+        </div>
+        ${medHtml}
+        ${STU_CAPS.documents_manage && !GRACE_RO ? `<div style="margin:0.75rem 0; display:flex; gap:0.5rem; align-items:center;"><input type="file" id="sm_photo_file" accept="image/png,image/jpeg"><button class="btn btn-primary" style="font-size:0.78rem;" data-sid="${window.ErpDocs.escHtml(stu.id)}" onclick="uploadStudentPhoto(this.dataset.sid)">Compress &amp; Upload Photo (400x400 JPEG)</button></div>` : ''}
+        <h3 style="font-size:0.94rem; margin-top:0.75rem;">Guardians (${gds.length}) &amp; Linked Siblings (${sibs.length})</h3>
+        <div style="font-size:0.84rem; color:#334155;">${gds.map(g => `${window.ErpDocs.escHtml(g.guardian_name)} (${window.ErpDocs.escHtml(g.relationship)}) — ${window.ErpDocs.escHtml(g.guardian_mobile)}`).join('<br>') || 'No guardians linked.'}</div>
+        <div style="font-size:0.84rem; color:#334155; margin-top:0.3rem;">${sibs.length ? 'Siblings: ' + sibs.map(sb => `${window.ErpDocs.escHtml(sb.full_name)} (${window.ErpDocs.escHtml(sb.student_code)})`).join(', ') : ''}</div>
+        <h3 style="font-size:0.94rem; margin-top:0.75rem;">Enrollment History (${enrs.length})</h3>
+        <div style="font-size:0.84rem; color:#334155;">${enrs.map(e => `${window.ErpDocs.escHtml(e.year_code || '')} · ${window.ErpDocs.escHtml(e.class_name || '')} ${window.ErpDocs.escHtml(e.section_name || '')} · Roll ${window.ErpDocs.escHtml(e.roll_no || '—')} · <strong>${window.ErpDocs.escHtml(e.enrollment_status)}</strong>`).join('<br>') || 'No enrollments.'}</div>
+        ${STU_CAPS.lifecycle_manage && !GRACE_RO && stu.status === 'ACTIVE' ? `<div style="margin-top:1rem; padding-top:0.75rem; border-top:1px solid #e2e8f0; display:flex; gap:0.5rem;"><button class="btn btn-secondary" data-sid="${window.ErpDocs.escHtml(stu.id)}" onclick="studentExit(this.dataset.sid,'transfer')">Transfer (TC)</button><button class="btn btn-secondary" data-sid="${window.ErpDocs.escHtml(stu.id)}" onclick="studentExit(this.dataset.sid,'graduate')">Graduate</button><button class="btn btn-secondary" style="color:#b91c1c;" data-sid="${window.ErpDocs.escHtml(stu.id)}" onclick="studentExit(this.dataset.sid,'withdraw')">Withdraw</button></div>` : ''}
+    `;
+    document.getElementById('stuModal').style.display = 'flex';
+}
+
+async function uploadStudentPhoto(studentId) {
+    const inp = document.getElementById('sm_photo_file');
+    if (!inp || !inp.files || !inp.files[0]) return showStuAlert('Choose a photo first.', true);
+    const compressed = await window.ErpDocs.compressImageCanvas(inp.files[0], { maxWidth: 400, maxHeight: 400, targetMaxBytes: 80 * 1024 });
+    const fd = new FormData();
+    fd.append('file', compressed);
+    const res = await fetch(`/api/desktop/erp/students/${studentId}/photo`, { method: 'POST', body: fd });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Photo upload failed.', true);
+    showStuAlert('Student photo compressed and uploaded.', false);
+    openStudentProfile(studentId);
+}
+
+async function studentExit(studentId, op) {
+    const reason = prompt(`Enter mandatory reason for student ${op}:`);
+    if (!reason || !reason.trim()) return;
+    const res = await fetch(`/api/desktop/erp/students/${studentId}/${op}`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ reason: reason.trim() })
+    });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Lifecycle update failed.', true);
+    showStuAlert(`Student ${op} recorded.`, false);
+    openStudentProfile(studentId);
+    loadStudents(dirOffset);
+}
+
+async function loadAdmissions() {
+    const res = await fetch('/api/desktop/erp/admissions/applications?limit=100');
+    const body = await res.json();
+    if (!res.ok || !body.success) return;
+    const apps = body.data.applications || [];
+    document.getElementById('adm-tbody').innerHTML = apps.map(a => `
+        <tr>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;"><strong>${window.ErpDocs.escHtml(a.application_code || '—')}</strong></td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${window.ErpDocs.escHtml(a.student_name)}</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${window.ErpDocs.escHtml(a.guardian_name)} (${window.ErpDocs.escHtml(a.guardian_phone)})</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;"><span class="badge">${window.ErpDocs.escHtml(a.status)}</span></td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0; text-align:right;">
+                ${!GRACE_RO && a.status === 'INQUIRY' ? `<button class="btn btn-secondary" style="font-size:0.75rem;" data-aid="${window.ErpDocs.escHtml(a.id)}" onclick="admAct(this.dataset.aid,'submit')">Submit</button>` : ''}
+                ${!GRACE_RO && a.status === 'APPLIED' ? `<button class="btn btn-secondary" style="font-size:0.75rem;" data-aid="${window.ErpDocs.escHtml(a.id)}" onclick="admAct(this.dataset.aid,'verify-documents')">Verify Docs</button>` : ''}
+                ${STU_CAPS.admissions_approve && !GRACE_RO && ['APPLIED','DOCUMENTS_VERIFIED'].includes(a.status) ? `<button class="btn btn-primary" style="font-size:0.75rem;" data-aid="${window.ErpDocs.escHtml(a.id)}" onclick="admAct(this.dataset.aid,'approve')">Approve</button>` : ''}
+                ${STU_CAPS.admissions_approve && !GRACE_RO && a.status === 'APPROVED' ? `<button class="btn btn-primary" style="font-size:0.75rem; background:#16a34a;" data-aid="${window.ErpDocs.escHtml(a.id)}" onclick="admAct(this.dataset.aid,'convert')">Convert to Student</button>` : ''}
+            </td>
+        </tr>`).join('') || '<tr><td colspan="5" style="padding:1rem; text-align:center; color:#64748b;">No admission applications yet.</td></tr>';
+}
+
+async function createAdmission(e) {
+    e.preventDefault();
+    const samePerm = document.getElementById('adm_same_addr').checked;
+    const curAddr = { address_line_1: document.getElementById('adm_addr1').value.trim(), city: document.getElementById('adm_city').value.trim(), state: document.getElementById('adm_state').value.trim(), pincode: document.getElementById('adm_pin').value.trim() };
+    const payload = {
+        academic_year_id: document.getElementById('adm_ay').value,
+        applied_class_id: document.getElementById('adm_cls').value,
+        section_id: document.getElementById('adm_sec').value || null,
+        student_name: document.getElementById('adm_name').value.trim(),
+        date_of_birth: document.getElementById('adm_dob').value || null,
+        gender: document.getElementById('adm_gender').value || null,
+        blood_group: document.getElementById('adm_blood').value.trim() || null,
+        admission_type: document.getElementById('adm_type').value,
+        roll_no: document.getElementById('adm_roll').value.trim() || null,
+        guardian_name: document.getElementById('adm_g_name').value.trim(),
+        guardian_phone: document.getElementById('adm_g_phone').value.trim(),
+        relationship: document.getElementById('adm_g_rel').value,
+        guardian_email: document.getElementById('adm_g_email').value.trim() || null,
+        current_address: curAddr,
+        same_as_current_address: samePerm,
+        previous_school: document.getElementById('adm_prev_school').value.trim() || null,
+        tc_number: document.getElementById('adm_tc_no').value.trim() || null,
+        tc_date: document.getElementById('adm_tc_date').value || null,
+    };
+    const eg = document.getElementById('adm_existing_guardian').value;
+    if (eg) { payload.guardian_id = eg; payload.confirm_existing_guardian = true; }
+    if (!samePerm) payload.permanent_address = { address_line_1: document.getElementById('adm_p_addr1').value.trim() };
+    const dirEl = document.getElementById('adm_direct');
+    if (dirEl && dirEl.checked) payload.direct_admit = true;
+
+    const res = await fetch('/api/desktop/erp/admissions/applications', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+    });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Admission save failed.', true);
+    showStuAlert('Admission application recorded.', false);
+    loadAdmissions();
+    loadStudents(0);
+}
+
+async function admAct(id, act) {
+    const res = await fetch(`/api/desktop/erp/admissions/applications/${id}/${act}`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({}) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Action failed.', true);
+    showStuAlert(`Admission ${act} completed.`, false);
+    loadAdmissions();
+    loadStudents(0);
+}
+
+async function loadGuardians() {
+    const res = await fetch('/api/desktop/erp/guardians?limit=100');
+    const body = await res.json();
+    if (!res.ok || !body.success) return;
+    guardiansCache = body.data.guardians || [];
+    const sel = document.getElementById('adm_existing_guardian');
+    if (sel) sel.innerHTML = '<option value="">-- New Guardian --</option>' + guardiansCache.map(g => `<option value="${window.ErpDocs.escHtml(g.id)}">${window.ErpDocs.escHtml(g.full_name)} (${window.ErpDocs.escHtml(g.mobile)})</option>`).join('');
+    document.getElementById('gd-tbody').innerHTML = guardiansCache.map(g => `<tr><td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;"><strong>${window.ErpDocs.escHtml(g.full_name)}</strong></td><td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${window.ErpDocs.escHtml(g.mobile)}</td><td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${window.ErpDocs.escHtml(g.email || '—')}</td><td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${window.ErpDocs.escHtml(g.occupation || '—')}</td></tr>`).join('') || '<tr><td colspan="4" style="padding:1rem; text-align:center; color:#64748b;">No guardians recorded.</td></tr>';
+}
+
+function applyExistingGuardian() {
+    const gid = document.getElementById('adm_existing_guardian').value;
+    const g = guardiansCache.find(x => x.id === gid);
+    if (g) {
+        document.getElementById('adm_g_name').value = g.full_name || '';
+        document.getElementById('adm_g_phone').value = g.mobile || '';
+        document.getElementById('adm_g_email').value = g.email || '';
+    }
+}
+
+async function createGuardian(e) {
+    e.preventDefault();
+    const res = await fetch('/api/desktop/erp/guardians', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ full_name: document.getElementById('gd_name').value.trim(), mobile: document.getElementById('gd_mobile').value.trim(), email: document.getElementById('gd_email').value.trim() || null, occupation: document.getElementById('gd_occ').value.trim() || null })
+    });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Guardian creation failed.', true);
+    showStuAlert('Guardian created.', false);
+    loadGuardians();
+}
+
+async function inspectImportFile() {
+    const f = document.getElementById('imp_file').files[0];
+    if (!f) return;
+    const res = await window.ErpDocs.parseImportSpreadsheetLocal(f, ['admission_no', 'full_name', 'academic_year_code', 'class_code', 'guardian_name', 'guardian_phone'], ['pen_number', 'apaar_id', 'allergies', 'medical_notes']);
+    const el = document.getElementById('imp-local-preview');
+    if (res.error) { el.innerHTML = `<div style="color:#b91c1c;">${window.ErpDocs.escHtml(res.error)}</div>`; return; }
+    el.innerHTML = `<div style="padding:0.75rem; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; font-size:0.84rem;"><strong>SheetJS Local Check:</strong> ${window.ErpDocs.escHtml(res.totalRows)} rows parsed. Missing cols: ${window.ErpDocs.escHtml(res.missingCols.join(', ') || 'None')}. Forbidden restricted cols: ${window.ErpDocs.escHtml(res.forbiddenFound.join(', ') || 'None')}. Local row issues: ${window.ErpDocs.escHtml(res.clientIssues.length)}</div>`;
+}
+
+async function runServerImportPreview() {
+    const f = document.getElementById('imp_file').files[0];
+    if (!f) return showStuAlert('Choose CSV/XLSX file first.', true);
+    const fd = new FormData(); fd.append('file', f);
+    const res = await fetch('/api/desktop/erp/students/import/preview', { method: 'POST', body: fd });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Import preview failed.', true);
+    lastImportBatch = body.data;
+    document.getElementById('imp_confirm_btn').style.display = (lastImportBatch.valid_rows > 0) ? 'inline-block' : 'none';
+    document.getElementById('imp-server-preview').innerHTML = `<div style="padding:0.8rem; border:1px solid #93c5fd; background:#eff6ff; border-radius:8px; font-size:0.86rem;"><strong>Server Validation Preview:</strong> Batch <code>${lastImportBatch.batch_id}</code> · Valid Rows: <strong>${lastImportBatch.valid_rows}</strong> · Error Rows: <strong>${lastImportBatch.error_rows}</strong></div>`;
+}
+
+async function executeServerImport() {
+    if (!lastImportBatch || !confirm(`Import ${lastImportBatch.valid_rows} validated student rows?`)) return;
+    const res = await fetch('/api/desktop/erp/students/import/execute', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ batch_id: lastImportBatch.batch_id, preview_hash: lastImportBatch.preview_hash, allow_partial: false })
+    });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Import execution failed.', true);
+    showStuAlert(`Import executed: ${body.data.imported_count ?? lastImportBatch.valid_rows} students imported.`, false);
+    document.getElementById('imp_confirm_btn').style.display = 'none';
+    loadStudents(0);
+}
+
+async function loadPromotionRoster() {
+    const qs = new URLSearchParams({ limit: '200', enrollment_status: 'ACTIVE' });
+    if (document.getElementById('pro_src_ay').value) qs.set('academic_year_id', document.getElementById('pro_src_ay').value);
+    if (document.getElementById('pro_src_cls').value) qs.set('class_id', document.getElementById('pro_src_cls').value);
+    const res = await fetch('/api/desktop/erp/enrollments?' + qs);
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Failed to load enrollments.', true);
+    promoEnrollments = body.data.enrollments || [];
+    document.getElementById('pro-roster').innerHTML = `<table class="custom-table" style="width:100%; border-collapse:collapse;"><thead><tr style="background:#f8fafc;"><th>Select</th><th>Student ID</th><th>Name</th><th>Class / Sec</th></tr></thead><tbody>${promoEnrollments.map(e => `<tr><td><input type="checkbox" class="pro-chk" value="${window.ErpDocs.escHtml(e.id)}" checked></td><td>${window.ErpDocs.escHtml(e.student_code || '')}</td><td>${window.ErpDocs.escHtml(e.student_name || '')}</td><td>${window.ErpDocs.escHtml(e.class_name || '')} ${window.ErpDocs.escHtml(e.section_name || '')}</td></tr>`).join('')}</tbody></table>`;
+}
+
+async function previewPromotion() {
+    const dec = document.getElementById('pro_decision').value;
+    const dstAy = document.getElementById('pro_dst_ay').value || null;
+    const ids = Array.from(document.querySelectorAll('.pro-chk:checked')).map(c => c.value);
+    if (!ids.length) return showStuAlert('Select at least one enrollment.', true);
+    const payload = { destination_academic_year_id: dstAy, items: ids.map(id => ({ source_enrollment_id: id, decision: dec })) };
+    const res = await fetch('/api/desktop/erp/students/promotion/preview', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Promotion preview failed.', true);
+    lastPromoPreview = { payload, token: body.data.preview_token };
+    document.getElementById('pro_exec_btn').style.display = 'inline-block';
+    document.getElementById('pro-preview-box').innerHTML = `<div style="padding:0.75rem; background:#f0fdf4; border:1px solid #86efac; border-radius:8px; font-size:0.85rem;">Preview ready for <strong>${ids.length}</strong> students (${window.ErpDocs.escHtml(dec)}). Click Confirm Promotion to commit atomically.</div>`;
+}
+
+async function executePromotion() {
+    if (!lastPromoPreview || !confirm('Confirm student promotion? Permanent student IDs & historical enrollments remain intact.')) return;
+    const execBody = Object.assign({ preview_token: lastPromoPreview.token }, lastPromoPreview.payload);
+    const res = await fetch('/api/desktop/erp/students/promotion/execute', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(execBody) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showStuAlert((body.error && body.error.message) || 'Promotion failed.', true);
+    showStuAlert('Student promotion executed atomically.', false);
+    document.getElementById('pro_exec_btn').style.display = 'none';
+    loadPromotionRoster();
+}
+
+function exportStudentDirectory(fmt) {
+    const cols = ['Student ID', 'Admission No', 'Full Name', 'Class', 'Section', 'Roll No', 'Status'];
+    const rows = dirStudents.map(s => [s.student_code || '', s.admission_no || '', s.full_name || '', s.class_name || '', s.section_name || '', s.roll_no || '', s.status || '']);
+    if (fmt === 'xlsx') return window.ErpDocs.exportTableXLSX('Students', cols, rows, 'student_directory.xlsx');
+    return window.ErpDocs.exportBrandedTablePDF('Student Directory', `Students Displayed: ${rows.length}`, cols, rows, 'student_directory.pdf');
+}
+
+function exportCurrentStudentPDF() {
+    if (activeStudentBundle) window.ErpDocs.exportStudentProfilePDF(activeStudentBundle);
+}
+
+document.addEventListener('DOMContentLoaded', initStudentsPage);
+</script>
+</body>
+</html>

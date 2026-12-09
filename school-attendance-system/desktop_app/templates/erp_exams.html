@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Examinations, Admit Cards &amp; Results — IndicPro ERP</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/erp_documents.js') }}"></script>
+    <style>
+        .tab-bar { display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1rem; }
+        .tab-pane { display:none; }
+        .tab-pane.active { display:block; }
+        .fgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px,1fr)); gap:0.65rem; align-items:end; }
+        .fg { display:flex; flex-direction:column; gap:0.2rem; }
+        .fg label { font-size:0.78rem; font-weight:600; color:#475569; }
+        .fg input, .fg select { padding:0.44rem 0.6rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; background:#fff; }
+    </style>
+</head>
+<body>
+<div class="app-container">
+    {% include '_sidebar.html' %}
+    <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+        <div class="header-bar">
+            <div>
+                <h1 class="page-title" style="color: #1e3a8a;">Examinations, Admit Cards &amp; Report Cards</h1>
+                <p class="page-subtitle" style="color: #64748b;">Exam setup, schedules, eligibility, marks entry, authoritative publication &amp; desktop PDF report cards</p>
+            </div>
+        </div>
+
+        <div id="ex-alert" style="display:none; padding:0.85rem 1rem; border-radius:8px; margin-bottom:1rem; font-weight:600;"></div>
+
+        <div class="tab-bar">
+            <button type="button" class="btn btn-primary tab-btn" onclick="switchExTab('exams', this)">Exams &amp; Schedules</button>
+            {% if exam_caps.admit_read %}
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchExTab('admit', this)">Admit Cards</button>
+            {% endif %}
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchExTab('marks', this)">Marks &amp; Publication</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchExTab('reports', this)">Report Cards &amp; Results</button>
+        </div>
+
+        <!-- TAB 1: EXAMS & SCHEDULES -->
+        <section id="tab-exams" class="tab-pane active stat-card" style="background:#fff;">
+            <div class="fgrid" style="margin-bottom:0.85rem;">
+                <div class="fg"><label>Filter Session</label><select id="ex_f_ay" onchange="loadExams()"><option value="">All Sessions</option></select></div>
+                <div class="fg"><label>Filter Status</label><select id="ex_f_st" onchange="loadExams()"><option value="">All</option><option>DRAFT</option><option>SCHEDULED</option><option>ONGOING</option><option>MARKS_LOCKED</option><option>PUBLISHED</option></select></div>
+                <button type="button" class="btn btn-secondary" onclick="loadExams()">Refresh Exams</button>
+            </div>
+            {% if exam_caps.manage %}
+            <details style="margin-bottom:1rem;">
+                <summary style="cursor:pointer; font-weight:600; color:#1e3a8a;">+ Create Examination / Configure Grading Scale</summary>
+                <div class="fgrid" style="margin-top:0.65rem;">
+                    <div class="fg"><label>Session *</label><select id="ex_ay"></select></div>
+                    <div class="fg"><label>Name *</label><input id="ex_name" placeholder="Half Yearly 2026-27"></div>
+                    <div class="fg"><label>Type</label><select id="ex_type"><option>MIDTERM</option><option>UNIT_TEST</option><option>FINAL</option><option>PRACTICAL</option><option>OTHER</option></select></div>
+                    <div class="fg"><label>Start Date *</label><input id="ex_sdate" type="date"></div>
+                    <div class="fg"><label>End Date *</label><input id="ex_edate" type="date"></div>
+                    <button type="button" class="btn btn-primary" onclick="createExam()">Create Exam</button>
+                </div>
+                <hr style="margin:0.85rem 0; border-color:#e2e8f0;">
+                <div class="fgrid">
+                    <div class="fg"><label>Grading Bands JSON (90-100 A+, etc.)</label><input id="ex_bands" value='[{"min_percent":"90","max_percent":"100","grade":"A+","grade_point":"10.00","remarks":"Outstanding"},{"min_percent":"60","max_percent":"89.99","grade":"A","grade_point":"8.00","remarks":"Good"},{"min_percent":"33","max_percent":"59.99","grade":"B","grade_point":"6.00","remarks":"Pass"},{"min_percent":"0","max_percent":"32.99","grade":"F","grade_point":"0.00","remarks":"Needs Improvement"}]'></div>
+                    <button type="button" class="btn btn-secondary" onclick="saveGradingScale()">Update Grading Scale</button>
+                </div>
+            </details>
+            {% endif %}
+            <div style="overflow-x:auto; margin-bottom:1rem;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th>Code</th><th>Examination</th><th>Type</th><th>Dates</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody id="ex-tbody"><tr><td colspan="6">Loading...</td></tr></tbody>
+                </table>
+            </div>
+
+            <div class="fgrid" style="margin-bottom:0.75rem;">
+                <div class="fg"><label>Selected Exam *</label><select id="sch_exam" onchange="loadSchedules()"></select></div>
+                <div class="fg"><label>Class Filter</label><select id="sch_cls_filter" onchange="loadSchedules()"><option value="">All Classes</option></select></div>
+                {% if exam_caps.schedules_write %}
+                <div class="fg"><label>Add Class *</label><select id="sch_cls"></select></div>
+                <div class="fg"><label>Subject *</label><select id="sch_sub"></select></div>
+                <div class="fg"><label>Date *</label><input id="sch_date" type="date"></div>
+                <div class="fg"><label>Start</label><input id="sch_start" type="time"></div>
+                <div class="fg"><label>End</label><input id="sch_end" type="time"></div>
+                <div class="fg"><label>Room</label><input id="sch_room" placeholder="R-101"></div>
+                <div class="fg"><label>Max *</label><input id="sch_max" type="number" step="0.01" value="100.00"></div>
+                <div class="fg"><label>Pass *</label><input id="sch_pass" type="number" step="0.01" value="33.00"></div>
+                <button type="button" class="btn btn-primary" onclick="addSchedule()">Add Schedule</button>
+                {% endif %}
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th>Class</th><th>Subject</th><th>Date</th><th>Time</th><th>Room</th><th>Max / Pass</th></tr></thead>
+                    <tbody id="sch-tbody"><tr><td colspan="6">Select an examination to inspect schedules.</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TAB 2: ADMIT CARDS -->
+        {% if exam_caps.admit_read %}
+        <section id="tab-admit" class="tab-pane stat-card" style="background:#fff;">
+            <div class="fgrid" style="margin-bottom:0.85rem;">
+                <div class="fg"><label>Exam *</label><select id="ac_exam" onchange="loadAdmitCards()"></select></div>
+                <div class="fg"><label>Class</label><select id="ac_cls"><option value="">All / Select Class</option></select></div>
+                <div class="fg"><label>Section</label><select id="ac_sec"><option value="">All Sections</option></select></div>
+                <div class="fg"><label>Optional Fee Rule Min %</label><input id="ac_rule_min" type="number" placeholder="Optional e.g. 50"></div>
+                <button type="button" class="btn btn-secondary" onclick="checkAdmitEligibility()">Check Eligibility</button>
+                {% if exam_caps.admit_issue %}
+                <div class="fg"><label>Fee Override Reason (if authorized)</label><input id="ac_override_reason" placeholder="Principal approval reason"></div>
+                <button type="button" class="btn btn-primary" onclick="issueAdmitCards(false)">Issue Eligible</button>
+                <button type="button" class="btn btn-secondary" onclick="issueAdmitCards(true)">Issue + Fee Override</button>
+                {% endif %}
+                <button type="button" class="btn btn-secondary" onclick="exportBulkAdmitCards()">Bulk Admit PDF</button>
+            </div>
+            <div id="ac-elig-box" style="font-size:0.85rem; margin-bottom:0.85rem; color:#334155;"></div>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th>Admit No</th><th>Student</th><th>Adm No</th><th>Class</th><th>Status</th><th>PDF / Actions</th></tr></thead>
+                    <tbody id="ac-tbody"><tr><td colspan="6">Select an exam.</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+        {% endif %}
+
+        <!-- TAB 3: MARKS & PUBLICATION -->
+        <section id="tab-marks" class="tab-pane stat-card" style="background:#fff;">
+            <div class="fgrid" style="margin-bottom:0.85rem;">
+                <div class="fg"><label>Exam *</label><select id="mk_exam" onchange="loadMarksSchedules()"></select></div>
+                <div class="fg"><label>Subject Schedule *</label><select id="mk_sched" onchange="loadScheduleMarks()"></select></div>
+                <button type="button" class="btn btn-secondary" onclick="loadScheduleMarks()">Load Marks Sheet</button>
+                <button type="button" class="btn btn-primary" id="btn-save-marks" onclick="saveScheduleMarks()">Save Marks</button>
+                {% if exam_caps.results_publish %}
+                <button type="button" class="btn btn-secondary" style="background:#0f766e; color:#fff;" onclick="publishResults()">Publish Results</button>
+                {% endif %}
+            </div>
+            <div id="mk-meta" style="font-size:0.84rem; color:#475569; margin-bottom:0.75rem;"></div>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th>Roll</th><th>Student</th><th>Adm No</th><th>Obtained Marks</th><th>Absent</th><th>Correction Reason</th></tr></thead>
+                    <tbody id="mk-tbody"><tr><td colspan="6">Select an exam and schedule to load student marks.</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TAB 4: REPORT CARDS & SUMMARY -->
+        <section id="tab-reports" class="tab-pane stat-card" style="background:#fff;">
+            <div class="fgrid" style="margin-bottom:0.85rem;">
+                <div class="fg"><label>Exam *</label><select id="rc_exam"></select></div>
+                <div class="fg"><label>Student (Single PDF)</label><select id="rc_stu"><option value="">Select Student...</option></select></div>
+                <button type="button" class="btn btn-primary" onclick="downloadStudentReportCard()">Student Report Card PDF</button>
+                <div class="fg"><label>Class (Bulk PDF/Summary) *</label><select id="rc_cls"></select></div>
+                <button type="button" class="btn btn-secondary" onclick="downloadClassReportCards()">Class Report Cards PDF</button>
+                <button type="button" class="btn btn-secondary" onclick="loadExamResultsSummary()">Results Summary</button>
+                <button type="button" class="btn btn-secondary" onclick="exportExamSummaryXlsx()">Excel Summary</button>
+            </div>
+            <div id="rc-status-note" style="font-size:0.84rem; color:#475569; margin-bottom:0.75rem;">Draft exams carry clear DRAFT watermarks; published results export as final official report cards.</div>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th>Student</th><th>Adm No</th><th>Class</th><th>Obtained / Max</th><th>%</th><th>Absent</th><th>Status</th></tr></thead>
+                    <tbody id="rc-tbody"><tr><td colspan="7">Run Results Summary to inspect student totals.</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script>
+const DESKTOP_CSRF = {{ desktop_csrf_token | tojson }};
+const esc = (v) => window.ErpDocs.escHtml(v);
+let _inFlight = false;
+let _currentSchedMeta = { max_marks: 100, exam_status: 'DRAFT' };
+let _marksRows = [];
+let _lastSummaryRows = [];
+
+function showExAlert(msg, isErr) {
+    const el = document.getElementById('ex-alert');
+    el.style.display = 'block';
+    el.style.background = isErr ? '#fef2f2' : '#ecfdf5';
+    el.style.color = isErr ? '#991b1b' : '#065f46';
+    el.textContent = msg;
+}
+
+function switchExTab(id, btn) {
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.replace('btn-primary', 'btn-secondary'));
+    document.getElementById('tab-' + id).classList.add('active');
+    btn.classList.replace('btn-secondary', 'btn-primary');
+}
+
+async function exApi(url, method = 'GET', jsonBody = null) {
+    const opts = { method, headers: {} };
+    if (method !== 'GET') {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.headers['X-CSRF-Token'] = DESKTOP_CSRF;
+        opts.body = JSON.stringify(jsonBody || {});
+    }
+    const res = await fetch(url, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+        const msg = (data.error && data.error.message) || `Request failed (${res.status})`;
+        showExAlert(msg, true);
+        return { ok: false, data };
+    }
+    return { ok: true, data: data.data || {} };
+}
+
+async function initExams() {
+    const [ayRes, clsRes, subRes, secRes, stuRes] = await Promise.all([
+        exApi('/api/desktop/erp/academics/sessions'),
+        exApi('/api/desktop/erp/academics/classes'),
+        exApi('/api/desktop/erp/academics/subjects'),
+        exApi('/api/desktop/erp/academics/sections'),
+        exApi('/api/desktop/erp/students?limit=100')
+    ]);
+    const sessions = (ayRes.data && (ayRes.data.sessions || ayRes.data.items)) || [];
+    const classes = (clsRes.data && (clsRes.data.classes || clsRes.data.items)) || [];
+    const subjects = (subRes.data && (subRes.data.subjects || subRes.data.items)) || [];
+    const sections = (secRes.data && (secRes.data.sections || secRes.data.items)) || [];
+    const students = (stuRes.data && (stuRes.data.students || stuRes.data.items)) || [];
+
+    const ayOpts = sessions.map(s => `<option value="${esc(s.id)}">${esc(s.year_code || s.name)}</option>`).join('');
+    document.getElementById('ex_f_ay').innerHTML = `<option value="">All Sessions</option>${ayOpts}`;
+    if (document.getElementById('ex_ay')) document.getElementById('ex_ay').innerHTML = ayOpts;
+
+    const clsOpts = classes.map(c => `<option value="${esc(c.id)}">${esc(c.name || c.class_code)}</option>`).join('');
+    ['sch_cls_filter', 'ac_cls'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = `<option value="">All Classes</option>${clsOpts}`; });
+    ['sch_cls', 'rc_cls'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = clsOpts; });
+    if (document.getElementById('sch_sub')) document.getElementById('sch_sub').innerHTML = subjects.map(s => `<option value="${esc(s.id)}">${esc(s.name || s.subject_code)}</option>`).join('');
+    if (document.getElementById('ac_sec')) document.getElementById('ac_sec').innerHTML = `<option value="">All Sections</option>` + sections.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+    document.getElementById('rc_stu').innerHTML = `<option value="">Select Student...</option>` + students.map(s => `<option value="${esc(s.id)}">${esc(s.full_name)} (${esc(s.admission_no || s.student_code)})</option>`).join('');
+    await loadExams();
+}
+
+async function loadExams() {
+    const qs = new URLSearchParams({ limit: '50' });
+    if (document.getElementById('ex_f_ay').value) qs.set('academic_year_id', document.getElementById('ex_f_ay').value);
+    if (document.getElementById('ex_f_st').value) qs.set('status', document.getElementById('ex_f_st').value);
+    const res = await exApi(`/api/desktop/erp/exams?${qs}`);
+    if (!res.ok) return;
+    const exams = res.data.exams || [];
+    const optHtml = `<option value="">Select Exam...</option>` + exams.map(e => `<option value="${esc(e.id)}" data-status="${esc(e.status)}">${esc(e.name)} (${esc(e.status)})</option>`).join('');
+    ['sch_exam', 'ac_exam', 'mk_exam', 'rc_exam'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = optHtml; });
+    document.getElementById('ex-tbody').innerHTML = exams.map(e => `<tr>
+        <td>${esc(e.exam_code)}</td>
+        <td><strong>${esc(e.name)}</strong></td>
+        <td>${esc(e.exam_type)}</td>
+        <td>${esc(e.start_date)} to ${esc(e.end_date)}</td>
+        <td><span class="badge">${esc(e.status)}</span></td>
+        <td><button type="button" class="btn btn-secondary" style="padding:0.25rem 0.5rem; font-size:0.78rem;" data-eid="${esc(e.id)}" onclick="selectExamForSchedule(this.dataset.eid)">Schedules</button></td>
+    </tr>`).join('') || '<tr><td colspan="6">No examinations found.</td></tr>';
+}
+
+function selectExamForSchedule(eid) {
+    document.getElementById('sch_exam').value = eid;
+    loadSchedules();
+}
+
+async function createExam() {
+    if (_inFlight) return; _inFlight = true;
+    try {
+        const res = await exApi('/api/desktop/erp/exams', 'POST', {
+            academic_year_id: document.getElementById('ex_ay').value,
+            name: document.getElementById('ex_name').value.trim(),
+            exam_type: document.getElementById('ex_type').value,
+            start_date: document.getElementById('ex_sdate').value,
+            end_date: document.getElementById('ex_edate').value,
+        });
+        if (res.ok) { showExAlert('Examination created cleanly.'); await loadExams(); }
+    } finally { _inFlight = false; }
+}
+
+async function saveGradingScale() {
+    try {
+        const bands = JSON.parse(document.getElementById('ex_bands').value);
+        const res = await exApi('/api/desktop/erp/exams/grading-scales', 'PUT', { scale_name: 'DEFAULT', bands });
+        if (res.ok) showExAlert('Grading scale saved.');
+    } catch (e) { showExAlert('Invalid grading JSON format.', true); }
+}
+
+async function loadSchedules() {
+    const eid = document.getElementById('sch_exam').value;
+    if (!eid) return;
+    const qs = new URLSearchParams();
+    if (document.getElementById('sch_cls_filter').value) qs.set('class_id', document.getElementById('sch_cls_filter').value);
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/schedules?${qs}`);
+    if (!res.ok) return;
+    const list = res.data.schedules || [];
+    document.getElementById('sch-tbody').innerHTML = list.map(s => `<tr>
+        <td>${esc(s.class_name)}</td><td>${esc(s.subject_name)} (${esc(s.subject_code)})</td>
+        <td>${esc(s.exam_date)}</td><td>${esc([s.start_time, s.end_time].filter(Boolean).join('-') || '—')}</td>
+        <td>${esc(s.room_no || '—')}</td><td>${esc(s.max_marks)} / ${esc(s.pass_marks)}</td>
+    </tr>`).join('') || '<tr><td colspan="6">No schedules configured.</td></tr>';
+}
+
+async function addSchedule() {
+    const eid = document.getElementById('sch_exam').value;
+    if (!eid) return showExAlert('Select an exam first.', true);
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/schedules`, 'POST', {
+        class_id: document.getElementById('sch_cls').value,
+        subject_id: document.getElementById('sch_sub').value,
+        exam_date: document.getElementById('sch_date').value,
+        start_time: document.getElementById('sch_start').value || null,
+        end_time: document.getElementById('sch_end').value || null,
+        room_no: document.getElementById('sch_room').value || null,
+        max_marks: document.getElementById('sch_max').value,
+        pass_marks: document.getElementById('sch_pass').value,
+    });
+    if (res.ok) { showExAlert('Exam schedule added.'); await loadSchedules(); }
+}
+
+async function checkAdmitEligibility() {
+    const eid = document.getElementById('ac_exam').value;
+    if (!eid) return showExAlert('Select an exam.', true);
+    const qs = new URLSearchParams();
+    if (document.getElementById('ac_cls').value) qs.set('class_id', document.getElementById('ac_cls').value);
+    if (document.getElementById('ac_sec').value) qs.set('section_id', document.getElementById('ac_sec').value);
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/admit-cards/eligibility?${qs}`);
+    if (!res.ok) return;
+    const stus = res.data.students || res.data.items || [];
+    const elig = stus.filter(s => s.eligible).length;
+    document.getElementById('ac-elig-box').textContent = `Evaluated ${stus.length} student(s): ${elig} eligible, ${stus.length - elig} blocked by rule/fee policy.`;
+}
+
+async function issueAdmitCards(overrideFee) {
+    if (_inFlight) return; _inFlight = true;
+    try {
+        const eid = document.getElementById('ac_exam').value;
+        if (!eid) return showExAlert('Select an exam.', true);
+        const reason = document.getElementById('ac_override_reason') ? document.getElementById('ac_override_reason').value.trim() : '';
+        if (overrideFee && !reason) return showExAlert('Fee-gate override requires a written reason.', true);
+        const res = await exApi(`/api/desktop/erp/exams/${eid}/admit-cards/issue`, 'POST', {
+            class_id: document.getElementById('ac_cls').value || null,
+            section_id: document.getElementById('ac_sec').value || null,
+            fee_override: Boolean(overrideFee),
+            fee_override_reason: overrideFee ? reason : null,
+        });
+        if (res.ok) { showExAlert(`Issued: ${res.data.issued_count || 0}, Skipped: ${res.data.skipped_count || 0}`); await loadAdmitCards(); }
+    } finally { _inFlight = false; }
+}
+
+async function loadAdmitCards() {
+    const eid = document.getElementById('ac_exam').value;
+    if (!eid) return;
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/admit-cards?limit=50`);
+    if (!res.ok) return;
+    const cards = res.data.admit_cards || [];
+    document.getElementById('ac-tbody').innerHTML = cards.map(c => `<tr>
+        <td>${esc(c.admit_card_no)}</td><td>${esc(c.student_name)}</td><td>${esc(c.admission_no)}</td>
+        <td>${esc(c.class_name)} ${esc(c.section_name || '')}</td><td><span class="badge">${esc(c.status)}</span></td>
+        <td style="display:flex; gap:0.35rem;">
+            <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:0.25rem 0.5rem;" data-aid="${esc(c.id)}" onclick="printSingleAdmitCard(this.dataset.aid, false)">PDF</button>
+            <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:0.25rem 0.5rem;" data-aid="${esc(c.id)}" onclick="printSingleAdmitCard(this.dataset.aid, true)">Reprint</button>
+        </td>
+    </tr>`).join('') || '<tr><td colspan="6">No admit cards issued yet.</td></tr>';
+}
+
+async function printSingleAdmitCard(aid, isReprint) {
+    const eid = document.getElementById('ac_exam').value;
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/admit-cards/${aid}/document-data?reprint=${isReprint}`);
+    if (res.ok) await window.ErpDocs.exportAdmitCardPDF(res.data);
+}
+
+async function exportBulkAdmitCards() {
+    const eid = document.getElementById('ac_exam').value;
+    if (!eid) return showExAlert('Select an exam.', true);
+    const qs = new URLSearchParams({ limit: '50' });
+    if (document.getElementById('ac_cls').value) qs.set('class_id', document.getElementById('ac_cls').value);
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/admit-cards/bulk-document-data?${qs}`);
+    if (res.ok) await window.ErpDocs.exportAdmitCardPDF(res.data);
+}
+
+async function loadMarksSchedules() {
+    const eid = document.getElementById('mk_exam').value;
+    if (!eid) return;
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/schedules`);
+    if (!res.ok) return;
+    const list = res.data.schedules || [];
+    document.getElementById('mk_sched').innerHTML = `<option value="">Select Subject Schedule...</option>` + list.map(s => `<option value="${esc(s.id)}">${esc(s.class_name)} — ${esc(s.subject_name)} (Max ${esc(s.max_marks)})</option>`).join('');
+}
+
+async function loadScheduleMarks() {
+    const eid = document.getElementById('mk_exam').value;
+    const sid = document.getElementById('mk_sched').value;
+    if (!eid || !sid) return;
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/schedules/${sid}/marks`);
+    if (!res.ok) return;
+    const sched = res.data.schedule || {};
+    const exam = res.data.exam || {};
+    _currentSchedMeta = { max_marks: Number(sched.max_marks || 100), exam_status: exam.status || 'DRAFT' };
+    _marksRows = res.data.students || [];
+    document.getElementById('mk-meta').textContent = `Max Marks: ${sched.max_marks || 100} | Pass Marks: ${sched.pass_marks || 0} | Exam Status: ${exam.status || '—'}`;
+    document.getElementById('mk-tbody').innerHTML = _marksRows.map((m, idx) => `<tr>
+        <td>${esc(m.roll_no || '—')}</td>
+        <td>${esc(m.student_name)}</td>
+        <td>${esc(m.admission_no)}</td>
+        <td><input type="number" step="0.01" min="0" max="${esc(sched.max_marks || 100)}" id="mk_val_${idx}" value="${m.marks_obtained !== null && m.marks_obtained !== undefined ? esc(m.marks_obtained) : ''}" ${m.is_absent ? 'disabled' : ''}></td>
+        <td><input type="checkbox" id="mk_abs_${idx}" ${m.is_absent ? 'checked' : ''} onchange="document.getElementById('mk_val_${idx}').disabled = this.checked;"></td>
+        <td><input id="mk_rsn_${idx}" placeholder="Required only if editing published/saved" style="width:180px;"></td>
+    </tr>`).join('') || '<tr><td colspan="6">No eligible enrolled students found.</td></tr>';
+}
+
+async function saveScheduleMarks() {
+    if (_inFlight) return; _inFlight = true;
+    try {
+        const eid = document.getElementById('mk_exam').value;
+        const sid = document.getElementById('mk_sched').value;
+        if (!eid || !sid) return showExAlert('Select exam and subject schedule.', true);
+        const entries = [];
+        for (let idx = 0; idx < _marksRows.length; idx++) {
+            const abs = document.getElementById(`mk_abs_${idx}`).checked;
+            const rawVal = document.getElementById(`mk_val_${idx}`).value.trim();
+            if (!abs && rawVal === '') continue;
+            if (!abs && Number(rawVal) > _currentSchedMeta.max_marks) {
+                return showExAlert(`Marks for ${_marksRows[idx].student_name} exceed max marks (${_currentSchedMeta.max_marks}).`, true);
+            }
+            const rsn = document.getElementById(`mk_rsn_${idx}`).value.trim();
+            entries.push({
+                student_id: _marksRows[idx].student_id,
+                is_absent: abs,
+                marks_obtained: abs ? null : rawVal,
+                ...(rsn ? { correction_reason: rsn } : {}),
+            });
+        }
+        const res = await exApi(`/api/desktop/erp/exams/${eid}/schedules/${sid}/marks`, 'POST', { entries });
+        if (res.ok) { showExAlert(`Saved marks for ${res.data.saved_count || entries.length} student(s).`); await loadScheduleMarks(); }
+    } finally { _inFlight = false; }
+}
+
+async function publishResults() {
+    const eid = document.getElementById('mk_exam').value;
+    if (!eid) return showExAlert('Select an exam.', true);
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/publish`, 'POST', {});
+    if (res.ok) { showExAlert('Examination results published.'); await loadExams(); }
+}
+
+async function downloadStudentReportCard() {
+    const eid = document.getElementById('rc_exam').value;
+    const stuId = document.getElementById('rc_stu').value;
+    if (!eid || !stuId) return showExAlert('Select exam and student.', true);
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/report-cards/students/${stuId}/document-data`);
+    if (res.ok) await window.ErpDocs.exportReportCardPDF(res.data);
+}
+
+async function downloadClassReportCards() {
+    const eid = document.getElementById('rc_exam').value;
+    const clsId = document.getElementById('rc_cls').value;
+    if (!eid || !clsId) return showExAlert('Select exam and class.', true);
+    const res = await exApi(`/api/desktop/erp/exams/${eid}/report-cards/document-data?class_id=${encodeURIComponent(clsId)}&limit=50`);
+    if (res.ok) await window.ErpDocs.exportReportCardPDF(res.data);
+}
+
+async function loadExamResultsSummary() {
+    const qs = new URLSearchParams({ limit: '100' });
+    if (document.getElementById('rc_exam').value) qs.set('exam_id', document.getElementById('rc_exam').value);
+    if (document.getElementById('rc_cls').value) qs.set('class_id', document.getElementById('rc_cls').value);
+    const res = await exApi(`/api/desktop/erp/reports/exam_results_summary?${qs}`);
+    if (!res.ok) return;
+    _lastSummaryRows = res.data.items || [];
+    document.getElementById('rc-tbody').innerHTML = _lastSummaryRows.map(r => `<tr>
+        <td>${esc(r.student_name)}</td><td>${esc(r.student_code)}</td>
+        <td>${esc(r.class_name)} ${esc(r.section_name || '')}</td>
+        <td>${esc(r.total_obtained_marks)} / ${esc(r.total_max_marks)}</td>
+        <td>${esc(r.percentage)}%</td><td>${esc(r.absent_count)}</td>
+        <td><span class="badge">${esc(r.exam_status)}</span></td>
+    </tr>`).join('') || '<tr><td colspan="7">No exam result records returned.</td></tr>';
+}
+
+function exportExamSummaryXlsx() {
+    if (!_lastSummaryRows.length) return showExAlert('Load Results Summary first.', true);
+    const cols = ['Student', 'Code', 'Class', 'Obtained', 'Max', 'Percentage', 'Absent', 'Exam Status'];
+    const rows = _lastSummaryRows.map(r => [r.student_name, r.student_code, `${r.class_name || ''} ${r.section_name || ''}`.trim(), r.total_obtained_marks, r.total_max_marks, r.percentage, r.absent_count, r.exam_status]);
+    window.ErpDocs.exportTableXLSX('ExamSummary', cols, rows, 'exam_results_summary.xlsx');
+}
+
+document.addEventListener('DOMContentLoaded', initExams);
+</script>
+</body>
+</html>

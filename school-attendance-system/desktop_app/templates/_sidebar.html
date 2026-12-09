@@ -1,0 +1,131 @@
+<meta name="desktop-csrf-token" content="{{ desktop_csrf_token }}">
+<aside class="sidebar">
+    <button class="sidebar-toggle-btn" id="sidebarToggle" title="Toggle Sidebar">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+        </svg>
+    </button>
+    <div class="brand">
+        <div class="brand-icon">{{ 'SA' if is_super_admin else 'ST' }}</div>
+        <div class="brand-title">{{ 'Super Admin' if is_super_admin else 'IndicPro Portal' }}</div>
+    </div>
+
+    <ul class="nav-list" style="overflow-y: auto; padding-right: 2px;">
+        {% if is_super_admin %}
+            {% if has_legacy_session %}
+            <li><a href="/" class="nav-link {{ 'active' if active_path == '/' else '' }}" title="Dashboard"><span class="nav-text">Dashboard</span></a></li>
+            <li><a href="/schools" class="nav-link {{ 'active' if active_path == '/schools' else '' }}" title="School Management"><span class="nav-text">School Management</span></a></li>
+            {% endif %}
+            <li><a href="/erp/platform" class="nav-link {{ 'active' if active_path.startswith('/erp/platform') else '' }}" title="ERP Platform Console"><span class="nav-text">ERP Platform Console</span></a></li>
+            {% if has_legacy_session %}
+            <li><a href="/qr" class="nav-link {{ 'active' if active_path == '/qr' else '' }}" title="QR Code Display"><span class="nav-text">QR Code Display</span></a></li>
+            <li><a href="/teachers" class="nav-link {{ 'active' if active_path == '/teachers' else '' }}" title="Teachers Directory"><span class="nav-text">Teachers Directory</span></a></li>
+            <li><a href="/reports" class="nav-link {{ 'active' if active_path == '/reports' else '' }}" title="Attendance Reports"><span class="nav-text">Attendance Reports</span></a></li>
+            <li><a href="/notifications" class="nav-link {{ 'active' if active_path == '/notifications' else '' }}" title="Notifications"><span class="nav-text">Notifications</span></a></li>
+            <li><a href="/audit" class="nav-link {{ 'active' if active_path == '/audit' else '' }}" title="Audit"><span class="nav-text">Audit</span></a></li>
+            <li><a href="/settings" class="nav-link {{ 'active' if active_path == '/settings' else '' }}" title="System Settings"><span class="nav-text">System Settings</span></a></li>
+            <li><a href="/change-password" class="nav-link {{ 'active' if active_path == '/change-password' else '' }}" title="Change Password"><span class="nav-text">Change Password</span></a></li>
+            {% endif %}
+
+        {% elif is_qr_kiosk %}
+            <li><a href="/qr" class="nav-link {{ 'active' if active_path == '/qr' else '' }}" title="QR Code Display"><span class="nav-text">QR Code Display</span></a></li>
+            <li><a href="/face" class="nav-link {{ 'active' if active_path == '/face' else '' }}" title="Face Attendance"><span class="nav-text">Face Attendance</span></a></li>
+
+        {% elif is_cashier or current_role == 'TEACHER' %}
+            <li><a href="/erp/workspace" class="nav-link {{ 'active' if active_path == '/erp/workspace' else '' }}" title="ERP Workspace"><span class="nav-text">ERP Workspace</span></a></li>
+            {% if show_erp_school_nav and erp_active_nav_items %}
+            <li class="nav-text" style="font-size: 0.7rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; padding: 0.6rem 0.75rem 0.2rem;">School ERP</li>
+            {% for item in erp_active_nav_items %}
+            <li>
+                <a href="{{ item.href }}" class="nav-link {{ 'active' if active_path.startswith(item.href) else '' }}" title="{{ item.title }}">
+                    <span class="nav-text" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 0.35rem;">
+                        <span>{{ item.label }}</span>
+                        {% if item.read_only %}
+                        <span style="font-size: 0.65rem; padding: 1px 6px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-weight: 600;">Read-Only</span>
+                        {% endif %}
+                    </span>
+                </a>
+            </li>
+            {% endfor %}
+            {% endif %}
+            {% if show_erp_school_nav and erp_pending_nav_items %}
+            <li class="nav-text" style="font-size: 0.7rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; padding: 0.6rem 0.75rem 0.2rem;">Upcoming Modules</li>
+            {% for item in erp_pending_nav_items %}
+            <li>
+                <a href="{{ item.href }}" class="nav-link {{ 'active' if active_path == item.href else '' }}" title="{{ item.title }} ({{ item.target_step }})">
+                    <span class="nav-text" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 0.35rem;">
+                        <span>{{ item.label }}</span>
+                        <span style="font-size: 0.65rem; padding: 1px 6px; border-radius: 999px; background: #fef9c3; color: #854d0e; border: 1px solid #fde047; font-weight: 600;">Pending</span>
+                    </span>
+                </a>
+            </li>
+            {% endfor %}
+            {% endif %}
+
+        {% else %}
+            <li><a href="/" class="nav-link {{ 'active' if active_path == '/' else '' }}" title="Dashboard"><span class="nav-text">Dashboard</span></a></li>
+            <li><a href="/qr" class="nav-link {{ 'active' if active_path == '/qr' else '' }}" title="QR Code Display"><span class="nav-text">QR Code Display</span></a></li>
+            <li><a href="/face" class="nav-link {{ 'active' if active_path == '/face' else '' }}" title="Face Attendance"><span class="nav-text">Face Attendance</span></a></li>
+            <li><a href="/teachers" class="nav-link {{ 'active' if active_path == '/teachers' else '' }}" title="Teachers Directory"><span class="nav-text">Teachers Directory</span></a></li>
+            <li><a href="/reports" class="nav-link {{ 'active' if active_path == '/reports' else '' }}" title="Attendance Reports"><span class="nav-text">Attendance Reports</span></a></li>
+            <li><a href="/settings" class="nav-link {{ 'active' if active_path == '/settings' else '' }}" title="School Settings"><span class="nav-text">School Settings</span></a></li>
+            <li><a href="/change-password" class="nav-link {{ 'active' if active_path == '/change-password' else '' }}" title="Change Password"><span class="nav-text">Change Password</span></a></li>
+
+            {% if show_erp_school_nav %}
+            <li class="nav-text" style="font-size: 0.7rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; padding: 0.75rem 0.75rem 0.2rem; border-top: 1px solid #cbd5e1; margin-top: 0.35rem;">School ERP{% if erp_grace_read_only %} (Read-Only Grace){% endif %}</li>
+
+            {% for item in erp_active_nav_items %}
+            <li>
+                <a href="{{ item.href }}" class="nav-link {{ 'active' if active_path.startswith(item.href) else '' }}" title="{{ item.title }}">
+                    <span class="nav-text" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 0.35rem;">
+                        <span>{{ item.label }}</span>
+                        {% if item.read_only %}
+                        <span style="font-size: 0.65rem; padding: 1px 6px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-weight: 600;">Read-Only</span>
+                        {% endif %}
+                    </span>
+                </a>
+            </li>
+            {% endfor %}
+
+            {% if can_erp_settings %}
+            <li><a href="/erp/settings" class="nav-link {{ 'active' if active_path == '/erp/settings' else '' }}" title="ERP Profile & Branding"><span class="nav-text">ERP Profile &amp; Branding</span></a></li>
+            {% endif %}
+
+            {% if can_mobile_devices %}
+            <li>
+                <a href="/erp/mobile-devices" class="nav-link {{ 'active' if active_path == '/erp/mobile-devices' else '' }}" title="Mobile Device Approval">
+                    <span class="nav-text" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 0.35rem;">
+                        <span>Mobile Devices</span>
+                        {% if not erp_readiness.get('migration_021_applied') %}
+                        <span style="font-size: 0.65rem; padding: 1px 6px; border-radius: 999px; background: #e2e8f0; color: #475569; font-weight: 600;">021 Staged</span>
+                        {% endif %}
+                    </span>
+                </a>
+            </li>
+            {% endif %}
+
+            {% for item in erp_pending_nav_items %}
+            <li>
+                <a href="{{ item.href }}" class="nav-link {{ 'active' if active_path == item.href else '' }}" title="{{ item.title }} (Scheduled {{ item.target_step }})">
+                    <span class="nav-text" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 0.35rem;">
+                        <span>{{ item.label }}</span>
+                        <span style="font-size: 0.65rem; padding: 1px 6px; border-radius: 999px; background: #fef9c3; color: #854d0e; border: 1px solid #fde047; font-weight: 600;">Pending</span>
+                    </span>
+                </a>
+            </li>
+            {% endfor %}
+            {% endif %}
+        {% endif %}
+    </ul>
+
+    <div class="user-footer">
+        <div class="user-info">
+            <span class="user-name">{{ user.full_name if user and user.full_name else (user.username if user and user.username else 'Administrator') }}</span>
+            <span class="user-role">{{ current_role or (user.role if user else 'ADMIN') }}</span>
+        </div>
+        <a href="/logout" class="btn btn-secondary" title="Logout"
+            style="padding: 0.4rem 0.75rem; font-size: 0.8rem; display: flex; align-items: center; justify-content: center;">
+            <span class="nav-text">Logout</span>
+        </a>
+    </div>
+</aside>

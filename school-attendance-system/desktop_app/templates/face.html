@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Face Attendance Terminal — IndicPro Portal</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <style>
+        .kiosk-container {
+            max-width: 900px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .camera-viewport {
+            position: relative;
+            width: 640px;
+            height: 480px;
+            max-width: 100%;
+            background: #0f172a;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+            border: 3px solid #334155;
+            transition: border-color 0.3s ease;
+        }
+
+        .camera-viewport.success {
+            border-color: #22c55e !important;
+            box-shadow: 0 0 25px rgba(34, 197, 94, 0.4);
+        }
+
+        .camera-viewport.warning {
+            border-color: #eab308 !important;
+        }
+
+        .camera-viewport video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirror camera feed */
+        }
+
+        .camera-overlay {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+
+        .oval-guide {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 250px;
+            height: 330px;
+            border: 2px dashed rgba(255, 255, 255, 0.4);
+            border-radius: 50%;
+            transition: border-color 0.2s ease;
+        }
+
+        .instruction-banner {
+            width: 100%;
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(8px);
+            color: #ffffff;
+            padding: 0.75rem 1rem;
+            position: absolute;
+            top: 0;
+            left: 0;
+            text-align: center;
+            font-weight: 600;
+            font-size: 1rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            z-index: 10;
+        }
+
+        .cooldown-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.88);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            z-index: 20;
+            text-align: center;
+            padding: 2rem;
+        }
+
+        .cooldown-overlay.active {
+            display: flex;
+        }
+
+        .match-badge {
+            font-size: 2.2rem;
+            color: #22c55e;
+            margin-bottom: 0.5rem;
+        }
+
+        .honest-note {
+            margin-top: 1.5rem;
+            padding: 0.85rem 1.25rem;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            color: #64748b;
+            font-size: 0.82rem;
+            line-height: 1.4;
+            max-width: 640px;
+            text-align: center;
+        }
+
+        .sync-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            width: 640px;
+            max-width: 100%;
+            margin-bottom: 1rem;
+            padding: 0.5rem 0.75rem;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">ST</div>
+                <div class="brand-title">IndicPro Portal</div>
+            </div>
+            <ul class="nav-list">
+                {% if is_super_admin %}
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/schools" class="nav-link">School Management</a></li>
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link">System Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+                {% elif user and (user.role in ['QR_OPERATOR', 'QR_STAFF']) %}
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/face" class="nav-link active">Face Attendance</a></li>
+                {% else %}
+                <li><a href="/" class="nav-link">Dashboard</a></li>
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/face" class="nav-link active">Face Attendance</a></li>
+                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
+                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
+                <li><a href="/settings" class="nav-link">School Settings</a></li>
+                <li><a href="/change-password" class="nav-link">Change Password</a></li>
+                {% endif %}
+            </ul>
+            <div class="user-footer">
+                <div class="user-info">
+                    <span class="user-name">{{ user.full_name if user else 'Operator' }}</span>
+                    <span class="user-role">{{ user.role if user else 'STAFF' }}</span>
+                </div>
+                <a href="/logout" class="btn btn-secondary" style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title">Face Attendance Kiosk Terminal</h1>
+                    <p class="page-subtitle">Contactless biometric attendance with on-device liveness anti-spoofing</p>
+                </div>
+                <div style="display: flex; gap: 0.75rem;">
+                    <a href="/qr" class="btn btn-secondary">Switch to QR Terminal</a>
+                </div>
+            </div>
+
+            <!-- Empty Cache Alert (If 0 embeddings loaded) -->
+            <div id="empty-cache-alert" style="display: {% if cache_status and not cache_status.has_embeddings %}block{% else %}none{% endif %}; max-width: 640px; margin: 0 auto 1.25rem; background: #fef2f2; border: 1px solid #ef4444; color: #b91c1c; padding: 1rem 1.25rem; border-radius: 8px; font-weight: 500;">
+                ⚠️ <strong>No Face Data Enrolled:</strong>
+                <span id="empty-cache-msg">{{ cache_status.last_error if cache_status and cache_status.last_error else 'No biometric embeddings loaded in memory.' }}</span>
+                <div style="margin-top: 0.5rem;">
+                    <a href="/teachers" class="btn btn-primary" style="padding: 0.35rem 0.85rem; font-size: 0.82rem;">Go to Teachers Directory to Enroll</a>
+                </div>
+            </div>
+
+            <div class="kiosk-container">
+                <!-- Sync Status Bar -->
+                <div class="sync-bar">
+                    <div style="font-size: 0.85rem; color: #475569;">
+                        RAM Cache: <strong id="cache-count">{{ cache_status.count if cache_status else 0 }}</strong> Teachers Registered
+                    </div>
+                    <button class="btn btn-secondary" id="btn-sync" onclick="syncBiometrics()" style="padding: 0.35rem 0.75rem; font-size: 0.8rem;">
+                        ↻ Sync Biometrics
+                    </button>
+                </div>
+
+                <!-- Mode Selector (IN / OUT) -->
+                <div style="display: flex; gap: 1rem; margin-bottom: 1.5rem;">
+                    <button id="mode-in-btn" class="btn btn-primary" style="padding: 0.6rem 2rem; font-weight: 700;" onclick="setMode('IN')">
+                        CHECK-IN MODE (IN)
+                    </button>
+                    <button id="mode-out-btn" class="btn btn-secondary" style="padding: 0.6rem 2rem; font-weight: 700;" onclick="setMode('OUT')">
+                        CHECK-OUT MODE (OUT)
+                    </button>
+                </div>
+
+                <!-- Camera Viewport -->
+                <div class="camera-viewport" id="viewport">
+                    <video id="webcam" autoplay playsinline muted></video>
+                    <canvas id="overlay-canvas" class="camera-overlay" width="640" height="480"></canvas>
+                    <div class="oval-guide" id="oval-guide"></div>
+
+                    <!-- Instruction Banner -->
+                    <div class="instruction-banner" id="instruction-banner">
+                        <span id="instruction-icon">👤</span>
+                        <span id="instruction-text">Position face inside the oval</span>
+                    </div>
+
+                    <!-- Cooldown / Success Card Overlay -->
+                    <div class="cooldown-overlay" id="cooldown-overlay">
+                        <div class="match-badge">✓</div>
+                        <h2 id="match-name" style="font-size: 1.6rem; margin-bottom: 0.25rem;">—</h2>
+                        <div id="match-code" style="font-size: 1.1rem; color: #94a3b8; font-family: monospace; margin-bottom: 1rem;">—</div>
+                        <div id="match-status" style="display: inline-block; padding: 0.4rem 1rem; border-radius: 20px; font-weight: 700; margin-bottom: 1.5rem; background: #22c55e; color: white;">
+                            CHECK-IN SUCCESSFUL
+                        </div>
+                        <div style="font-size: 0.85rem; color: #cbd5e1;">
+                            Next scan ready in <span id="cooldown-timer" style="font-weight: 700; font-size: 1rem; color: #facc15;">5</span>s...
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Ambiguity / Fallback Notice -->
+                <div id="fallback-notice" style="display: none; margin-top: 1rem; max-width: 640px; width: 100%; background: #fffbeb; border: 1px solid #f59e0b; color: #b45309; padding: 0.85rem 1.25rem; border-radius: 8px; text-align: center; font-weight: 600;">
+                    <div id="fallback-msg">Chehra spasht nahi hai. Kripya QR Code use karein.</div>
+                    <a href="/qr" class="btn btn-primary" style="margin-top: 0.5rem; padding: 0.4rem 1rem; font-size: 0.85rem; display: inline-block;">Open QR Display</a>
+                </div>
+
+                <!-- Honest Disclosure Note -->
+                <div class="honest-note">
+                    <strong>Notice:</strong> Anti-spoofing challenge (head-turn) is validated locally in device memory to prevent photo spoofing. The server does not independently verify facial video frames. Video frames are processed strictly in RAM and are never written to disk or transmitted across the internet.
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Hidden canvas for capturing video frames in RAM -->
+    <canvas id="capture-canvas" width="640" height="480" style="display: none;"></canvas>
+
+    <script>
+        let currentMode = 'IN';
+        let isProcessing = false;
+        let isCooldown = false;
+        let cooldownSeconds = {{ cooldown_seconds or 5 }};
+        let sessionId = 'kiosk_' + Math.random().toString(36).substring(2, 9);
+        let videoEl = document.getElementById('webcam');
+        let captureCanvas = document.getElementById('capture-canvas');
+        let overlayCanvas = document.getElementById('overlay-canvas');
+        let ctx = captureCanvas.getContext('2d');
+        let overlayCtx = overlayCanvas.getContext('2d');
+
+        function setMode(mode) {
+            currentMode = mode;
+            document.getElementById('mode-in-btn').className = mode === 'IN' ? 'btn btn-primary' : 'btn btn-secondary';
+            document.getElementById('mode-out-btn').className = mode === 'OUT' ? 'btn btn-primary' : 'btn btn-secondary';
+            sessionId = 'kiosk_' + Math.random().toString(36).substring(2, 9);
+        }
+
+        async function initCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" }
+                });
+                videoEl.srcObject = stream;
+                videoEl.onloadedmetadata = () => {
+                    videoEl.play();
+                    requestAnimationFrame(processingLoop);
+                };
+            } catch (err) {
+                console.error("Camera access error:", err);
+                document.getElementById('instruction-text').innerText = "Camera access denied. Please allow webcam permissions.";
+            }
+        }
+
+        async function syncBiometrics() {
+            const btn = document.getElementById('btn-sync');
+            btn.disabled = true;
+            btn.innerText = "Syncing...";
+            try {
+                const resp = await fetch('/api/desktop/face/refresh-cache', { method: 'POST' });
+                const data = await resp.json();
+                if (data.status) {
+                    document.getElementById('cache-count').innerText = data.status.count || 0;
+                    if (data.status.has_embeddings) {
+                        document.getElementById('empty-cache-alert').style.display = 'none';
+                    } else {
+                        document.getElementById('empty-cache-alert').style.display = 'block';
+                        document.getElementById('empty-cache-msg').innerText = data.status.last_error || "No biometric records found.";
+                    }
+                }
+            } catch (e) {
+                console.error(e);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = "↻ Sync Biometrics";
+            }
+        }
+
+        async function processingLoop() {
+            if (!isCooldown && !isProcessing && videoEl.readyState === videoEl.HAVE_ENOUGH_DATA) {
+                await captureAndProcessFrame();
+            }
+            requestAnimationFrame(processingLoop);
+        }
+
+        async function captureAndProcessFrame() {
+            isProcessing = true;
+            ctx.drawImage(videoEl, 0, 0, 640, 480);
+            const frameB64 = captureCanvas.toDataURL('image/jpeg', 0.85);
+
+            try {
+                const resp = await fetch('/api/desktop/face/process-frame', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        frame: frameB64,
+                        session_id: sessionId
+                    })
+                });
+
+                if (resp.ok) {
+                    const res = await resp.json();
+                    handleFrameResult(res);
+                }
+            } catch (err) {
+                console.error("Process frame error:", err);
+            } finally {
+                isProcessing = false;
+            }
+        }
+
+        function handleFrameResult(res) {
+            const viewport = document.getElementById('viewport');
+            const instruction = document.getElementById('instruction-text');
+            const fallback = document.getElementById('fallback-notice');
+
+            // Draw facial landmarks on overlay canvas (mirrored)
+            overlayCtx.clearRect(0, 0, 640, 480);
+            if (res.landmarks && res.landmarks.length === 10) {
+                overlayCtx.fillStyle = '#22c55e';
+                for (let i = 0; i < 10; i += 2) {
+                    const lx = 640 - res.landmarks[i]; // mirror
+                    const ly = res.landmarks[i+1];
+                    overlayCtx.beginPath();
+                    overlayCtx.arc(lx, ly, 4, 0, 2 * Math.PI);
+                    overlayCtx.fill();
+                }
+            }
+
+            if (res.status === 'no_face') {
+                viewport.className = 'camera-viewport';
+                instruction.innerText = "Position face inside the oval";
+                fallback.style.display = 'none';
+                return;
+            }
+
+            if (res.status === 'multiple_faces') {
+                viewport.className = 'camera-viewport warning';
+                instruction.innerText = "⚠️ Multiple people detected. Only one person allowed!";
+                fallback.style.display = 'none';
+                return;
+            }
+
+            if (res.status === 'blurry') {
+                viewport.className = 'camera-viewport warning';
+                instruction.innerText = "Image blurry. Please hold still.";
+                return;
+            }
+
+            if (res.status === 'face_too_small') {
+                viewport.className = 'camera-viewport warning';
+                instruction.innerText = "Please move closer to the camera.";
+                return;
+            }
+
+            if (res.status === 'ambiguous' || res.status === 'low_score') {
+                viewport.className = 'camera-viewport warning';
+                instruction.innerText = "Chehra spasht nahi hai. Kripya QR use karein.";
+                fallback.style.display = 'block';
+                document.getElementById('fallback-msg').innerText = res.message || "Match ambiguous. QR use karein.";
+                return;
+            }
+
+            fallback.style.display = 'none';
+
+            // If matched candidate exists, evaluate liveness
+            if (res.status === 'matched') {
+                const liv = res.liveness || {};
+                if (liv.prompt) {
+                    instruction.innerText = `[${res.name}] ` + liv.prompt;
+                }
+
+                if (liv.passed) {
+                    // Trigger attendance submission!
+                    triggerAttendanceSuccess(res);
+                }
+            }
+        }
+
+        async function triggerAttendanceSuccess(match) {
+            isCooldown = true;
+            const viewport = document.getElementById('viewport');
+
+            // Show initial saving state on overlay card
+            document.getElementById('match-name').innerText = match.name;
+            document.getElementById('match-code').innerText = match.teacher_code || match.teacher_id;
+            document.getElementById('match-status').innerText = `SAVING ${currentMode === 'IN' ? 'CHECK-IN' : 'CHECK-OUT'}...`;
+            document.getElementById('cooldown-overlay').className = 'cooldown-overlay active';
+
+            // Submit attendance to backend and verify true result
+            try {
+                const response = await fetch('/api/desktop/face/attendance', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        teacher_id: match.teacher_id,
+                        mode: currentMode,
+                        score: match.score || 0.85,
+                        liveness: true
+                    })
+                });
+                const resData = await response.json();
+                console.log("[FACE_ATTENDANCE] Server response:", response.status, resData);
+
+                if (response.ok) {
+                    viewport.className = 'camera-viewport success';
+                    document.getElementById('match-status').innerText = `${currentMode === 'IN' ? 'CHECK-IN' : 'CHECK-OUT'} SUCCESSFUL`;
+                    playChime();
+                } else {
+                    viewport.className = 'camera-viewport warning';
+                    const errMsg = resData.message || resData.error || "Attendance submission failed";
+                    document.getElementById('match-status').innerText = errMsg;
+                }
+            } catch (e) {
+                console.error("Attendance submission error:", e);
+                viewport.className = 'camera-viewport warning';
+                document.getElementById('match-status').innerText = "NETWORK ERROR RECORDING ATTENDANCE";
+            }
+
+            // Start Cooldown Countdown
+            let remaining = cooldownSeconds;
+            document.getElementById('cooldown-timer').innerText = remaining;
+
+            const interval = setInterval(() => {
+                remaining -= 1;
+                document.getElementById('cooldown-timer').innerText = remaining;
+                if (remaining <= 0) {
+                    clearInterval(interval);
+                    document.getElementById('cooldown-overlay').className = 'cooldown-overlay';
+                    viewport.className = 'camera-viewport';
+                    sessionId = 'kiosk_' + Math.random().toString(36).substring(2, 9);
+                    isCooldown = false;
+                }
+            }, 1000);
+        }
+
+        function playChime() {
+            try {
+                const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.1); // A5
+                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.4);
+            } catch (e) { }
+        }
+
+        document.addEventListener('DOMContentLoaded', initCamera);
+    </script>
+</body>
+
+</html>

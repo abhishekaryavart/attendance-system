@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mobile Device Approval — IndicPro Desktop Portal</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</head>
+<body>
+    <div class="app-container">
+        {% include '_sidebar.html' %}
+
+        <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title" style="color: #1e3a8a;">Teacher Mobile Device Approval</h1>
+                    <p class="page-subtitle" style="color: #64748b;">Authorize or revoke per-teacher mobile devices for Student Attendance marking</p>
+                </div>
+                <div style="display: flex; gap: 0.5rem;">
+                    <a href="/settings" class="btn btn-secondary" style="font-size: 0.85rem;">Attendance Timing</a>
+                    <a href="/erp/settings" class="btn btn-secondary" style="font-size: 0.85rem;">School Profile &amp; Branding</a>
+                    <a href="/erp/mobile-devices?refresh=1" class="btn btn-primary" style="font-size: 0.85rem;">Refresh Readiness</a>
+                </div>
+            </div>
+
+            <div id="device-alert" style="display: none; padding: 0.9rem 1.1rem; border-radius: 8px; margin-bottom: 1.25rem; font-weight: 600;"></div>
+
+            {% if not migration_021_ready %}
+            <div class="stat-card" style="background: #fffbeb; border: 1px solid #f59e0b; margin-bottom: 1.5rem;">
+                <h2 style="font-size: 1.05rem; font-weight: 700; color: #92400e; margin-bottom: 0.4rem;">
+                    Database Migration 021 Staged — Feature Gracefully Disabled
+                </h2>
+                <p style="font-size: 0.9rem; color: #78350f; margin-bottom: 0.5rem;">
+                    Authoritative backend readiness (<code>GET /api/erp/ready</code>) reports
+                    <strong>{{ readiness.get('applied_migrations', 0) }}</strong> applied migrations
+                    (status: <code>{{ 'ready' if readiness.get('ready') else (readiness.get('error_code') or 'unavailable') }}</code>).
+                </p>
+                <p style="font-size: 0.86rem; color: #92400e;">
+                    Per-device registration tables (<code>mobile_attendance_devices</code> and <code>mobile_auth_nonces</code>) remain staged in Migration <code>021</code>. Listing, approval, and revocation controls will activate automatically once Migration <code>021</code> is promoted and applied. Existing Staff QR and Face Attendance remain unaffected.
+                </p>
+            </div>
+            {% endif %}
+
+            {% if page_error %}
+            <div style="background: #fef2f2; border: 1px solid #ef4444; color: #991b1b; padding: 1rem; border-radius: 8px; margin-bottom: 1.25rem;">
+                <strong>{{ page_error.get('code') }}:</strong> {{ page_error.get('message') }}
+            </div>
+            {% endif %}
+
+            <div class="stat-card" style="background: #ffffff;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+                    <h2 style="font-size: 1.05rem; font-weight: 700; color: #0f172a;">Registered Staff Devices</h2>
+                    <div style="display: flex; gap: 0.5rem;">
+                        <a href="/erp/mobile-devices" class="btn {{ 'btn-primary' if not current_status else 'btn-secondary' }}" style="padding: 0.35rem 0.85rem; font-size: 0.82rem; {{ 'pointer-events:none;opacity:0.5;' if not migration_021_ready else '' }}">All</a>
+                        <a href="/erp/mobile-devices?status=PENDING" class="btn {{ 'btn-primary' if current_status == 'PENDING' else 'btn-secondary' }}" style="padding: 0.35rem 0.85rem; font-size: 0.82rem; {{ 'pointer-events:none;opacity:0.5;' if not migration_021_ready else '' }}">Pending</a>
+                        <a href="/erp/mobile-devices?status=APPROVED" class="btn {{ 'btn-primary' if current_status == 'APPROVED' else 'btn-secondary' }}" style="padding: 0.35rem 0.85rem; font-size: 0.82rem; {{ 'pointer-events:none;opacity:0.5;' if not migration_021_ready else '' }}">Approved</a>
+                        <a href="/erp/mobile-devices?status=REVOKED" class="btn {{ 'btn-primary' if current_status == 'REVOKED' else 'btn-secondary' }}" style="padding: 0.35rem 0.85rem; font-size: 0.82rem; {{ 'pointer-events:none;opacity:0.5;' if not migration_021_ready else '' }}">Revoked</a>
+                    </div>
+                </div>
+
+                <div style="overflow-x: auto;">
+                    <table class="custom-table" style="width: 100%; border-collapse: collapse;">
+                        <thead>
+                            <tr style="background: #f8fafc; text-align: left;">
+                                <th style="padding: 0.75rem; border-bottom: 1px solid #cbd5e1;">Staff Member</th>
+                                <th style="padding: 0.75rem; border-bottom: 1px solid #cbd5e1;">Device Label / Platform</th>
+                                <th style="padding: 0.75rem; border-bottom: 1px solid #cbd5e1;">Status</th>
+                                <th style="padding: 0.75rem; border-bottom: 1px solid #cbd5e1;">Requested / Last Used</th>
+                                <th style="padding: 0.75rem; border-bottom: 1px solid #cbd5e1; text-align: right;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% if migration_021_ready and devices %}
+                                {% for dev in devices %}
+                                <tr>
+                                    <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0;">
+                                        <strong>{{ dev.get('staff_name') or dev.get('full_name') or 'Staff' }}</strong>
+                                        <div style="font-size: 0.78rem; color: #64748b;">{{ dev.get('staff_code') or dev.get('staff_id') or '' }} ({{ dev.get('staff_role') or '' }})</div>
+                                    </td>
+                                    <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0;">
+                                        {{ dev.get('device_label') or dev.get('device_name') or 'Mobile Device' }}
+                                        <div style="font-size: 0.78rem; color: #64748b;">{{ dev.get('platform') or 'ANDROID' }} · {{ dev.get('app_version') or '—' }}</div>
+                                    </td>
+                                    <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0;">
+                                        {% set st = (dev.get('status') or '') | upper %}
+                                        <span class="badge" style="background: {{ '#dcfce7' if st == 'APPROVED' else ('#fef9c3' if st == 'PENDING' else '#fee2e2') }}; color: {{ '#166534' if st == 'APPROVED' else ('#854d0e' if st == 'PENDING' else '#991b1b') }};">
+                                            {{ st }}
+                                        </span>
+                                    </td>
+                                    <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0; font-size: 0.84rem; color: #475569;">
+                                        <div>Req: {{ dev.get('requested_at') or dev.get('created_at') or '—' }}</div>
+                                        <div>Used: {{ dev.get('last_used_at') or 'Never' }}</div>
+                                    </td>
+                                    <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0; text-align: right;">
+                                        {% if st == 'PENDING' and not erp_grace_read_only %}
+                                        <button type="button" class="btn btn-primary" style="padding: 0.3rem 0.7rem; font-size: 0.8rem;" onclick="approveMobileDevice('{{ dev.get('id') or dev.get('device_id') }}')">Approve</button>
+                                        {% endif %}
+                                        {% if st in ['PENDING', 'APPROVED'] and not erp_grace_read_only %}
+                                        <button type="button" class="btn btn-secondary" style="padding: 0.3rem 0.7rem; font-size: 0.8rem; color: #b91c1c; border-color: #fecaca;" onclick="revokeMobileDevice('{{ dev.get('id') or dev.get('device_id') }}')">Revoke</button>
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            {% else %}
+                                <tr>
+                                    <td colspan="5" style="padding: 2rem; text-align: center; color: #64748b;">
+                                        {% if not migration_021_ready %}
+                                            Device listing unavailable until Database Migration 021 is activated.
+                                        {% else %}
+                                            No mobile devices found for the selected filter.
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                            {% endif %}
+                        </tbody>
+                    </table>
+                </div>
+                <p style="margin-top: 1rem; font-size: 0.8rem; color: #64748b;">
+                    Security Note: Device credentials are single-use opaque secrets claimed directly by the authenticated staff mobile app over HTTPS and are never transmitted or displayed in admin responses. Software device credentials do not attest physical Android hardware identity.
+                </p>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        function showDeviceAlert(msg, isError) {
+            const el = document.getElementById('device-alert');
+            el.style.display = 'block';
+            el.style.background = isError ? '#fef2f2' : '#dcfce7';
+            el.style.border = isError ? '1px solid #ef4444' : '1px solid #22c55e';
+            el.style.color = isError ? '#991b1b' : '#166534';
+            el.textContent = msg;
+        }
+
+        async function approveMobileDevice(deviceId) {
+            if (!deviceId || !confirm('Approve this staff mobile device for Student Attendance marking?')) return;
+            try {
+                const res = await fetch(`/api/desktop/erp/mobile-devices/${encodeURIComponent(deviceId)}/approve`, { method: 'POST' });
+                const body = await res.json();
+                if (res.ok && body.success) {
+                    showDeviceAlert('Mobile device approved.', false);
+                    setTimeout(() => window.location.reload(), 600);
+                } else {
+                    showDeviceAlert((body.error && body.error.message) || 'Approval failed.', true);
+                }
+            } catch (err) {
+                showDeviceAlert('Network error while approving device.', true);
+            }
+        }
+
+        async function revokeMobileDevice(deviceId) {
+            if (!deviceId) return;
+            const reason = prompt('Enter mandatory revocation reason (e.g. Lost phone, Staff reassigned):');
+            if (!reason || !reason.trim()) return;
+            try {
+                const res = await fetch(`/api/desktop/erp/mobile-devices/${encodeURIComponent(deviceId)}/revoke`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ reason: reason.trim() })
+                });
+                const body = await res.json();
+                if (res.ok && body.success) {
+                    showDeviceAlert('Mobile device revoked immediately.', false);
+                    setTimeout(() => window.location.reload(), 600);
+                } else {
+                    showDeviceAlert((body.error && body.error.message) || 'Revocation failed.', true);
+                }
+            } catch (err) {
+                showDeviceAlert('Network error while revoking device.', true);
+            }
+        }
+    </script>
+</body>
+</html>

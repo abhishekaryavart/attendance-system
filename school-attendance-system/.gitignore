@@ -23,3 +23,11 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Virtualenvs & build artifacts
+.venv312/
+_extracted_exe/
+_extracted_debug/
+dist/
+build/
+

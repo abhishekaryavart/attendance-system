@@ -140,14 +140,207 @@
       margin-top: 1.25rem;
     }
 
-    /* ── Teacher ID badge in table ───────────────────────────────── */
-    .tid-badge {
-      font-family: monospace;
-      font-size: .85rem;
-      background: rgba(99, 102, 241, .12);
+    /* ── Table Card & Responsive Scroll Container ───────────────── */
+    .table-card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      overflow-x: auto;
+      overflow-y: auto;
+      max-height: calc(100vh - 230px);
+      box-shadow: var(--shadow);
+      position: relative;
+      max-width: 100%;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .custom-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      min-width: 960px;
+    }
+
+    .custom-table th,
+    .custom-table td {
+      padding: 0.65rem 0.75rem;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+      vertical-align: middle;
+      font-size: 0.84rem;
+    }
+
+    .custom-table th {
+      background-color: #f8fafc;
+      color: var(--text-muted);
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      border-bottom: 1px solid var(--border-color);
+      white-space: nowrap;
+
+
+      position: sticky;
+      top: 0;
+      z-index: 15;
+
+
+
+    }
+
+    /* Column Specific Compacting */
+    .col-uid {
+      white-space: nowrap;
+      width: 95px;
+    }
+
+    .col-uid .tid-badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.76rem;
+      font-weight: 700;
+      background: rgba(99, 102, 241, 0.12);
       color: var(--accent-primary);
-      border-radius: 5px;
-      padding: .15rem .5rem;
+      border-radius: 4px;
+      padding: 0.18rem 0.45rem;
+      white-space: nowrap;
+      display: inline-block;
+    }
+
+    .col-name {
+      white-space: nowrap;
+      font-weight: 600;
+      color: var(--text-main);
+      max-width: 150px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .col-type {
+      white-space: nowrap;
+      width: 95px;
+    }
+
+    .col-type .role-badge {
+      white-space: nowrap;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 4px;
+      display: inline-block;
+    }
+
+    .col-mobile {
+      white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      width: 110px;
+    }
+
+    .col-dept,
+    .col-desig {
+      max-width: 120px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text-muted);
+      font-size: 0.82rem;
+    }
+
+    .col-face {
+      white-space: nowrap;
+      text-align: center;
+      width: 115px;
+    }
+
+    .col-status {
+      white-space: nowrap;
+      text-align: center;
+      width: 85px;
+    }
+
+    /* Sticky Actions Column */
+    .col-actions {
+      position: sticky;
+      right: 0;
+      background-color: #ffffff;
+      z-index: 10;
+      border-left: 1px solid var(--border-color);
+      box-shadow: -4px 0 8px -2px rgba(0, 0, 0, 0.08);
+      text-align: right;
+      padding: 0.5rem 0.75rem;
+      white-space: nowrap;
+      min-width: 250px;
+    }
+
+    th.col-actions {
+      background-color: #f1f5f9;
+      z-index: 20;
+
+
+
+      background-color: #f1f5f9;
+      z-index: 30;
+    }
+
+    .custom-table tr:hover td.col-actions {
+      background-color: #f8fafc;
+    }
+
+    /* Action Buttons layout */
+    .action-buttons-wrap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.3rem;
+      flex-wrap: wrap;
+      max-width: 290px;
+    }
+
+    .btn-act {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.25rem 0.5rem;
+      font-size: 0.73rem;
+      font-weight: 600;
+      border-radius: 4px;
+      line-height: 1.2;
+      border: 1px solid transparent;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn-act-primary {
+      background-color: var(--accent-primary);
+      color: #ffffff;
+    }
+
+    .btn-act-primary:hover {
+      background-color: var(--accent-hover);
+    }
+
+    .btn-act-secondary {
+      background-color: #f1f5f9;
+      color: var(--text-main);
+      border-color: var(--border-color);
+    }
+
+    .btn-act-secondary:hover {
+      background-color: #e2e8f0;
+    }
+
+    .btn-act-danger {
+      background-color: #fef2f2;
+      color: var(--danger);
+      border-color: #fecaca;
+    }
+
+    .btn-act-danger:hover {
+      background-color: var(--danger);
+      color: #ffffff;
     }
   </style>
 </head>
@@ -170,11 +363,13 @@
         <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
         <li><a href="/settings" class="nav-link">System Settings</a></li>
         <li><a href="/change-password" class="nav-link">Change Password</a></li>
-        {% elif user and user.role == 'QR_OPERATOR' %}
-        <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
+        {% elif user and (user.role in ['QR_OPERATOR', 'QR_STAFF']) %}
+        <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+        <li><a href="/face" class="nav-link">Face Attendance</a></li>
         {% else %}
         <li><a href="/" class="nav-link">Dashboard</a></li>
         <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+        <li><a href="/face" class="nav-link">Face Attendance</a></li>
         <li><a href="/teachers" class="nav-link active">User Directory</a></li>
         <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
         <li><a href="/settings" class="nav-link">School Settings</a></li>
@@ -230,14 +425,15 @@
         <table class="custom-table">
           <thead>
             <tr>
-              <th>User ID</th>
-              <th>Full Name</th>
-              <th>User Type</th>
-              <th>Mobile</th>
-              <th>Department</th>
-              <th>Designation</th>
-              <th>Status</th>
-              <th>Actions</th>
+              <th class="col-uid">User ID</th>
+              <th class="col-name">Full Name</th>
+              <th class="col-type">User Type</th>
+              <th class="col-mobile">Mobile</th>
+              <th class="col-dept">Department</th>
+              <th class="col-desig">Designation</th>
+              <th class="col-face">Face Biometric</th>
+              <th class="col-status">Status</th>
+              <th class="col-actions">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -248,51 +444,83 @@
             {% set dept_clean = (t.department or '') | replace("'", "\\'") %}
             {% set desig_clean = (t.designation or '') | replace("'", "\\'") %}
             <tr>
-              <td><span class="tid-badge">{{ t.teacher_code }}</span></td>
-              <td>{{ t.name }}</td>
-              <td>
+              <td class="col-uid"><span class="tid-badge">{{ t.teacher_code }}</span></td>
+              <td class="col-name" title="{{ t.name }}">{{ t.name }}</td>
+              <td class="col-type">
                 {% if t.role == 'QR_STAFF' %}
-                <span class="role-badge"
-                  style="font-size:.75rem; font-weight:600; padding:2px 6px; border-radius:4px; background:var(--bg-secondary); color:var(--text-main);">QR
-                  STAFF</span>
+                <span class="role-badge" style="background:#fef3c7; color:#92400e;">QR STAFF</span>
                 {% else %}
-                <span class="role-badge"
-                  style="font-size:.75rem; font-weight:600; padding:2px 6px; border-radius:4px; background:var(--bg-secondary); color:var(--text-main);">TEACHER</span>
+                <span class="role-badge" style="background:#e0e7ff; color:#3730a3;">TEACHER</span>
                 {% endif %}
               </td>
-              <td>{{ t.mobile }}</td>
-              <td>{{ t.department or '—' }}</td>
-              <td>{{ t.designation or '—' }}</td>
-              <td>
-                <span class="badge badge-{{ 'success' if t.status == 'active' else 'danger' }}">
+              <td class="col-mobile">{{ t.mobile }}</td>
+              <td class="col-dept" title="{{ t.department or '—' }}">{{ t.department or '—' }}</td>
+              <td class="col-desig" title="{{ t.designation or '—' }}">{{ t.designation or '—' }}</td>
+              <td class="col-face">
+                {% if t.role == 'TEACHER' %}
+                {% if t.is_face_enrolled %}
+                <span class="badge"
+                  style="background:#dcfce7; color:#166534; font-weight:600; font-size:0.75rem; padding:2px 8px;">Enrolled</span>
+                {% else %}
+                <span class="badge"
+                  style="background:#f1f5f9; color:#64748b; font-weight:500; font-size:0.75rem; padding:2px 8px;">Not
+                  Enrolled</span>
+                {% endif %}
+                {% else %}
+                <span style="color:var(--text-muted); font-size:0.85rem;">—</span>
+                {% endif %}
+              </td>
+              <td class="col-status">
+                <span class="badge badge-{{ 'success' if t.status == 'active' else 'danger' }}"
+                  style="font-size:0.75rem; padding:2px 8px;">
                   {{ t.status }}
                 </span>
               </td>
-              <td>
-                <button class="btn btn-secondary" style="padding:.25rem .5rem; font-size:.75rem;" onclick="openEditModal(
-                          '{{ t.id }}',
-                          '{{ t.teacher_code }}',
-                          '{{ t.name }}',
-                          '{{ t.mobile }}',
-                          '{{ dept_clean }}',
-                          '{{ desig_clean }}',
-                          '{{ t.status }}',
-                          '{{ t.role }}'
-                        )">Edit</button>
-                <button class="btn btn-secondary" style="padding:.25rem .5rem; font-size:.75rem;"
-                  onclick="openPasswordResetModal('{{ t.id }}', '{{ name_clean }}', '{{ t.teacher_code }}')">Reset
-                  Password</button>
-                <button class="btn btn-{{ 'danger' if t.status == 'active' else 'primary' }}"
-                  style="padding:.25rem .5rem; font-size:.75rem;"
-                  onclick="toggleStatus('{{ t.id }}', '{{ next_status }}')">
-                  {{ 'Deactivate' if t.status == 'active' else 'Activate' }}
-                </button>
+              <td class="col-actions">
+                <div class="action-buttons-wrap">
+                  {% if not is_super_admin and t.role == 'TEACHER' %}
+                  {% if not t.is_face_enrolled %}
+                  <button class="btn-act btn-act-primary"
+                    onclick="openFaceEnrollModal('{{ t.id }}', '{{ t.teacher_code }}', '{{ name_clean }}')"
+                    title="Enroll Face Biometric">
+                    + Enroll Face
+                  </button>
+                  {% else %}
+                  <button class="btn-act btn-act-secondary"
+                    onclick="openFaceEnrollModal('{{ t.id }}', '{{ t.teacher_code }}', '{{ name_clean }}')"
+                    title="Re-enroll Face Biometric">
+                    Re-enroll
+                  </button>
+                  <button class="btn-act btn-act-danger" onclick="deleteFaceBiometric('{{ t.id }}', '{{ name_clean }}')"
+                    title="Delete Face Biometric">
+                    Delete Face
+                  </button>
+                  {% endif %}
+                  {% endif %}
+                  <button class="btn-act btn-act-secondary" onclick="openEditModal(
+                            '{{ t.id }}',
+                            '{{ t.teacher_code }}',
+                            '{{ t.name }}',
+                            '{{ t.mobile }}',
+                            '{{ dept_clean }}',
+                            '{{ desig_clean }}',
+                            '{{ t.status }}',
+                            '{{ t.role }}'
+                          )">Edit</button>
+                  <button class="btn-act btn-act-secondary"
+                    onclick="openPasswordResetModal('{{ t.id }}', '{{ name_clean }}', '{{ t.teacher_code }}')"
+                    title="Reset Password">Reset PW</button>
+                  <button class="btn-act {{ 'btn-act-danger' if t.status == 'active' else 'btn-act-primary' }}"
+                    onclick="toggleStatus('{{ t.id }}', '{{ next_status }}')">
+                    {{ 'Deactivate' if t.status == 'active' else 'Activate' }}
+                  </button>
+                </div>
               </td>
             </tr>
             {% endfor %}
             {% else %}
             <tr>
-              <td colspan="8" style="text-align:center; color:var(--text-muted); padding:2rem;">
+              <td colspan="9" style="text-align:center; color:var(--text-muted); padding:2rem;">
                 No user profiles found. Click <strong>+ Add New User</strong> to add one.
               </td>
             </tr>
@@ -463,6 +691,66 @@
       </div>
     </div>
   </div>
+
+  <!-- ── Face Biometric Enrollment Modal ────────────────────────────── -->
+  <div class="modal-overlay" id="faceEnrollModal">
+    <div class="modal-box" style="width: 520px;">
+      <h3 class="modal-title">Enroll Face Biometric Template</h3>
+      <p style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 1rem;">
+        Teacher: <strong id="enrollTeacherName" style="color: var(--text-main);">—</strong>
+        (<span id="enrollTeacherCode" style="font-family: monospace;">—</span>)
+      </p>
+
+      <div
+        style="position: relative; width: 100%; height: 260px; background: #000; border-radius: 8px; overflow: hidden; margin-bottom: 1rem;">
+        <video id="enrollWebcam" autoplay playsinline muted
+          style="width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1);"></video>
+        <div id="enrollStatusOverlay"
+          style="position: absolute; bottom: 0; left: 0; right: 0; background: rgba(15,23,42,0.8); color: #fff; padding: 0.4rem; text-align: center; font-size: 0.82rem; font-weight: 500;">
+          Position teacher facing webcam
+        </div>
+      </div>
+
+      <div style="margin-bottom: 1rem;">
+        <div
+          style="display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 600; margin-bottom: 0.35rem;">
+          <span>Quality Frames Passed</span>
+          <span id="enrollFrameCount">0 / 5</span>
+        </div>
+        <div style="width: 100%; height: 8px; background: #e2e8f0; border-radius: 4px; overflow: hidden;">
+          <div id="enrollProgressBar" style="width: 0%; height: 100%; background: #2563eb; transition: width 0.2s;">
+          </div>
+        </div>
+      </div>
+
+      <!-- Mandatory Consent Checkbox -->
+      <div
+        style="margin-bottom: 1.25rem; padding: 0.75rem; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px;">
+        <label style="display: flex; gap: 0.5rem; font-size: 0.82rem; color: #334155; cursor: pointer;">
+          <input type="checkbox" id="enrollConsentCheckbox" onchange="toggleEnrollSubmitBtn()"
+            style="margin-top: 0.15rem;">
+          <span>
+            <strong>Biometric Consent:</strong> I confirm that this teacher has granted explicit consent to extract and
+            store mathematical face embedding vectors for attendance logging.
+          </span>
+        </label>
+      </div>
+
+      <div id="enrollErrorAlert"
+        style="display: none; padding: 0.5rem 0.75rem; background: #fef2f2; border: 1px solid #ef4444; color: #b91c1c; border-radius: 6px; font-size: 0.85rem; margin-bottom: 1rem;">
+      </div>
+      <div id="enrollSuccessAlert"
+        style="display: none; padding: 0.5rem 0.75rem; background: #f0fdf4; border: 1px solid #22c55e; color: #166534; border-radius: 6px; font-size: 0.85rem; margin-bottom: 1rem;">
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeFaceEnrollModal()">Close</button>
+        <button type="button" class="btn btn-primary" id="btnStartEnroll" onclick="captureAndEnrollFace()"
+          disabled>Capture & Enroll</button>
+      </div>
+    </div>
+  </div>
+  <canvas id="enrollCanvas" width="640" height="480" style="display: none;"></canvas>
 
   <script>
     /* ──────────────────────────────────────────────────────────────────────────
@@ -926,12 +1214,182 @@
       }, 'Preparing export…', 'Generating PDF file natively');
     }
 
+    /* ── Face Biometric Enrollment & Management ────────────────────────────── */
+    var _enrollTeacherId = null;
+    var _enrollStream = null;
+    var _isEnrolling = false;
 
+    function openFaceEnrollModal(teacherId, teacherCode, teacherName) {
+      _enrollTeacherId = teacherId;
+      $('enrollTeacherName').textContent = teacherName;
+      $('enrollTeacherCode').textContent = teacherCode;
+      $('enrollConsentCheckbox').checked = false;
+      $('btnStartEnroll').disabled = true;
+      $('enrollErrorAlert').style.display = 'none';
+      $('enrollSuccessAlert').style.display = 'none';
+      $('enrollFrameCount').textContent = '0 / 8';
+      $('enrollProgressBar').style.width = '0%';
+      $('enrollStatusOverlay').textContent = 'Position teacher facing webcam';
+      $('faceEnrollModal').classList.add('open');
 
+      var video = $('enrollWebcam');
+      navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" }
+      }).then(function (stream) {
+        _enrollStream = stream;
+        video.srcObject = stream;
+      }).catch(function (err) {
+        $('enrollErrorAlert').textContent = "Camera access error: " + err.message;
+        $('enrollErrorAlert').style.display = 'block';
+      });
+    }
 
+    function closeFaceEnrollModal() {
+      if (_enrollStream) {
+        _enrollStream.getTracks().forEach(function (track) { track.stop(); });
+        _enrollStream = null;
+      }
+      $('faceEnrollModal').classList.remove('open');
+      _enrollTeacherId = null;
+      _isEnrolling = false;
+    }
 
+    function toggleEnrollSubmitBtn() {
+      var agreed = $('enrollConsentCheckbox').checked;
+      $('btnStartEnroll').disabled = !agreed || _isEnrolling;
+    }
 
+    async function captureAndEnrollFace() {
+      if (!_enrollTeacherId || _isEnrolling) return;
+      _isEnrolling = true;
+      $('btnStartEnroll').disabled = true;
+      $('enrollErrorAlert').style.display = 'none';
+      $('enrollSuccessAlert').style.display = 'none';
+
+      var video = $('enrollWebcam');
+      var canvas = $('enrollCanvas');
+      var ctx = canvas.getContext('2d');
+
+      var targetQualityFrames = 5;
+      var maxAttempts = 20;
+      var qualityFrames = [];
+      var rejectionCounts = { blurry: 0, face_too_small: 0, no_face: 0, multiple_faces: 0, invalid: 0 };
+
+      $('enrollProgressBar').style.width = '0%';
+      $('enrollFrameCount').textContent = '0 / ' + targetQualityFrames;
+      $('enrollStatusOverlay').textContent = 'Position face looking straight... Checking camera quality';
+
+      for (var attempt = 1; attempt <= maxAttempts && qualityFrames.length < targetQualityFrames; attempt++) {
+        ctx.drawImage(video, 0, 0, 640, 480);
+        var b64 = canvas.toDataURL('image/jpeg', 0.85);
+
+        try {
+          var checkResp = await fetch('/api/desktop/face/check-frame', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ frame: b64, frame_num: attempt })
+          });
+          var checkData = await checkResp.json();
+
+          if (checkData.valid) {
+            qualityFrames.push(b64);
+            var passedCount = qualityFrames.length;
+            $('enrollFrameCount').textContent = passedCount + ' / ' + targetQualityFrames;
+            $('enrollProgressBar').style.width = ((passedCount / targetQualityFrames) * 100) + '%';
+            $('enrollStatusOverlay').textContent = '✓ Quality frame ' + passedCount + ' of ' + targetQualityFrames + ' passed (blur: ' + checkData.blur_score + ', size: ' + checkData.face_width + 'px)';
+          } else {
+            var reason = checkData.status || 'invalid';
+            rejectionCounts[reason] = (rejectionCounts[reason] || 0) + 1;
+            $('enrollStatusOverlay').textContent = 'Try ' + attempt + '/' + maxAttempts + ': ' + (checkData.message || 'Adjusting...');
+          }
+        } catch (checkErr) {
+          console.error("Frame check error:", checkErr);
+        }
+
+        await new Promise(function (r) { setTimeout(r, 180); });
+      }
+
+      // If 5 quality frames could not be reached in 20 attempts
+      if (qualityFrames.length < targetQualityFrames) {
+        var reasons = [];
+        var guidance = [];
+        if (rejectionCounts.blurry > 0) { reasons.push(rejectionCounts.blurry + ' blurry'); guidance.push('Roshni badhao ya camera sthir rakho'); }
+        if (rejectionCounts.face_too_small > 0) { reasons.push(rejectionCounts.face_too_small + ' face chhota'); guidance.push('Camera ke paas aao'); }
+        if (rejectionCounts.no_face > 0) { reasons.push(rejectionCounts.no_face + ' koi face nahi'); guidance.push('Camera ke seedhe samne aao'); }
+        if (rejectionCounts.multiple_faces > 0) { reasons.push(rejectionCounts.multiple_faces + ' multiple faces'); guidance.push('Sirf ek vyakti samne ho'); }
+
+        var reasonText = reasons.length > 0 ? reasons.join(', ') : 'quality criteria match nahi hua';
+        var guideText = guidance.length > 0 ? guidance.join(' / ') : 'Hold still and look at camera';
+
+        var errMsg = maxAttempts + ' frames try kiye: ' + reasonText + '. Sirf ' + qualityFrames.length + '/' + targetQualityFrames + ' quality frames pass hue (kam se kam 5 chahiye). ' + guideText + '.';
+        $('enrollErrorAlert').textContent = errMsg;
+        $('enrollErrorAlert').style.display = 'block';
+        $('enrollStatusOverlay').textContent = 'Enrollment failed: Insufficient quality frames';
+        $('btnStartEnroll').disabled = false;
+        _isEnrolling = false;
+        return;
+      }
+
+      // 5 Quality frames captured! Submit to /api/desktop/face/enroll
+      $('enrollStatusOverlay').textContent = 'Analyzing 5 quality frames & computing 128-dim biometric template...';
+
+      try {
+        var resp = await fetch('/api/desktop/face/enroll', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            teacher_id: _enrollTeacherId,
+            consent: true,
+            frames: qualityFrames
+          })
+        });
+
+        var resData = await resp.json();
+        if (resp.ok && resData.success) {
+          $('enrollSuccessAlert').textContent = "✓ Face biometric enrolled successfully!";
+          $('enrollSuccessAlert').style.display = 'block';
+          $('enrollStatusOverlay').textContent = "Enrollment Complete!";
+          setTimeout(function () {
+            closeFaceEnrollModal();
+            window.location.reload();
+          }, 1200);
+        } else {
+          var errMsg = resData.message || resData.error || "Enrollment failed.";
+          $('enrollErrorAlert').textContent = errMsg;
+          $('enrollErrorAlert').style.display = 'block';
+          $('enrollStatusOverlay').textContent = "Enrollment error. Please retry.";
+          $('btnStartEnroll').disabled = false;
+        }
+      } catch (e) {
+        $('enrollErrorAlert').textContent = "Communication error: " + e.message;
+        $('enrollErrorAlert').style.display = 'block';
+        $('btnStartEnroll').disabled = false;
+      } finally {
+        _isEnrolling = false;
+      }
+    }
+
+    async function deleteFaceBiometric(teacherId, teacherName) {
+      if (!confirm("Are you sure you want to delete the face biometric template for " + teacherName + "? They will need to re-enroll or use QR code.")) {
+        return;
+      }
+      try {
+        var resp = await fetch('/api/desktop/face/delete/' + encodeURIComponent(teacherId), {
+          method: 'POST'
+        });
+        var resData = await resp.json();
+        if (resp.ok && resData.success) {
+          alert("Face biometric template deleted successfully.");
+          window.location.reload();
+        } else {
+          alert(resData.message || resData.error || "Failed to delete face biometric.");
+        }
+      } catch (e) {
+        alert("Error connecting to server: " + e.message);
+      }
+    }
   </script>
 </body>
+
 
 </html>

@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fees &amp; Billing — IndicPro ERP</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/erp_documents.js') }}"></script>
+    <style>
+        .tab-bar { display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1rem; }
+        .tab-pane { display:none; }
+        .tab-pane.active { display:block; }
+        .fgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px,1fr)); gap:0.65rem; align-items:end; }
+        .fg { display:flex; flex-direction:column; gap:0.2rem; }
+        .fg label { font-size:0.78rem; font-weight:600; color:#475569; }
+        .fg input, .fg select { padding:0.44rem 0.6rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; background:#fff; }
+    </style>
+</head>
+<body>
+<div class="app-container">
+    {% include '_sidebar.html' %}
+    <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+        <div class="header-bar">
+            <div>
+                <h1 class="page-title" style="color: #1e3a8a;">Fee Configuration &amp; Invoices</h1>
+                <p class="page-subtitle" style="color: #64748b;">Fee heads, class-wise structures, concessions, billing periods, late fees &amp; official invoices</p>
+            </div>
+            <div style="display:flex; gap:0.5rem;">
+                <button type="button" class="btn btn-secondary" onclick="exportInvoices('pdf')">Export Invoices PDF</button>
+                <button type="button" class="btn btn-secondary" onclick="exportInvoices('xlsx')">Export Invoices Excel</button>
+            </div>
+        </div>
+
+        <div id="bill-alert" style="display:none; padding:0.85rem 1rem; border-radius:8px; margin-bottom:1rem; font-weight:600;"></div>
+
+        <div class="tab-bar">
+            <button type="button" class="btn btn-primary tab-btn" onclick="switchBillTab('invoices', this)">Invoices</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchBillTab('setup', this)">Fee Heads &amp; Structures</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchBillTab('concessions', this)">Assignments &amp; Concessions</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchBillTab('periods', this)">Periods &amp; Late Fees</button>
+            {% if bill_caps.reports_finance %}
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchBillTab('reports', this)">Billing Reports</button>
+            {% endif %}
+        </div>
+
+        <!-- TAB 1: INVOICES -->
+        <section id="tab-invoices" class="tab-pane active stat-card" style="background:#fff;">
+            <div class="fgrid" style="margin-bottom:0.9rem;">
+                <div class="fg"><label>Student</label><select id="inv_stu"><option value="">All Students</option></select></div>
+                <div class="fg"><label>Academic Session</label><select id="inv_ay"><option value="">All Sessions</option></select></div>
+                <div class="fg"><label>Status</label><select id="inv_status"><option value="">All</option><option value="ISSUED">ISSUED</option><option value="PARTIALLY_PAID">PARTIALLY_PAID</option><option value="PAID">PAID</option><option value="OVERDUE">OVERDUE</option><option value="VOID">VOID</option></select></div>
+                <div class="fg"><label>Billing Period Code</label><input id="inv_period" placeholder="e.g. 2026-04"></div>
+                <button type="button" class="btn btn-primary" onclick="loadInvoices()">Filter Invoices</button>
+            </div>
+
+            {% if bill_caps.invoices_generate and not erp_grace_read_only %}
+            <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:0.85rem; margin-bottom:1rem;">
+                <strong style="font-size:0.9rem; display:block; margin-bottom:0.5rem;">Generate Invoice (Server Preview &amp; Confirm)</strong>
+                <div class="fgrid">
+                    <div class="fg"><label>Target Scope</label><select id="gen_mode" onchange="toggleGenScope()"><option value="single">Single Student</option>{% if bill_caps.invoices_bulk %}<option value="bulk">Class-Wise Bulk</option>{% endif %}</select></div>
+                    <div class="fg" id="gen_stu_wrap"><label>Student *</label><select id="gen_stu"></select></div>
+                    <div class="fg" id="gen_cls_wrap" style="display:none;"><label>Class *</label><select id="gen_cls"></select></div>
+                    <div class="fg"><label>Academic Session *</label><select id="gen_ay"></select></div>
+                    <div class="fg"><label>Billing Period *</label><input id="gen_period" placeholder="2026-04 or ANNUAL" required></div>
+                    <div class="fg"><label>Due Date *</label><input type="date" id="gen_due" required></div>
+                    <button type="button" class="btn btn-secondary" onclick="previewInvoiceGen()">1. Preview</button>
+                    <button type="button" id="gen_confirm_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="executeInvoiceGen()">2. Generate</button>
+                </div>
+                <div id="gen-preview-box" style="margin-top:0.65rem; font-size:0.84rem;"></div>
+            </div>
+            {% endif %}
+
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.5rem;">Invoice No</th><th style="padding:0.5rem;">Student</th><th style="padding:0.5rem;">Period / Due</th><th style="padding:0.5rem;">Net Amount</th><th style="padding:0.5rem;">Paid</th><th style="padding:0.5rem;">Outstanding</th><th style="padding:0.5rem;">Status</th><th style="padding:0.5rem; text-align:right;">Actions</th></tr></thead>
+                    <tbody id="inv-tbody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TAB 2: FEE HEADS & STRUCTURES -->
+        <section id="tab-setup" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Fee Heads &amp; Class-Wise Fee Structures</h2>
+            {% if bill_caps.heads_write and not erp_grace_read_only %}
+            <form onsubmit="createFeeHead(event)" class="fgrid" style="margin-bottom:1rem; padding-bottom:0.9rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Head Code *</label><input id="fh_code" placeholder="TUITION" required></div>
+                <div class="fg"><label>Name *</label><input id="fh_name" placeholder="Monthly Tuition Fee" required></div>
+                <div class="fg"><label>Category</label><select id="fh_cat"><option value="TUITION">TUITION</option><option value="ADMISSION">ADMISSION</option><option value="EXAM">EXAM</option><option value="TRANSPORT">TRANSPORT</option><option value="LAB">LAB</option><option value="MISC">MISC</option></select></div>
+                <div class="fg"><label>Frequency</label><select id="fh_freq"><option value="MONTHLY">MONTHLY</option><option value="QUARTERLY">QUARTERLY</option><option value="ANNUAL">ANNUAL</option><option value="ONE_TIME">ONE_TIME</option><option value="EXAM_WISE">EXAM_WISE</option><option value="CUSTOM">CUSTOM</option></select></div>
+                <div class="fg"><label><input type="checkbox" id="fh_optional"> Optional Fee</label></div>
+                <button type="submit" class="btn btn-primary">Add Fee Head</button>
+            </form>
+            {% endif %}
+
+            {% if bill_caps.structures_write and not erp_grace_read_only %}
+            <form onsubmit="createFeeStructure(event)" class="fgrid" style="margin-bottom:1rem; padding-bottom:0.9rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Session *</label><select id="fs_ay" required></select></div>
+                <div class="fg"><label>Class *</label><select id="fs_cls" required></select></div>
+                <div class="fg"><label>Structure Name *</label><input id="fs_name" placeholder="Class 1 Standard Fee 2026-27" required></div>
+                <div class="fg"><label>Fee Head *</label><select id="fs_head" required></select></div>
+                <div class="fg"><label>Amount (INR) *</label><input type="number" step="0.01" min="0.01" id="fs_amt" required></div>
+                <button type="submit" class="btn btn-primary">Create Draft Structure</button>
+            </form>
+            {% endif %}
+
+            <div style="display:grid; grid-template-columns:1fr 1.4fr; gap:1rem;">
+                <div>
+                    <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Fee Heads</h3>
+                    <div id="fh-list" style="font-size:0.84rem;"></div>
+                </div>
+                <div>
+                    <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Class Fee Structures (Finalize locks edits cleanly)</h3>
+                    <div id="fs-list" style="font-size:0.84rem;"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 3: ASSIGNMENTS & CONCESSIONS -->
+        <section id="tab-concessions" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Student Fee Assignments &amp; Concessions</h2>
+            {% if bill_caps.assignments_write and not erp_grace_read_only %}
+            <form onsubmit="createAssignment(event)" class="fgrid" style="margin-bottom:1rem; padding-bottom:0.9rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Student *</label><select id="as_stu" required></select></div>
+                <div class="fg"><label>Session *</label><select id="as_ay" required></select></div>
+                <div class="fg"><label>Fee Head *</label><select id="as_head" required></select></div>
+                <div class="fg"><label>Mode</label><select id="as_mode"><option value="OPT_IN">OPT_IN</option><option value="OVERRIDE">OVERRIDE</option><option value="EXEMPT">EXEMPT</option></select></div>
+                <div class="fg"><label>Custom Amount</label><input type="number" step="0.01" min="0" id="as_amt" placeholder="Optional"></div>
+                <button type="submit" class="btn btn-primary">Assign Student Fee</button>
+            </form>
+            {% endif %}
+            {% if bill_caps.concessions_write and not erp_grace_read_only %}
+            <form onsubmit="createConcession(event)" class="fgrid" style="margin-bottom:1rem; padding-bottom:0.9rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Student *</label><select id="co_stu" required></select></div>
+                <div class="fg"><label>Session *</label><select id="co_ay" required></select></div>
+                <div class="fg"><label>Category</label><select id="co_cat"><option value="SCHOLARSHIP">SCHOLARSHIP</option><option value="SIBLING">SIBLING</option><option value="STAFF_CHILD">STAFF_CHILD</option><option value="FINANCIAL_AID">FINANCIAL_AID</option><option value="MERIT">MERIT</option></select></div>
+                <div class="fg"><label>Type</label><select id="co_type"><option value="FIXED">FIXED</option><option value="PERCENTAGE">PERCENTAGE</option></select></div>
+                <div class="fg"><label>Value *</label><input type="number" step="0.01" min="0.01" id="co_val" required></div>
+                <div class="fg"><label>Reason *</label><input id="co_reason" required></div>
+                <button type="submit" class="btn btn-primary">Record Concession</button>
+            </form>
+            {% endif %}
+            <div id="conc-list"></div>
+        </section>
+
+        <!-- TAB 4: PERIODS & LATE FEES -->
+        <section id="tab-periods" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Billing Periods &amp; Late Fee Policies</h2>
+            {% if bill_caps.periods_write and not erp_grace_read_only %}
+            <form onsubmit="createPeriod(event)" class="fgrid" style="margin-bottom:1rem; padding-bottom:0.9rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Session *</label><select id="bp_ay" required></select></div>
+                <div class="fg"><label>Period Code *</label><input id="bp_code" placeholder="2026-04" required></div>
+                <div class="fg"><label>Name *</label><input id="bp_name" placeholder="April 2026" required></div>
+                <div class="fg"><label>Due Date *</label><input type="date" id="bp_due" required></div>
+                <button type="submit" class="btn btn-primary">Create Billing Period</button>
+            </form>
+            {% endif %}
+            <div id="bp-list" style="font-size:0.85rem;"></div>
+        </section>
+
+        <!-- TAB 5: BILLING REPORTS -->
+        {% if bill_caps.reports_finance %}
+        <section id="tab-reports" class="tab-pane stat-card" style="background:#fff;">
+            <div style="display:flex; gap:0.6rem; margin-bottom:0.85rem; align-items:center;">
+                <select id="br_name" style="padding:0.45rem; border:1px solid #cbd5e1; border-radius:6px;">
+                    <option value="outstanding">Outstanding Fee Dues</option>
+                    <option value="demand">Fee Demand Summary</option>
+                    <option value="concessions">Concessions Report</option>
+                    <option value="invoice_status">Invoice Status Summary</option>
+                    <option value="class_summary">Class-Wise Summary</option>
+                </select>
+                <button type="button" class="btn btn-primary" onclick="runBillReport()">Run Report</button>
+                <button type="button" class="btn btn-secondary" onclick="exportBillReport('pdf')">PDF</button>
+                <button type="button" class="btn btn-secondary" onclick="exportBillReport('xlsx')">Excel</button>
+            </div>
+            <div style="overflow-x:auto;"><table class="custom-table" style="width:100%;"><thead id="br-thead"></thead><tbody id="br-tbody"></tbody></table></div>
+        </section>
+        {% endif %}
+    </main>
+</div>
+<script>
+const BILL_CAPS = {{ bill_caps | tojson }};
+const GRACE_RO = {{ 'true' if erp_grace_read_only else 'false' }};
+const esc = (v) => window.ErpDocs.escHtml(v);
+let billCache = { sessions: [], classes: [], students: [], heads: [], structures: [], invoices: [] };
+let lastInvGen = null, billRep = { cols: [], rows: [], title: '' };
+
+function showBillAlert(msg, isErr) {
+    const el = document.getElementById('bill-alert');
+    el.style.display = 'block';
+    el.style.background = isErr ? '#fef2f2' : '#dcfce7';
+    el.style.color = isErr ? '#991b1b' : '#166534';
+    el.textContent = msg;
+}
+function switchBillTab(name, btn) {
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('btn-primary'); b.classList.add('btn-secondary'); });
+    document.getElementById('tab-' + name).classList.add('active');
+    if (btn) { btn.classList.remove('btn-secondary'); btn.classList.add('btn-primary'); }
+}
+
+async function initBilling() {
+    const [sR, cR, stuR] = await Promise.all([
+        fetch('/api/desktop/erp/academics/sessions?limit=50').then(r => r.json()).catch(() => ({})),
+        fetch('/api/desktop/erp/academics/classes?limit=100').then(r => r.json()).catch(() => ({})),
+        fetch('/api/desktop/erp/students?limit=200&status=ACTIVE').then(r => r.json()).catch(() => ({})),
+    ]);
+    billCache.sessions = (sR.data && sR.data.sessions) || [];
+    billCache.classes = (cR.data && cR.data.classes) || [];
+    billCache.students = (stuR.data && stuR.data.students) || [];
+    const sOpt = billCache.sessions.map(s => `<option value="${esc(s.id)}" ${s.status === 'ACTIVE' ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+    const cOpt = billCache.classes.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    const stuOpt = billCache.students.map(s => `<option value="${esc(s.id)}">${esc(s.full_name)} (${esc(s.student_code)})</option>`).join('');
+    ['inv_ay', 'gen_ay', 'fs_ay', 'as_ay', 'co_ay', 'bp_ay'].forEach(id => { const e = document.getElementById(id); if (e) e.innerHTML = (id === 'inv_ay' ? '<option value="">All Sessions</option>' : '') + sOpt; });
+    ['gen_cls', 'fs_cls'].forEach(id => { const e = document.getElementById(id); if (e) e.innerHTML = cOpt; });
+    ['inv_stu', 'gen_stu', 'as_stu', 'co_stu'].forEach(id => { const e = document.getElementById(id); if (e) e.innerHTML = (id === 'inv_stu' ? '<option value="">All Students</option>' : '') + stuOpt; });
+    await Promise.all([loadFeeHeadsAndStructures(), loadInvoices(), loadConcessions(), loadPeriods()]);
+}
+
+async function loadFeeHeadsAndStructures() {
+    const [hR, fR] = await Promise.all([
+        fetch('/api/desktop/erp/billing/fee-heads?limit=100').then(r => r.json()).catch(() => ({})),
+        fetch('/api/desktop/erp/billing/fee-structures?limit=100').then(r => r.json()).catch(() => ({})),
+    ]);
+    billCache.heads = (hR.data && hR.data.fee_heads) || [];
+    billCache.structures = (fR.data && fR.data.fee_structures) || [];
+    const hOpt = billCache.heads.map(h => `<option value="${esc(h.id)}">${esc(h.name)} (${esc(h.frequency)})</option>`).join('');
+    ['fs_head', 'as_head'].forEach(id => { const e = document.getElementById(id); if (e) e.innerHTML = hOpt; });
+    document.getElementById('fh-list').innerHTML = billCache.heads.map(h => `<div style="padding:0.45rem; border-bottom:1px solid #e2e8f0;"><strong>${esc(h.head_code || h.code || '')}</strong> · ${esc(h.name)} <span class="badge">${esc(h.frequency)}</span></div>`).join('') || 'No fee heads configured.';
+    document.getElementById('fs-list').innerHTML = billCache.structures.map(st => `
+        <div style="padding:0.55rem; border:1px solid #e2e8f0; border-radius:6px; margin-bottom:0.45rem; display:flex; justify-content:space-between; align-items:center;">
+            <div><strong>${esc(st.structure_name || st.name)}</strong> (v${esc(st.version_no ?? 1)}) · <span class="badge">${esc(st.status)}</span></div>
+            <div style="display:flex; gap:0.35rem;">
+                ${BILL_CAPS.structures_write && !GRACE_RO && st.status === 'DRAFT' ? `<button class="btn btn-secondary" style="font-size:0.74rem;" onclick="fsAct('${esc(st.id)}','activate')">Activate</button><button class="btn btn-primary" style="font-size:0.74rem;" onclick="fsAct('${esc(st.id)}','finalize')">Finalize</button>` : ''}
+                ${BILL_CAPS.structures_write && !GRACE_RO && st.status === 'ACTIVE' ? `<button class="btn btn-primary" style="font-size:0.74rem;" onclick="fsAct('${esc(st.id)}','finalize')">Finalize</button>` : ''}
+                ${BILL_CAPS.structures_write && !GRACE_RO && st.status === 'FINALIZED' ? `<button class="btn btn-secondary" style="font-size:0.74rem;" onclick="fsAct('${esc(st.id)}','revisions')">New Revision</button>` : ''}
+            </div>
+        </div>`).join('') || 'No fee structures created.';
+}
+
+async function createFeeHead(e) {
+    e.preventDefault();
+    const res = await fetch('/api/desktop/erp/billing/fee-heads', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ head_code: document.getElementById('fh_code').value.trim(), name: document.getElementById('fh_name').value.trim(), category: document.getElementById('fh_cat').value, frequency: document.getElementById('fh_freq').value, is_optional: document.getElementById('fh_optional').checked }) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Failed.', true);
+    showBillAlert('Fee head created.', false); loadFeeHeadsAndStructures();
+}
+
+async function createFeeStructure(e) {
+    e.preventDefault();
+    const res = await fetch('/api/desktop/erp/billing/fee-structures', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({ academic_year_id: document.getElementById('fs_ay').value, class_id: document.getElementById('fs_cls').value, name: document.getElementById('fs_name').value.trim(), items: [{ fee_head_id: document.getElementById('fs_head').value, amount: document.getElementById('fs_amt').value }] })
+    });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Failed.', true);
+    showBillAlert('Draft fee structure created.', false); loadFeeHeadsAndStructures();
+}
+
+async function fsAct(id, act) {
+    const res = await fetch(`/api/desktop/erp/billing/fee-structures/${id}/${act}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({}) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Failed.', true);
+    showBillAlert(`Fee structure ${act} completed.`, false); loadFeeHeadsAndStructures();
+}
+
+function toggleGenScope() {
+    const isBulk = document.getElementById('gen_mode').value === 'bulk';
+    document.getElementById('gen_stu_wrap').style.display = isBulk ? 'none' : 'flex';
+    document.getElementById('gen_cls_wrap').style.display = isBulk ? 'flex' : 'none';
+}
+
+async function previewInvoiceGen() {
+    const isBulk = document.getElementById('gen_mode').value === 'bulk';
+    const payload = { academic_year_id: document.getElementById('gen_ay').value, billing_period_code: document.getElementById('gen_period').value.trim(), due_date: document.getElementById('gen_due').value };
+    if (isBulk) payload.class_id = document.getElementById('gen_cls').value; else payload.student_id = document.getElementById('gen_stu').value;
+    const url = isBulk ? '/api/desktop/erp/billing/invoices/bulk-preview' : '/api/desktop/erp/billing/invoices/preview';
+    const res = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Preview failed.', true);
+    lastInvGen = { isBulk, payload, preview: body.data };
+    document.getElementById('gen_confirm_btn').style.display = 'inline-block';
+    document.getElementById('gen-preview-box').innerHTML = `<strong>Authoritative Preview Ready:</strong> Batch/Preview Token confirmed. Net Total: <strong>INR ${esc(body.data.total_net_amount || body.data.net_amount || 'Computed')}</strong>`;
+}
+
+async function executeInvoiceGen() {
+    if (!lastInvGen) return;
+    const btn = document.getElementById('gen_confirm_btn');
+    btn.disabled = true;
+    try {
+        const execPayload = Object.assign({}, lastInvGen.payload, { preview_token: lastInvGen.preview.preview_token, idempotency_key: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) });
+        const url = lastInvGen.isBulk ? '/api/desktop/erp/billing/invoices/bulk-generate' : '/api/desktop/erp/billing/invoices/generate';
+        const res = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(execPayload) });
+        const body = await res.json();
+        if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Generation failed.', true);
+        showBillAlert('Official invoice(s) generated atomically.', false);
+        btn.style.display = 'none';
+        loadInvoices();
+    } finally { btn.disabled = false; }
+}
+
+async function loadInvoices() {
+    const qs = new URLSearchParams({ limit:'100', offset:'0' });
+    if (document.getElementById('inv_stu').value) qs.set('student_id', document.getElementById('inv_stu').value);
+    if (document.getElementById('inv_ay').value) qs.set('academic_year_id', document.getElementById('inv_ay').value);
+    if (document.getElementById('inv_status').value) qs.set('status', document.getElementById('inv_status').value);
+    if (document.getElementById('inv_period').value.trim()) qs.set('billing_period', document.getElementById('inv_period').value.trim());
+    const res = await fetch('/api/desktop/erp/billing/invoices?' + qs);
+    const body = await res.json();
+    if (!res.ok || !body.success) return;
+    billCache.invoices = body.data.invoices || [];
+    document.getElementById('inv-tbody').innerHTML = billCache.invoices.map(i => `
+        <tr>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;"><strong>${esc(i.invoice_no)}</strong></td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${esc(i.student_name)} (${esc(i.student_code)})</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${esc(i.billing_period_code || i.billing_period || '—')} / ${esc(i.due_date || '—')}</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">INR ${esc(i.net_amount)}</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">INR ${esc(i.paid_amount)}</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;"><strong>INR ${esc(i.outstanding_amount)}</strong></td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;"><span class="badge">${esc(i.status)}</span></td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0; text-align:right;">
+                <button class="btn btn-secondary" style="font-size:0.75rem;" onclick="downloadInvoicePDF('${esc(i.id)}')">PDF</button>
+                ${BILL_CAPS.invoices_void && !GRACE_RO && i.status === 'ISSUED' ? `<button class="btn btn-secondary" style="font-size:0.75rem; color:#b91c1c;" onclick="voidInvoice('${esc(i.id)}')">Void</button>` : ''}
+            </td>
+        </tr>`).join('') || '<tr><td colspan="8" style="padding:1.25rem; text-align:center; color:#64748b;">No invoices found.</td></tr>';
+}
+
+async function downloadInvoicePDF(invId) {
+    const res = await fetch(`/api/desktop/erp/billing/invoices/${invId}/document-data`);
+    const body = await res.json();
+    if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Cannot fetch invoice PDF data.', true);
+    await window.ErpDocs.exportInvoicePDF(body.data);
+}
+
+async function voidInvoice(invId) {
+    const reason = prompt('Mandatory void reason (unpaid invoice only):');
+    if (!reason || !reason.trim()) return;
+    const res = await fetch(`/api/desktop/erp/billing/invoices/${invId}/void`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ reason: reason.trim() }) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Void failed.', true);
+    showBillAlert('Invoice voided and reversed in ledger.', false); loadInvoices();
+}
+
+async function createAssignment(e) {
+    e.preventDefault();
+    const amt = document.getElementById('as_amt').value.trim();
+    const res = await fetch('/api/desktop/erp/billing/student-fee-assignments', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ student_id: document.getElementById('as_stu').value, academic_year_id: document.getElementById('as_ay').value, fee_head_id: document.getElementById('as_head').value, assignment_mode: document.getElementById('as_mode').value, custom_amount: amt || null }) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Failed.', true);
+    showBillAlert('Student fee assignment saved.', false);
+}
+
+async function loadConcessions() {
+    const res = await fetch('/api/desktop/erp/billing/concessions?limit=50');
+    const body = await res.json();
+    if (!res.ok || !body.success) return;
+    const rows = body.data.concessions || [];
+    document.getElementById('conc-list').innerHTML = rows.map(c => `<div style="padding:0.45rem; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between;"><span>${esc(c.student_name || c.student_id)} · ${esc(c.category)} (${esc(c.discount_type)} ${esc(c.discount_value)}) · <strong>${esc(c.status)}</strong></span>${BILL_CAPS.concessions_approve && !GRACE_RO && c.status === 'PENDING' ? `<button class="btn btn-primary" style="font-size:0.74rem;" onclick="concAct('${esc(c.id)}','approve')">Approve</button>` : ''}</div>`).join('') || 'No concessions recorded.';
+}
+
+async function createConcession(e) {
+    e.preventDefault();
+    const res = await fetch('/api/desktop/erp/billing/concessions', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ student_id: document.getElementById('co_stu').value, academic_year_id: document.getElementById('co_ay').value, category: document.getElementById('co_cat').value, discount_type: document.getElementById('co_type').value, discount_value: document.getElementById('co_val').value, reason: document.getElementById('co_reason').value.trim() }) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Failed.', true);
+    showBillAlert('Concession recorded.', false); loadConcessions();
+}
+
+async function concAct(id, act) {
+    const res = await fetch(`/api/desktop/erp/billing/concessions/${id}/${act}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({}) });
+    if (res.ok) loadConcessions();
+}
+
+async function loadPeriods() {
+    const res = await fetch('/api/desktop/erp/billing/billing-periods?limit=50');
+    const body = await res.json();
+    if (res.ok && body.success) {
+        document.getElementById('bp-list').innerHTML = (body.data.billing_periods || []).map(p => `<div style="padding:0.45rem; border-bottom:1px solid #e2e8f0;"><strong>${esc(p.period_code)}</strong> · ${esc(p.name)} · Due: ${esc(p.due_date || '—')}</div>`).join('') || 'No billing periods configured.';
+    }
+}
+
+async function createPeriod(e) {
+    e.preventDefault();
+    const res = await fetch('/api/desktop/erp/billing/billing-periods', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ academic_year_id: document.getElementById('bp_ay').value, period_code: document.getElementById('bp_code').value.trim(), name: document.getElementById('bp_name').value.trim(), due_date: document.getElementById('bp_due').value }) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Failed.', true);
+    showBillAlert('Billing period created.', false); loadPeriods();
+}
+
+async function runBillReport() {
+    const name = document.getElementById('br_name').value;
+    const res = await fetch(`/api/desktop/erp/billing/reports/${name}?limit=100`);
+    const body = await res.json();
+    if (!res.ok || !body.success) return showBillAlert((body.error && body.error.message) || 'Report failed.', true);
+    const items = (body.data && (body.data.items || body.data.rows)) || [];
+    if (!items.length) { document.getElementById('br-tbody').innerHTML = '<tr><td>No rows found.</td></tr>'; return; }
+    const cols = Object.keys(items[0]).filter(k => typeof items[0][k] !== 'object');
+    const rows = items.map(it => cols.map(c => String(it[c] ?? '')));
+    billRep = { cols, rows, title: `Billing Report — ${name.toUpperCase()}` };
+    document.getElementById('br-thead').innerHTML = `<tr>${cols.map(c => `<th style="padding:0.5rem;">${esc(c.toUpperCase())}</th>`).join('')}</tr>`;
+    document.getElementById('br-tbody').innerHTML = rows.map(r => `<tr>${r.map(v => `<td style="padding:0.45rem; border-bottom:1px solid #e2e8f0;">${esc(v)}</td>`).join('')}</tr>`).join('');
+}
+
+function exportInvoices(fmt) {
+    const cols = ['Invoice No', 'Student', 'Net Amount', 'Paid', 'Outstanding', 'Status'];
+    const rows = billCache.invoices.map(i => [i.invoice_no, `${i.student_name} (${i.student_code})`, i.net_amount, i.paid_amount, i.outstanding_amount, i.status]);
+    return fmt === 'xlsx' ? window.ErpDocs.exportTableXLSX('Invoices', cols, rows, 'invoices.xlsx') : window.ErpDocs.exportBrandedTablePDF('Fee Invoices', `Invoices: ${rows.length}`, cols, rows, 'invoices.pdf');
+}
+function exportBillReport(fmt) {
+    if (!billRep.cols.length) return alert('Run report first.');
+    return fmt === 'xlsx' ? window.ErpDocs.exportTableXLSX('BillingReport', billRep.cols, billRep.rows, 'billing_report.xlsx') : window.ErpDocs.exportBrandedTablePDF(billRep.title, 'Billing Report', billRep.cols, billRep.rows, 'billing_report.pdf');
+}
+
+document.addEventListener('DOMContentLoaded', initBilling);
+</script>
+</body>
+</html>

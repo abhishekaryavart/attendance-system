@@ -1,0 +1,1561 @@
+{
+  "counts": {
+    "PASS": 172,
+    "FAIL": 0,
+    "SKIPPED": 1,
+    "PENDING": 5
+  },
+  "telemetry": {
+    "batch_0": {
+      "batch": "core",
+      "url_source": "PROCESS_ENV",
+      "postgres": {
+        "mode": "ONLINE_SSH_TUNNEL",
+        "client_port": 15432,
+        "version": "PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+        "maintenance_db": "erp_test_db",
+        "current_user": "erp_test_user",
+        "server_addr": "127.0.0.1",
+        "server_port": 5432,
+        "rolsuper": false,
+        "rolcreatedb": false,
+        "rolconnlimit": 5
+      },
+      "scratch_db": "erp_test_scratch_9d7",
+      "dropped_cleanly": true,
+      "lifecycle": {
+        "migrations_run1": [
+          {
+            "file": "001_core.sql",
+            "status": "PASS",
+            "ms": 1658.25
+          },
+          {
+            "file": "002_module_control.sql",
+            "status": "PASS",
+            "ms": 1580.55
+          },
+          {
+            "file": "003_files.sql",
+            "status": "PASS",
+            "ms": 1692.43
+          },
+          {
+            "file": "004_academics.sql",
+            "status": "PASS",
+            "ms": 1662.54
+          },
+          {
+            "file": "005_students.sql",
+            "status": "PASS",
+            "ms": 1667.78
+          },
+          {
+            "file": "006_billing.sql",
+            "status": "PASS",
+            "ms": 1736.61
+          },
+          {
+            "file": "007_payments.sql",
+            "status": "PASS",
+            "ms": 1821.76
+          },
+          {
+            "file": "008_exams.sql",
+            "status": "PASS",
+            "ms": 1702.77
+          },
+          {
+            "file": "009_transport.sql",
+            "status": "PASS",
+            "ms": 1645.32
+          },
+          {
+            "file": "010_communication.sql",
+            "status": "PASS",
+            "ms": 1602.76
+          },
+          {
+            "file": "011_reports_views.sql",
+            "status": "PASS",
+            "ms": 1659.09
+          },
+          {
+            "file": "012_attendance_module_control.sql",
+            "status": "PASS",
+            "ms": 1566.09
+          },
+          {
+            "file": "013_platform_authentication.sql",
+            "status": "PASS",
+            "ms": 1584.4
+          },
+          {
+            "file": "014_academic_progression.sql",
+            "status": "PASS",
+            "ms": 1634.7
+          },
+          {
+            "file": "015_student_management_extensions.sql",
+            "status": "PASS",
+            "ms": 1647.49
+          },
+          {
+            "file": "016_comprehensive_student_profile.sql",
+            "status": "PASS",
+            "ms": 1757.04
+          },
+          {
+            "file": "017_billing_and_fee_extensions.sql",
+            "status": "PASS",
+            "ms": 1657.73
+          },
+          {
+            "file": "018_school_settings_and_branding.sql",
+            "status": "PASS",
+            "ms": 1568.93
+          },
+          {
+            "file": "019_payment_and_financial_extensions.sql",
+            "status": "PASS",
+            "ms": 1580.38
+          }
+        ],
+        "seed_run1": {
+          "id_entity_types": 13,
+          "modules": 16,
+          "features": 14
+        },
+        "seed_run2": {
+          "id_entity_types": 13,
+          "modules": 16,
+          "features": 14
+        },
+        "inventory_after_apply": {
+          "table_count": 68,
+          "view_count": 6,
+          "function_count": 31,
+          "index_count": 301,
+          "trigger_count": 99,
+          "float_columns": []
+        },
+        "rollbacks": [
+          {
+            "file": "019_payment_and_financial_extensions_rollback.sql",
+            "status": "PASS",
+            "ms": 1729.78
+          },
+          {
+            "file": "018_school_settings_and_branding_rollback.sql",
+            "status": "PASS",
+            "ms": 1770.1
+          },
+          {
+            "file": "017_billing_and_fee_extensions_rollback.sql",
+            "status": "PASS",
+            "ms": 1611.22
+          },
+          {
+            "file": "016_comprehensive_student_profile_rollback.sql",
+            "status": "PASS",
+            "ms": 1753.16
+          },
+          {
+            "file": "015_student_management_extensions_rollback.sql",
+            "status": "PASS",
+            "ms": 1597.29
+          },
+          {
+            "file": "014_academic_progression_rollback.sql",
+            "status": "PASS",
+            "ms": 2417.56
+          },
+          {
+            "file": "013_platform_authentication_rollback.sql",
+            "status": "PASS",
+            "ms": 1725.57
+          },
+          {
+            "file": "012_attendance_module_control_rollback.sql",
+            "status": "PASS",
+            "ms": 1571.17
+          },
+          {
+            "file": "011_reports_views_rollback.sql",
+            "status": "PASS",
+            "ms": 1619.98
+          },
+          {
+            "file": "010_communication_rollback.sql",
+            "status": "PASS",
+            "ms": 1591.13
+          },
+          {
+            "file": "009_transport_rollback.sql",
+            "status": "PASS",
+            "ms": 1563.97
+          },
+          {
+            "file": "008_exams_rollback.sql",
+            "status": "PASS",
+            "ms": 1703.42
+          },
+          {
+            "file": "007_payments_rollback.sql",
+            "status": "PASS",
+            "ms": 1603.87
+          },
+          {
+            "file": "006_billing_rollback.sql",
+            "status": "PASS",
+            "ms": 2375.27
+          },
+          {
+            "file": "005_students_rollback.sql",
+            "status": "PASS",
+            "ms": 1655.89
+          },
+          {
+            "file": "004_academics_rollback.sql",
+            "status": "PASS",
+            "ms": 1699.99
+          },
+          {
+            "file": "003_files_rollback.sql",
+            "status": "PASS",
+            "ms": 1670.97
+          },
+          {
+            "file": "002_module_control_rollback.sql",
+            "status": "PASS",
+            "ms": 1730.63
+          },
+          {
+            "file": "001_core_rollback.sql",
+            "status": "PASS",
+            "ms": 2441.87
+          }
+        ],
+        "inventory_after_rollback": {
+          "table_count": 0,
+          "view_count": 0,
+          "function_count": 0,
+          "index_count": 0,
+          "trigger_count": 0,
+          "remaining_tables": [],
+          "remaining_views": [],
+          "remaining_functions": []
+        },
+        "migrations_reapply": [
+          {
+            "file": "001_core.sql",
+            "status": "PASS",
+            "ms": 1713.08
+          },
+          {
+            "file": "002_module_control.sql",
+            "status": "PASS",
+            "ms": 1643.13
+          },
+          {
+            "file": "003_files.sql",
+            "status": "PASS",
+            "ms": 1683.75
+          },
+          {
+            "file": "004_academics.sql",
+            "status": "PASS",
+            "ms": 1623.54
+          },
+          {
+            "file": "005_students.sql",
+            "status": "PASS",
+            "ms": 1582.67
+          },
+          {
+            "file": "006_billing.sql",
+            "status": "PASS",
+            "ms": 1704.45
+          },
+          {
+            "file": "007_payments.sql",
+            "status": "PASS",
+            "ms": 1736.74
+          },
+          {
+            "file": "008_exams.sql",
+            "status": "PASS",
+            "ms": 2443.51
+          },
+          {
+            "file": "009_transport.sql",
+            "status": "PASS",
+            "ms": 1604.48
+          },
+          {
+            "file": "010_communication.sql",
+            "status": "PASS",
+            "ms": 1611.84
+          },
+          {
+            "file": "011_reports_views.sql",
+            "status": "PASS",
+            "ms": 1690.33
+          },
+          {
+            "file": "012_attendance_module_control.sql",
+            "status": "PASS",
+            "ms": 1640.84
+          },
+          {
+            "file": "013_platform_authentication.sql",
+            "status": "PASS",
+            "ms": 1609.07
+          },
+          {
+            "file": "014_academic_progression.sql",
+            "status": "PASS",
+            "ms": 1700.28
+          },
+          {
+            "file": "015_student_management_extensions.sql",
+            "status": "PASS",
+            "ms": 1599.47
+          },
+          {
+            "file": "016_comprehensive_student_profile.sql",
+            "status": "PASS",
+            "ms": 1750.71
+          },
+          {
+            "file": "017_billing_and_fee_extensions.sql",
+            "status": "PASS",
+            "ms": 1726.34
+          },
+          {
+            "file": "018_school_settings_and_branding.sql",
+            "status": "PASS",
+            "ms": 1637.9
+          },
+          {
+            "file": "019_payment_and_financial_extensions.sql",
+            "status": "PASS",
+            "ms": 1869.42
+          }
+        ],
+        "seed_reapply": {
+          "id_entity_types": 13,
+          "modules": 16,
+          "features": 14
+        },
+        "inventory_after_reapply": {
+          "table_count": 68,
+          "view_count": 6,
+          "function_count": 31,
+          "index_count": 301,
+          "trigger_count": 99
+        }
+      },
+      "id_counters": {
+        "rollback_test": {
+          "committed_pay_1": "DSVV-1009-PAY-000001",
+          "committed_pay_2_after_rollback": "DSVV-1009-PAY-000002",
+          "independent_cashier_1": "DSVV-1009-C-001"
+        }
+      },
+      "isolation": {},
+      "financial": {
+        "financial_summary": "Verified NUMERIC types, family payment, deferred allocation sum, idempotency, advance, concurrency, and immutability."
+      },
+      "module_control": {
+        "module_control_summary": "All schema-level controls verified; runtime enforcement marked PENDING BACKEND IMPLEMENTATION."
+      }
+    },
+    "batch_1": {
+      "batch": "mig1",
+      "url_source": "PROCESS_ENV",
+      "postgres": {
+        "mode": "ONLINE_SSH_TUNNEL",
+        "client_port": 15432,
+        "version": "PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+        "maintenance_db": "erp_test_db",
+        "current_user": "erp_test_user",
+        "server_addr": "127.0.0.1",
+        "server_port": 5432,
+        "rolsuper": false,
+        "rolcreatedb": false,
+        "rolconnlimit": 5
+      },
+      "scratch_db": "erp_test_scratch_9d7",
+      "dropped_cleanly": true,
+      "migration_012": {
+        "upgrade_scratch_db": "erp_test_20261206_143040_f90405",
+        "upgrade_scratch_dropped": true
+      },
+      "migration_013": {
+        "upgrade_scratch_db": "erp_test_20261206_143139_525b01",
+        "dropped": true
+      },
+      "migration_014": {
+        "upgrade_scratch_db": "erp_test_20261206_143232_b01a0f",
+        "dropped": true
+      },
+      "migration_015": {
+        "upgrade_scratch_db": "erp_test_20261206_143419_bcf72a",
+        "conflict_scratch_db": "erp_test_20261206_143345_f10741",
+        "dropped": [
+          [
+            "erp_test_20261206_143345_f10741",
+            true
+          ],
+          [
+            "erp_test_20261206_143419_bcf72a",
+            true
+          ]
+        ]
+      }
+    },
+    "batch_2": {
+      "batch": "mig2",
+      "url_source": "PROCESS_ENV",
+      "postgres": {
+        "mode": "ONLINE_SSH_TUNNEL",
+        "client_port": 15432,
+        "version": "PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+        "maintenance_db": "erp_test_db",
+        "current_user": "erp_test_user",
+        "server_addr": "127.0.0.1",
+        "server_port": 5432,
+        "rolsuper": false,
+        "rolcreatedb": false,
+        "rolconnlimit": 5
+      },
+      "scratch_db": "erp_test_scratch_9d7",
+      "dropped_cleanly": true,
+      "migration_016": {
+        "conflict_scratch_db": "erp_test_20261206_145455_4e4524",
+        "bad_bg_scratch_db": "erp_test_20261206_145528_6d531b",
+        "upgrade_scratch_db": "erp_test_20261206_145606_756d39",
+        "dropped": [
+          [
+            "erp_test_20261206_145455_4e4524",
+            true
+          ],
+          [
+            "erp_test_20261206_145528_6d531b",
+            true
+          ],
+          [
+            "erp_test_20261206_145606_756d39",
+            true
+          ]
+        ]
+      },
+      "migration_017": {
+        "conflict_scratch_db": "erp_test_20261206_145708_1ade10",
+        "upgrade_scratch_db": "erp_test_20261206_145744_4cc44e",
+        "dropped": [
+          [
+            "erp_test_20261206_145708_1ade10",
+            true
+          ],
+          [
+            "erp_test_20261206_145744_4cc44e",
+            true
+          ]
+        ]
+      },
+      "migration_018": {
+        "upgrade_scratch_db": "erp_test_20261206_145859_66707f",
+        "dropped": [
+          [
+            "erp_test_20261206_145859_66707f",
+            true
+          ]
+        ]
+      },
+      "migration_019": {
+        "upgrade_scratch_dbs": [
+          "erp_test_20261206_150342_eeb265"
+        ],
+        "dropped": [
+          [
+            "erp_test_20261206_150342_eeb265",
+            true
+          ]
+        ],
+        "migration_019_summary": "Executed 55 Migration 019 financial integrity tests."
+      }
+    }
+  },
+  "results": [
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:001_core.sql",
+      "status": "PASS",
+      "detail": "1658.25 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:002_module_control.sql",
+      "status": "PASS",
+      "detail": "1580.55 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:003_files.sql",
+      "status": "PASS",
+      "detail": "1692.43 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:004_academics.sql",
+      "status": "PASS",
+      "detail": "1662.54 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:005_students.sql",
+      "status": "PASS",
+      "detail": "1667.78 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:006_billing.sql",
+      "status": "PASS",
+      "detail": "1736.61 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:007_payments.sql",
+      "status": "PASS",
+      "detail": "1821.76 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:008_exams.sql",
+      "status": "PASS",
+      "detail": "1702.77 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:009_transport.sql",
+      "status": "PASS",
+      "detail": "1645.32 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:010_communication.sql",
+      "status": "PASS",
+      "detail": "1602.76 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:011_reports_views.sql",
+      "status": "PASS",
+      "detail": "1659.09 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:012_attendance_module_control.sql",
+      "status": "PASS",
+      "detail": "1566.09 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:013_platform_authentication.sql",
+      "status": "PASS",
+      "detail": "1584.4 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:014_academic_progression.sql",
+      "status": "PASS",
+      "detail": "1634.7 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:015_student_management_extensions.sql",
+      "status": "PASS",
+      "detail": "1647.49 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:016_comprehensive_student_profile.sql",
+      "status": "PASS",
+      "detail": "1757.04 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:017_billing_and_fee_extensions.sql",
+      "status": "PASS",
+      "detail": "1657.73 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:018_school_settings_and_branding.sql",
+      "status": "PASS",
+      "detail": "1568.93 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "migration_apply:019_payment_and_financial_extensions.sql",
+      "status": "PASS",
+      "detail": "1580.38 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "seed_run_1",
+      "status": "PASS",
+      "detail": "Seeded counts: {'id_entity_types': 13, 'modules': 16, 'features': 14}"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "seed_idempotency_run_2",
+      "status": "PASS",
+      "detail": "Idempotent counts preserved: {'id_entity_types': 13, 'modules': 16, 'features': 14}"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "verify_schema_objects_after_apply",
+      "status": "PASS",
+      "detail": "tables=68, views=6, functions=31, indexes=301, triggers=99"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:019_payment_and_financial_extensions_rollback.sql",
+      "status": "PASS",
+      "detail": "1729.78 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:018_school_settings_and_branding_rollback.sql",
+      "status": "PASS",
+      "detail": "1770.1 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:017_billing_and_fee_extensions_rollback.sql",
+      "status": "PASS",
+      "detail": "1611.22 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:016_comprehensive_student_profile_rollback.sql",
+      "status": "PASS",
+      "detail": "1753.16 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:015_student_management_extensions_rollback.sql",
+      "status": "PASS",
+      "detail": "1597.29 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:014_academic_progression_rollback.sql",
+      "status": "PASS",
+      "detail": "2417.56 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:013_platform_authentication_rollback.sql",
+      "status": "PASS",
+      "detail": "1725.57 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:012_attendance_module_control_rollback.sql",
+      "status": "PASS",
+      "detail": "1571.17 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:011_reports_views_rollback.sql",
+      "status": "PASS",
+      "detail": "1619.98 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:010_communication_rollback.sql",
+      "status": "PASS",
+      "detail": "1591.13 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:009_transport_rollback.sql",
+      "status": "PASS",
+      "detail": "1563.97 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:008_exams_rollback.sql",
+      "status": "PASS",
+      "detail": "1703.42 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:007_payments_rollback.sql",
+      "status": "PASS",
+      "detail": "1603.87 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:006_billing_rollback.sql",
+      "status": "PASS",
+      "detail": "2375.27 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:005_students_rollback.sql",
+      "status": "PASS",
+      "detail": "1655.89 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:004_academics_rollback.sql",
+      "status": "PASS",
+      "detail": "1699.99 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:003_files_rollback.sql",
+      "status": "PASS",
+      "detail": "1670.97 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:002_module_control_rollback.sql",
+      "status": "PASS",
+      "detail": "1730.63 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "rollback:001_core_rollback.sql",
+      "status": "PASS",
+      "detail": "2441.87 ms"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "verify_clean_after_rollback",
+      "status": "PASS",
+      "detail": "All ERP tables, views, functions, and triggers removed cleanly."
+    },
+    {
+      "suite": "lifecycle",
+      "test": "reapply_migrations_001_019",
+      "status": "PASS",
+      "detail": "Reapplied 19 migrations cleanly"
+    },
+    {
+      "suite": "lifecycle",
+      "test": "reapply_seed_and_verify_recreation",
+      "status": "PASS",
+      "detail": "Recreated schema identically: {'table_count': 68, 'view_count': 6, 'function_count': 31, 'index_count': 301, 'trigger_count': 99}"
+    },
+    {
+      "suite": "id_counters",
+      "test": "id_entity_types_configuration_and_examples",
+      "status": "PASS",
+      "detail": "Verified all 12 ID entity types and format patterns"
+    },
+    {
+      "suite": "id_counters",
+      "test": "id_counter_20_parallel_connections",
+      "status": "SKIPPED",
+      "detail": "Deferred under online rolconnlimit=5 (20-connection barrier exceeds VPS 5-connection role limit)"
+    },
+    {
+      "suite": "id_counters",
+      "test": "id_counter_rollback_and_independence",
+      "status": "PASS",
+      "detail": "Committed IDs preserved monotonically (PAY-000001 -> rolled-back 2 -> committed PAY-000002); CASHIER independent (C-001)"
+    },
+    {
+      "suite": "id_counters",
+      "test": "python_id_generator_service",
+      "status": "PENDING",
+      "detail": "PENDING BACKEND IMPLEMENTATION: Python IDGenerator service class will be implemented in erp_backend/ during Step 3."
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_null_school_id_students",
+      "status": "PASS",
+      "detail": "Rejected (NULL school_id in students): 23502"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_null_school_id_fee_invoices",
+      "status": "PASS",
+      "detail": "Rejected (NULL school_id in fee_invoices): 23502"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_null_school_id_erp_audit_logs",
+      "status": "PASS",
+      "detail": "Rejected (NULL school_id in erp_audit_logs): 23502"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_invalid_school_id_fk",
+      "status": "PASS",
+      "detail": "Rejected (Invalid school_id FK): 23503 classes_school_id_fkey"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_cross_school_student_enrollment",
+      "status": "PASS",
+      "detail": "Rejected (Cross-school student in student_enrollments): 23503 fk_enrollments_student"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_cross_school_guardian_link",
+      "status": "PASS",
+      "detail": "Rejected (Cross-school guardian in student_guardians): 23503 fk_sg_guardian"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_cross_school_invoice_student",
+      "status": "PASS",
+      "detail": "Rejected (Cross-school student on fee_invoices): 23503 fk_fi_student"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_cross_school_invoice_item_fee_head",
+      "status": "PASS",
+      "detail": "Rejected (Cross-school fee_head on fee_invoice_items): 23503 fk_fii_head"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_cross_school_payment_allocation",
+      "status": "PASS",
+      "detail": "Rejected (Cross-school student/invoice on payment_allocations): P0001 ALLOCATION_INVOICE_NOT_FOUND"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_cross_school_academic_class_subjects",
+      "status": "PASS",
+      "detail": "Rejected (Cross-school subject in class_subjects): 23503 fk_cs_subject"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_cross_school_section_teacher",
+      "status": "PASS",
+      "detail": "Rejected (Cross-school class_teacher_id in sections): 23503 fk_sections_class_teacher"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_cross_school_transport_assignment",
+      "status": "PASS",
+      "detail": "Rejected (Cross-school route/stop in student_transport_assignments): 23503 fk_sta_route"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_cross_school_admit_card",
+      "status": "PASS",
+      "detail": "Rejected (Cross-school exam in admit_cards): 23503 fk_ac_exam"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_cross_school_communication_delivery",
+      "status": "PASS",
+      "detail": "Rejected (Cross-school message_id in communication_deliveries): 23503 fk_cd_message"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_duplicate_school_code",
+      "status": "PASS",
+      "detail": "Rejected (Duplicate school_registry.school_code): 23505 school_registry_school_code_key"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_duplicate_student_code",
+      "status": "PASS",
+      "detail": "Rejected (Duplicate students.student_code): 23505 students_student_code_key"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_duplicate_class_code_same_school",
+      "status": "PASS",
+      "detail": "Rejected (Duplicate classes(school_id, class_code)): 23505 uq_classes_school_code"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "reject_overlapping_live_subscription_same_school",
+      "status": "PASS",
+      "detail": "Rejected (Second live (TRIAL/ACTIVE/GRACE) subscription in same ERP scope on same school): 23505 uq_school_active_subscription_scope"
+    },
+    {
+      "suite": "multi_school_isolation",
+      "test": "report_views_preserve_school_separation",
+      "status": "PASS",
+      "detail": "v_student_directory(A=1,B=1), v_student_fee_summary(A=1,B=1), v_daily_collection_summary(A=1,B=1), v_class_fee_dues(A=1,B=1), v_exam_student_results(A=1,B=0), v_transport_route_occupancy(A=1,B=1)"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "all_financial_columns_numeric",
+      "status": "PASS",
+      "detail": "All 43 monetary/marks columns use NUMERIC"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "opening_balance_single_invoice_full_payment",
+      "status": "PASS",
+      "detail": "Opening balance + single invoice + full payment + allocation + receipt + ledger committed"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "partial_and_family_payment_3_students_consolidated_receipt",
+      "status": "PASS",
+      "detail": "Partial payment + 3-sibling family payment (3 allocations) + 1 consolidated receipt committed"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "one_consolidated_receipt_per_payment_enforced",
+      "status": "PASS",
+      "detail": "Rejected duplicate receipt per payment: uq_receipts_one_per_payment"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "reject_invalid_allocation_sum_at_commit",
+      "status": "PASS",
+      "detail": "Deferred trigger rejected mismatched allocation sum at COMMIT: Payment 6d487526-c8ae-4f64-bb0a-aa8b36035662 allocation sum mismatch: sum(allocations)=700.00, declared_allocated=1000.00, advance=0.00, total=1000.00"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "reject_duplicate_payment_idempotency_key",
+      "status": "PASS",
+      "detail": "Rejected duplicate payment idempotency_key: uq_payments_school_idemp"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "advance_payment_credit_and_future_invoice_adjustment",
+      "status": "PASS",
+      "detail": "Advance credit (500.00) and future invoice advance application (500.00) recorded in ledger and invoice"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "prevent_duplicate_advance_utilization_business_guard",
+      "status": "PENDING",
+      "detail": "PENDING BACKEND IMPLEMENTATION: Preventing double-spend of available advance credit across multiple invoices requires transactional backend advance-balance service."
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "discount_and_late_fine_constraints",
+      "status": "PASS",
+      "detail": "Rejected percentage discount >100% (chk_discount_pct) and negative late_fee_per_day"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "refund_and_fee_adjustment_records",
+      "status": "PASS",
+      "detail": "Refund and fee_adjustment records validated and committed"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "refund_cap_against_payment_total",
+      "status": "PENDING",
+      "detail": "PENDING BACKEND IMPLEMENTATION: Validating cumulative refunds <= payment.total_amount and adjusting invoice paid_amount on refund/reversal requires backend service."
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "concurrent_payments_and_overpayment_prevention",
+      "status": "PASS",
+      "detail": "Concurrent workers outcome=['COMMITTED', 'BLOCKED_BY_BALANCE_CHECK']; DB chk_invoice_paid_cap strictly blocks overpayment"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "reject_invalid_negative_and_zero_amounts",
+      "status": "PASS",
+      "detail": "All 5 invalid negative/zero financial inserts rejected by CHECK constraints"
+    },
+    {
+      "suite": "financial_integrity",
+      "test": "ledger_and_payment_allocation_immutability",
+      "status": "PASS",
+      "detail": "Blocked UPDATE and DELETE on both student_fee_ledger and payment_allocations via erp_prevent_ledger_mutation()"
+    },
+    {
+      "suite": "module_and_feature_control",
+      "test": "module_and_feature_catalogs_and_school_activation",
+      "status": "PASS",
+      "detail": "Verified catalogs (modules=16, features=14) and per-school module/feature activation"
+    },
+    {
+      "suite": "module_and_feature_control",
+      "test": "subscription_validity_and_grace_period",
+      "status": "PASS",
+      "detail": "Subscription validity and grace_ends_at >= ends_at constraint verified"
+    },
+    {
+      "suite": "module_and_feature_control",
+      "test": "admit_card_eligibility_rules_and_audit_logs",
+      "status": "PASS",
+      "detail": "eligibility_rules, admit_cards override linkage, erp_audit_logs, and platform_audit_logs verified"
+    },
+    {
+      "suite": "module_and_feature_control",
+      "test": "test_school_identification_flag",
+      "status": "PASS",
+      "detail": "school_registry.is_test supports distinguishing ES*-1002..1008 test schools from production schools"
+    },
+    {
+      "suite": "module_and_feature_control",
+      "test": "api_permission_and_module_gate_enforcement",
+      "status": "PENDING",
+      "detail": "PENDING BACKEND IMPLEMENTATION: Backend JWT RBAC, module/feature middleware, subscription grace enforcement, and admit-card fee-gate logic belong to erp_backend/ (Step 3)."
+    },
+    {
+      "suite": "module_and_feature_control",
+      "test": "legacy_registry_sync_is_test_mapping",
+      "status": "PENDING",
+      "detail": "PENDING BACKEND IMPLEMENTATION: Read-only legacy registry synchronization mapping ES*-1002..1008 to is_test=TRUE belongs to Step 3."
+    },
+    {
+      "suite": "migration_012",
+      "test": "fresh_012_catalog_and_scope_mapping",
+      "status": "PASS",
+      "detail": "Verified STAFF_ATTENDANCE module, 6 attendance features, deprecated QR/FACE flags, and DB-backed scopes"
+    },
+    {
+      "suite": "migration_012",
+      "test": "upgrade_011_to_012_entitlement_preservation",
+      "status": "PASS",
+      "detail": "Upgrade 011->012 preserved QR/Face entitlements, detected conflict, kept deprecated rows inactive, and preserved subscriptions"
+    },
+    {
+      "suite": "migration_012",
+      "test": "rollback_012_compatible_data",
+      "status": "PASS",
+      "detail": "Compatible rollback 012 restored uq_school_active_subscription and reapplied cleanly"
+    },
+    {
+      "suite": "migration_012",
+      "test": "independent_scopes_concurrency_and_safe_rollback_block",
+      "status": "PASS",
+      "detail": "Concurrent scope uniqueness enforced; rollback 012 safely blocked when multi-scope live subscriptions exist"
+    },
+    {
+      "suite": "migration_013",
+      "test": "upgrade_012_to_013_preservation",
+      "status": "PASS",
+      "detail": "Upgrade 012->013 preserved existing users, registries, subscriptions, and attendance entitlements"
+    },
+    {
+      "suite": "migration_013",
+      "test": "verify_013_constraints_and_monotonic_tv",
+      "status": "PASS",
+      "detail": "Case-normalized username, monotonic token_version triggers, and idempotent revocation verified"
+    },
+    {
+      "suite": "migration_013",
+      "test": "verify_rollback_013_clean",
+      "status": "PASS",
+      "detail": "Rollback 013 cleanly removed new objects while preserving pre-existing erp_users"
+    },
+    {
+      "suite": "migration_014",
+      "test": "fresh_install_014_schema_objects",
+      "status": "PASS",
+      "detail": "classes progression columns & class_teacher_assignments verified on fresh 001..014 install"
+    },
+    {
+      "suite": "migration_014",
+      "test": "upgrade_013_to_014_and_preservation",
+      "status": "PASS",
+      "detail": "013->014 upgrade preserved all classes/sections/enrollments, backfilled unambiguous single-session only, kept ambiguous intact"
+    },
+    {
+      "suite": "migration_014",
+      "test": "progression_constraints_and_cycles",
+      "status": "PASS",
+      "detail": "self-ref, cross-school, inactive target, terminal+next, cycle & referenced deactivation rejected at DB level"
+    },
+    {
+      "suite": "migration_014",
+      "test": "concurrent_cycle_prevention",
+      "status": "PASS",
+      "detail": "2 concurrent opposite progression edges serialized via advisory lock: strictly 1 succeeded, 1 rejected"
+    },
+    {
+      "suite": "migration_014",
+      "test": "historical_teacher_db_guards",
+      "status": "PASS",
+      "detail": "replacement history preserved; upcoming configured; overlap & closed-session mutations rejected"
+    },
+    {
+      "suite": "migration_014",
+      "test": "rollback_guard_and_clean_reapply",
+      "status": "PASS",
+      "detail": "destructive rollback safely refused when populated; clean post-cleanup rollback + reapply verified"
+    },
+    {
+      "suite": "migration_015",
+      "test": "fresh_install_015_schema_objects",
+      "status": "PASS",
+      "detail": "fresh 001..015 columns verified on students, student_guardians, student_enrollments & student_import_batches"
+    },
+    {
+      "suite": "migration_015",
+      "test": "conflict_detection_before_015_constraints",
+      "status": "PASS",
+      "detail": "Migration 015 safely aborted on pre-existing duplicate roll_no without renumbering"
+    },
+    {
+      "suite": "migration_015",
+      "test": "upgrade_014_to_015_and_preservation",
+      "status": "PASS",
+      "detail": "014->015 upgrade preserved existing students (NULL admission_no), guardians & closed enrollment"
+    },
+    {
+      "suite": "migration_015",
+      "test": "admission_no_immutability_and_concurrent_app_guard",
+      "status": "PASS",
+      "detail": "admission_no immutability & concurrent duplicate admission_application_id protection verified"
+    },
+    {
+      "suite": "migration_015",
+      "test": "guardian_history_and_concurrent_roll_uniqueness",
+      "status": "PASS",
+      "detail": "guardian unlink/relink history preserved & concurrent roll_no race strictly enforced"
+    },
+    {
+      "suite": "migration_015",
+      "test": "option_a_closed_session_and_lineage",
+      "status": "PASS",
+      "detail": "Option A closed-session guard, placement immutability & destination lineage verified"
+    },
+    {
+      "suite": "migration_015",
+      "test": "rollback_015_guard_and_reapply",
+      "status": "PASS",
+      "detail": "destructive rollback safely blocked when populated; clean post-reconciliation rollback + reapply verified"
+    },
+    {
+      "suite": "migration_016",
+      "test": "fresh_install_016_schema_objects",
+      "status": "PASS",
+      "detail": "fresh 001..016 columns, student_medical_profiles & CI roll indexes verified"
+    },
+    {
+      "suite": "migration_016",
+      "test": "conflict_detection_ci_roll_duplicates",
+      "status": "PASS",
+      "detail": "Migration 016 aborted cleanly on case-insensitive duplicate roll_no without renumbering"
+    },
+    {
+      "suite": "migration_016",
+      "test": "conflict_detection_invalid_blood_group",
+      "status": "PASS",
+      "detail": "Migration 016 aborted safely on invalid blood_group without modifying or inventing values"
+    },
+    {
+      "suite": "migration_016",
+      "test": "upgrade_015_to_016_and_address_preservation",
+      "status": "PASS",
+      "detail": "015->016 upgrade normalized BG safely, seeded current_address_line1, preserved permanent=NULL & defaults"
+    },
+    {
+      "suite": "migration_016",
+      "test": "ci_roll_uniqueness_and_concurrency",
+      "status": "PASS",
+      "detail": "case-insensitive roll uniqueness enforced for both sectioned and unsectioned enrollments"
+    },
+    {
+      "suite": "migration_016",
+      "test": "medical_guardian_files_and_rollback_guard",
+      "status": "PASS",
+      "detail": "student_medical_profiles, GUARDIAN photo constraint, guarded rollback & reapply verified"
+    },
+    {
+      "suite": "migration_017",
+      "test": "fresh_install_017_schema_objects",
+      "status": "PASS",
+      "detail": "Fresh 001..017 billing tables and partial unique indexes verified"
+    },
+    {
+      "suite": "migration_017",
+      "test": "pre_migration_conflict_abort",
+      "status": "PASS",
+      "detail": "Migration 017 aborted safely on conflict without mutating/deleting rows"
+    },
+    {
+      "suite": "migration_017",
+      "test": "upgrade_016_to_017_and_backfill",
+      "status": "PASS",
+      "detail": "016->017 upgrade backfilled unambiguous sets without inventing dates, preserved ambiguous sets & existing invoices"
+    },
+    {
+      "suite": "migration_017",
+      "test": "periods_assignments_late_fee_constraints",
+      "status": "PASS",
+      "detail": "Periods, coexisting schedules, assignment overlap & late fee window checks enforced"
+    },
+    {
+      "suite": "migration_017",
+      "test": "concurrent_obligation_one_time_and_void_guard",
+      "status": "PASS",
+      "detail": "Concurrent duplicate obligation, cross-year ONE_TIME block, VOID reissue & paid-invoice protection verified"
+    },
+    {
+      "suite": "migration_017",
+      "test": "guarded_rollback_017_and_reapply",
+      "status": "PASS",
+      "detail": "Guarded 017 rollback blocked when populated, ran under explicit override, and reapplied cleanly"
+    },
+    {
+      "suite": "migration_018",
+      "test": "fresh_install_018_schema_objects",
+      "status": "PASS",
+      "detail": "Fresh 001..018 schema columns, constraints, and school_branding_settings verified"
+    },
+    {
+      "suite": "migration_018",
+      "test": "school_registry_constraints_and_ownership",
+      "status": "PASS",
+      "detail": "UDISE+ 11-digit leading zeros, immutable school_code & erp_overridden_fields allowlist verified"
+    },
+    {
+      "suite": "migration_018",
+      "test": "branding_assets_and_invoice_snapshot_immutability",
+      "status": "PASS",
+      "detail": "School branding asset category triggers, image dimensions & issued invoice snapshot immutability verified"
+    },
+    {
+      "suite": "migration_018",
+      "test": "upgrade_017_to_018_and_guarded_rollback",
+      "status": "PASS",
+      "detail": "Upgrade 017 -> 018, guarded rollback block, override cleanup & clean reapply verified"
+    },
+    {
+      "suite": "migration_019",
+      "test": "A1_full_and_partial_payment",
+      "status": "PASS",
+      "detail": "Full (PAID) and partial (PARTIAL/NEFT) payments committed and verified"
+    },
+    {
+      "suite": "migration_019",
+      "test": "A2_multiple_invoice_allocations",
+      "status": "PASS",
+      "detail": "Single RTGS payment allocated cleanly across two invoices (200 + 500 = 700)"
+    },
+    {
+      "suite": "migration_019",
+      "test": "A3_multiple_siblings_in_one_payment",
+      "status": "PASS",
+      "detail": "Multi-sibling family IMPS payment split across sib1 and sib2"
+    },
+    {
+      "suite": "migration_019",
+      "test": "A4_cross_school_allocation_rejection",
+      "status": "PASS",
+      "detail": "Cross-school payment allocation rejected"
+    },
+    {
+      "suite": "migration_019",
+      "test": "A5_student_invoice_ownership_mismatch_rejection",
+      "status": "PASS",
+      "detail": "Rejected student/invoice ownership mismatch via ALLOCATION_STUDENT_MISMATCH"
+    },
+    {
+      "suite": "migration_019",
+      "test": "A6_draft_or_void_invoice_allocation_rejection",
+      "status": "PASS",
+      "detail": "Rejected allocations to both DRAFT and VOID invoices via ALLOCATION_INVALID_INVOICE_STATUS"
+    },
+    {
+      "suite": "migration_019",
+      "test": "A7_deferred_allocation_sum_at_commit",
+      "status": "PASS",
+      "detail": "Deferred constraint trigger allows mid-tx build and rejects mismatched sum at COMMIT"
+    },
+    {
+      "suite": "migration_019",
+      "test": "A8_payment_idempotency_and_duplicate_protection",
+      "status": "PASS",
+      "detail": "Payment idempotency key and payment_no uniqueness enforced per school"
+    },
+    {
+      "suite": "migration_019",
+      "test": "A9_new_online_gateway_payment_rejection",
+      "status": "PASS",
+      "detail": "New ONLINE_GATEWAY INSERT and mode UPDATE blocked by trg_reject_new_online_gateway"
+    },
+    {
+      "suite": "migration_019",
+      "test": "B1_valid_student_advance_credit_creation",
+      "status": "PASS",
+      "detail": "Created advance credit (1000.00) and applied 200.00 against sib1 invoice"
+    },
+    {
+      "suite": "migration_019",
+      "test": "B2_invalid_source_payment_ownership_rejection",
+      "status": "PASS",
+      "detail": "Invalid source payment ownership (wrong student, zero-advance, cross-school) rejected"
+    },
+    {
+      "suite": "migration_019",
+      "test": "B3_advance_application_other_student_invoice_rejection",
+      "status": "PASS",
+      "detail": "Cross-student advance credit and invoice application rejected"
+    },
+    {
+      "suite": "migration_019",
+      "test": "B4_cross_school_advance_application_rejection",
+      "status": "PASS",
+      "detail": "Cross-school advance credit applications rejected"
+    },
+    {
+      "suite": "migration_019",
+      "test": "B5_cumulative_advance_overutilization_rejection",
+      "status": "PASS",
+      "detail": "Cumulative advance overutilization blocked by triggers and balance cap check"
+    },
+    {
+      "suite": "migration_019",
+      "test": "B6_advance_application_sum_vs_utilized_amount_consistency",
+      "status": "PASS",
+      "detail": "Deferred consistency between advance_credit_applications sum and utilized_amount enforced"
+    },
+    {
+      "suite": "migration_019",
+      "test": "B7_concurrent_advance_double_spending_prevention",
+      "status": "PASS",
+      "detail": "Concurrent double-spend serialized cleanly: ['COMMITTED', 'REJECTED:ADVANCE_CREDIT_INSUFFICIENT_BALANCE: requested 400.00 exceeds available balance 100.00 (from counters).']"
+    },
+    {
+      "suite": "migration_019",
+      "test": "B8_immutable_advance_application_history",
+      "status": "PASS",
+      "detail": "advance_credit_applications UPDATE and DELETE blocked by trg_advance_credit_applications_immutable"
+    },
+    {
+      "suite": "migration_019",
+      "test": "B9_source_payment_identity_immutability",
+      "status": "PASS",
+      "detail": "student_advance_credits source_payment_id, student_id, and original_amount are immutable"
+    },
+    {
+      "suite": "migration_019",
+      "test": "C1_one_receipt_per_payment",
+      "status": "PASS",
+      "detail": "uq_receipts_one_per_payment enforces one receipt per payment"
+    },
+    {
+      "suite": "migration_019",
+      "test": "C2_valid_immutable_payment_snapshot",
+      "status": "PASS",
+      "detail": "payment_snapshot required on INSERT and immutable on UPDATE"
+    },
+    {
+      "suite": "migration_019",
+      "test": "C3_receipt_amount_and_payment_identity_immutability",
+      "status": "PASS",
+      "detail": "Receipt amount, payment_id, receipt_no, and school_id are immutable"
+    },
+    {
+      "suite": "migration_019",
+      "test": "C4_branding_snapshot_immutability",
+      "status": "PASS",
+      "detail": "Non-empty branding_snapshot is immutable"
+    },
+    {
+      "suite": "migration_019",
+      "test": "C5_historical_empty_snapshot_modification_rejection",
+      "status": "PASS",
+      "detail": "Historical empty branding_snapshot modification rejected"
+    },
+    {
+      "suite": "migration_019",
+      "test": "C6_receipt_deletion_rejection",
+      "status": "PASS",
+      "detail": "Rejected (DELETE receipt): RECEIPT_DELETE_PROHIBITED: Receipt M19-A-RCP-000001 cannot be deleted; void it instead."
+    },
+    {
+      "suite": "migration_019",
+      "test": "C7_cross_school_receipt_rejection",
+      "status": "PASS",
+      "detail": "Rejected (cross-school receipt): insert or update on table \"receipts\" violates foreign key constraint \"fk_receipts_payment\""
+    },
+    {
+      "suite": "migration_019",
+      "test": "D1_valid_partial_refund",
+      "status": "PASS",
+      "detail": "Partial NEFT refund (250.00 / 1000.00) REQUESTED -> APPROVED -> PROCESSED"
+    },
+    {
+      "suite": "migration_019",
+      "test": "D2_cumulative_refund_exceeding_payment_rejection",
+      "status": "PASS",
+      "detail": "Rejected (cumulative refund exceeding payment total): REFUND_EXCEEDS_PAYMENT: cumulative active refunds 250.00 + 751.00 exceed payment total 1000.00."
+    },
+    {
+      "suite": "migration_019",
+      "test": "D3_refund_exceeding_invoice_allocation_rejection",
+      "status": "PASS",
+      "detail": "Invoice allocation cap and ownership mismatch enforced on refunds"
+    },
+    {
+      "suite": "migration_019",
+      "test": "D4_advance_only_refund_ownership_and_available_balance_validation",
+      "status": "PASS",
+      "detail": "Advance-only refund student ownership and available balance validated"
+    },
+    {
+      "suite": "migration_019",
+      "test": "D5_concurrent_excessive_refund_rejection",
+      "status": "PASS",
+      "detail": "Concurrent excessive refund blocked via payments FOR UPDATE lock: ['REJECTED:REFUND_EXCEEDS_PAYMENT: cumulative active refunds 600.00 + 600.00 exceed payment total 1000.00.', 'COMMITTED']"
+    },
+    {
+      "suite": "migration_019",
+      "test": "D6_refund_identity_and_amount_immutability",
+      "status": "PASS",
+      "detail": "Refund payment_id, student_id, amount, and invoice_id immutability enforced"
+    },
+    {
+      "suite": "migration_019",
+      "test": "D7_invalid_refund_status_transition_rejection",
+      "status": "PASS",
+      "detail": "Invalid refund status transitions and terminal-state mutations rejected"
+    },
+    {
+      "suite": "migration_019",
+      "test": "D8_duplicate_refund_idempotency_rejection",
+      "status": "PASS",
+      "detail": "Rejected (duplicate refund idempotency_key): duplicate key value violates unique constraint \"uq_refunds_school_idemp\""
+    },
+    {
+      "suite": "migration_019",
+      "test": "D9_refund_reversal_overlap_prevention",
+      "status": "PASS",
+      "detail": "Refund and reversal overlap blocked in all directions"
+    },
+    {
+      "suite": "migration_019",
+      "test": "D10_original_payment_allocation_and_ledger_preservation",
+      "status": "PASS",
+      "detail": "Original payment_allocations (1000.00) and student_fee_ledger rows preserved cleanly"
+    },
+    {
+      "suite": "migration_019",
+      "test": "E1_pending_cheque_blocks_confirmed_records",
+      "status": "PASS",
+      "detail": "PENDING cheque commits with 0 child rows and rejects allocations, receipt, and advance credit"
+    },
+    {
+      "suite": "migration_019",
+      "test": "E2_failed_cheque_blocks_confirmed_records",
+      "status": "PASS",
+      "detail": "FAILED payment rejects payment_allocations, receipts, and student_advance_credits"
+    },
+    {
+      "suite": "migration_019",
+      "test": "E3_valid_cleared_cheque_allocation",
+      "status": "PASS",
+      "detail": "PENDING cheque cleared to COMPLETED with allocation and receipt committed"
+    },
+    {
+      "suite": "migration_019",
+      "test": "E4_pre_clearance_bounce_no_confirmed_records",
+      "status": "PASS",
+      "detail": "Pre-clearance BOUNCED cheque commits with 0 child rows and blocks allocations/receipt/advance"
+    },
+    {
+      "suite": "migration_019",
+      "test": "E5_post_clearance_bounce_preserves_historical_records",
+      "status": "PASS",
+      "detail": "Post-clearance BOUNCED transition preserves existing allocations and receipt"
+    },
+    {
+      "suite": "migration_019",
+      "test": "E6_invalid_payment_status_transition_rejection",
+      "status": "PASS",
+      "detail": "Invalid payment status transitions rejected"
+    },
+    {
+      "suite": "migration_019",
+      "test": "E7_duplicate_clearance_and_bounce_idempotency",
+      "status": "PASS",
+      "detail": "Duplicate clearance_idempotency_key and bounce_idempotency_key rejected per school"
+    },
+    {
+      "suite": "migration_019",
+      "test": "F1_valid_physical_cash_reconciliation",
+      "status": "PASS",
+      "detail": "Valid physical cash closing (expected=3200, actual=3190, diff=-10) committed with informational non-cash snapshot"
+    },
+    {
+      "suite": "migration_019",
+      "test": "F2_unknown_opening_cash_not_zero",
+      "status": "PASS",
+      "detail": "Unknown opening cash preserves NULL expected/difference and rejects fabricated zero assumptions"
+    },
+    {
+      "suite": "migration_019",
+      "test": "F3_incorrect_expected_cash_or_difference_rejection",
+      "status": "PASS",
+      "detail": "Incorrect expected_closing_cash and difference_amount rejected by CHECK constraints"
+    },
+    {
+      "suite": "migration_019",
+      "test": "F4_duplicate_cashier_date_closing_rejection",
+      "status": "PASS",
+      "detail": "Duplicate cashier/date closing and idempotency_key rejected"
+    },
+    {
+      "suite": "migration_019",
+      "test": "F5_direct_approved_insertion_rejection",
+      "status": "PASS",
+      "detail": "Direct APPROVED closing insertion rejected"
+    },
+    {
+      "suite": "migration_019",
+      "test": "F6_valid_submitted_to_approved_transition",
+      "status": "PASS",
+      "detail": "SUBMITTED -> APPROVED requires approved_by/approved_at and commits cleanly"
+    },
+    {
+      "suite": "migration_019",
+      "test": "F7_approved_closing_immutability",
+      "status": "PASS",
+      "detail": "APPROVED closing UPDATE and any closing DELETE blocked"
+    },
+    {
+      "suite": "migration_019",
+      "test": "F8_cross_school_closing_rejection",
+      "status": "PASS",
+      "detail": "Cross-school closing rejected"
+    },
+    {
+      "suite": "migration_019",
+      "test": "G1_unconditional_rollback_refusal_on_populated_db",
+      "status": "PASS",
+      "detail": "Unconditional rollback refusal verified on populated Migration 019 DB with override='YES'"
+    },
+    {
+      "suite": "migration_019",
+      "test": "G2_fresh_migration_execution",
+      "status": "PASS",
+      "detail": "All 4 Migration 019 tables and CASHIER_CLOSING entity type verified"
+    },
+    {
+      "suite": "migration_019",
+      "test": "G3_clean_rollback_and_reapply",
+      "status": "PASS",
+      "detail": "Clean rollback (restoring 007 objects) and Migration 019 reapply succeeded"
+    },
+    {
+      "suite": "migration_019",
+      "test": "G4_existing_financial_records_preserved_during_upgrade",
+      "status": "PASS",
+      "detail": "Pre-019 payments (incl. legacy ONLINE_GATEWAY) and receipts preserved across 018->019->rollback->019"
+    },
+    {
+      "suite": "migration_019",
+      "test": "G5_unconditional_rollback_refusal_with_protected_history",
+      "status": "PASS",
+      "detail": "Unconditional rollback refused on upgraded DB with non-executed payment_preview_batches + override=YES"
+    }
+  ]
+}

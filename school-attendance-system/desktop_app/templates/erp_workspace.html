@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ERP Workspace — IndicPro Desktop Portal</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</head>
+<body>
+    <div class="app-container">
+        {% include '_sidebar.html' %}
+
+        <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title" style="color: #1e3a8a;">IndicPro ERP Workspace</h1>
+                    <p class="page-subtitle" style="color: #64748b;">Authenticated school-scoped ERP session summary and authorized modules</p>
+                </div>
+                {% if is_cashier %}
+                <button type="button" class="btn btn-secondary" onclick="logoutAllCashierSessions()" style="font-size: 0.85rem;">Invalidate All My Cashier Sessions</button>
+                {% endif %}
+            </div>
+
+            {% if not erp_subscription_valid %}
+            <div style="background: #fef9c3; border: 1px solid #facc15; color: #854d0e; padding: 1rem 1.25rem; border-radius: 10px; margin-bottom: 1.5rem; font-weight: 600;">
+                School ERP subscription is currently unavailable ({{ erp_subscription.get('blocked_reason') or erp_subscription.get('effective_status') or 'NOT_ACTIVE' }}). Contact your School or Platform Administrator.
+            </div>
+            {% elif erp_grace_read_only %}
+            <div style="background: #eff6ff; border: 1px solid #93c5fd; color: #1e40af; padding: 1rem 1.25rem; border-radius: 10px; margin-bottom: 1.5rem; font-weight: 600;">
+                ERP subscription is in GRACE (READ_ONLY) mode. Read and report operations remain accessible while write actions are paused.
+            </div>
+            {% endif %}
+
+            <div class="stats-grid" style="margin-bottom: 1.5rem;">
+                <div class="stat-card" style="border-top: 4px solid #1e3a8a;">
+                    <span class="stat-title">Signed-In Identity</span>
+                    <span class="stat-value" style="font-size: 1.25rem;">{{ erp_identity.get('full_name') or user.get('full_name') or 'Authorized User' }}</span>
+                    <span style="font-size: 0.82rem; color: #64748b;">Code: {{ erp_identity.get('user_code') or user.get('username') or '—' }}</span>
+                </div>
+                <div class="stat-card" style="border-top: 4px solid #2563eb;">
+                    <span class="stat-title">Role &amp; Channel</span>
+                    <span class="stat-value" style="font-size: 1.25rem; color: #2563eb;">{{ current_role }}</span>
+                    <span style="font-size: 0.82rem; color: #64748b;">Channel: STANDARD (Desktop)</span>
+                </div>
+                <div class="stat-card" style="border-top: 4px solid #10b981;">
+                    <span class="stat-title">School Code</span>
+                    <span class="stat-value" style="font-size: 1.25rem;">{{ erp_identity.get('school_code') or 'School Scoped' }}</span>
+                    <span style="font-size: 0.82rem; color: #64748b;">ERP Plan: {{ erp_subscription.get('plan_name') or erp_subscription.get('effective_status') or '—' }}</span>
+                </div>
+                <div class="stat-card" style="border-top: 4px solid #eab308;">
+                    <span class="stat-title">Backend Schema Readiness</span>
+                    <span class="stat-value" style="font-size: 1.25rem;">{{ 'Ready' if readiness.get('ready') else 'Offline / Staged' }}</span>
+                    <span style="font-size: 0.82rem; color: #64748b;">Applied Migrations: {{ readiness.get('applied_migrations', 0) }}</span>
+                </div>
+            </div>
+
+            <div class="stat-card" style="background: #ffffff;">
+                <h2 style="font-size: 1.1rem; font-weight: 700; color: #1e3a8a; margin-bottom: 0.75rem;">Authorized ERP Modules</h2>
+                {% if show_erp_school_nav and (can_erp_settings or can_mobile_devices or erp_active_nav_items or erp_pending_nav_items) %}
+                <p style="font-size: 0.9rem; color: #64748b; margin-bottom: 1rem;">Modules shown below match your role permissions and active school module entitlements.</p>
+                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem;">
+                    {% for item in erp_active_nav_items %}
+                    <a href="{{ item.href }}" style="text-decoration: none; color: inherit; border: 1px solid #cbd5e1; border-radius: 10px; padding: 1rem; background: #f8fafc;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+                            <strong style="color: #0f172a;">{{ item.label }}</strong>
+                            <span class="badge" style="background: {{ '#eff6ff' if item.read_only else '#dcfce7' }}; color: {{ '#1d4ed8' if item.read_only else '#166534' }};">{{ 'Read-Only' if item.read_only else 'Active' }}</span>
+                        </div>
+                        <div style="font-size: 0.84rem; color: #64748b;">{{ item.title }}</div>
+                    </a>
+                    {% endfor %}
+                    {% if can_erp_settings %}
+                    <a href="/erp/settings" style="text-decoration: none; color: inherit; border: 1px solid #cbd5e1; border-radius: 10px; padding: 1rem; background: #f8fafc;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+                            <strong style="color: #0f172a;">ERP Profile &amp; Branding</strong>
+                            <span class="badge" style="background: #dcfce7; color: #166534;">Active</span>
+                        </div>
+                        <div style="font-size: 0.84rem; color: #64748b;">School profile, UDISE, branding preferences, logo, signatories, and cashier accounts.</div>
+                    </a>
+                    {% endif %}
+                    {% if can_mobile_devices %}
+                    <a href="/erp/mobile-devices" style="text-decoration: none; color: inherit; border: 1px solid #cbd5e1; border-radius: 10px; padding: 1rem; background: #f8fafc;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+                            <strong style="color: #0f172a;">Mobile Device Approval</strong>
+                            <span class="badge" style="background: {{ '#dcfce7' if readiness.get('migration_021_applied') else '#e2e8f0' }}; color: {{ '#166534' if readiness.get('migration_021_applied') else '#475569' }};">{{ 'Active' if readiness.get('migration_021_applied') else 'Migration 021 Staged' }}</span>
+                        </div>
+                        <div style="font-size: 0.84rem; color: #64748b;">Approve or revoke teacher mobile attendance devices.</div>
+                    </a>
+                    {% endif %}
+                    {% for item in erp_pending_nav_items %}
+                    <a href="{{ item.href }}" style="text-decoration: none; color: inherit; border: 1px solid #cbd5e1; border-radius: 10px; padding: 1rem; background: #ffffff;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+                            <strong style="color: #0f172a;">{{ item.label }}</strong>
+                            <span class="badge" style="background: #fef9c3; color: #854d0e;">Pending {{ item.target_step }}</span>
+                        </div>
+                        <div style="font-size: 0.84rem; color: #64748b;">{{ item.title }}{% if item.read_only %} — Desktop Read-Only{% endif %}</div>
+                    </a>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p style="color: #64748b; font-size: 0.9rem;">No ERP modules are currently enabled for your role and school subscription.</p>
+                {% endif %}
+            </div>
+        </main>
+    </div>
+
+    <script>
+        async function logoutAllCashierSessions() {
+            if (!confirm('Invalidate all active Cashier sessions for your account and sign out?')) return;
+            try {
+                await fetch('/api/desktop/erp/auth/logout-all', { method: 'POST' });
+            } catch (e) {}
+            window.location.href = '/login';
+        }
+    </script>
+</body>
+</html>

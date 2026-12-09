@@ -74,6 +74,8 @@ class Teacher {
   }
 
   bool get isRoleTeacher => role.toUpperCase() == 'TEACHER';
+  bool get isRoleTeacherAdmin => role.toUpperCase() == 'TEACHER_ADMIN';
+  bool get isMobileErpSupportedRole => isRoleTeacher || isRoleTeacherAdmin;
   bool get isAccountActive => status.toLowerCase() == 'active';
   bool get isSchoolActive => schoolStatus?.toUpperCase() == 'ACTIVE';
 }

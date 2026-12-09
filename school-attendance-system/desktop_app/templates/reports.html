@@ -247,11 +247,13 @@
                 <li><a href="/reports" class="nav-link active">Attendance Reports</a></li>
                 <li><a href="/settings" class="nav-link">System Settings</a></li>
                 <li><a href="/change-password" class="nav-link">Change Password</a></li>
-                {% elif user and user.role == 'QR_OPERATOR' %}
-                <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
+                {% elif user and (user.role in ['QR_OPERATOR', 'QR_STAFF']) %}
+                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/face" class="nav-link">Face Attendance</a></li>
                 {% else %}
                 <li><a href="/" class="nav-link">Dashboard</a></li>
                 <li><a href="/qr" class="nav-link">QR Code Display</a></li>
+                <li><a href="/face" class="nav-link">Face Attendance</a></li>
                 <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
                 <li><a href="/reports" class="nav-link active">Attendance Reports</a></li>
                 <li><a href="/settings" class="nav-link">School Settings</a></li>
@@ -301,6 +303,14 @@
                         <option value="LATE_IN">Late In</option>
                         <option value="EARLY_OUT">Early Out</option>
                         <option value="MISSING_OUT">Missing Out</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <label>Method Filter</label>
+                    <select id="method_filter">
+                        <option value="ALL">All Methods</option>
+                        <option value="QR">QR Code</option>
+                        <option value="FACE">Face Biometric</option>
                     </select>
                 </div>
                 <div style="display: flex; gap: 0.5rem; margin-left: auto;">
@@ -353,6 +363,7 @@
                             <th>Date (DD/MM/YY)</th>
                             <th>Teacher Code</th>
                             <th>Name</th>
+                            <th>Method</th>
                             <th>IN Details</th>
                             <th>OUT Details</th>
                             <th>Remarks</th>
@@ -360,7 +371,7 @@
                     </thead>
                     <tbody id="report-tbody">
                         <tr>
-                            <td colspan="7" style="text-align: center; padding: 2rem;">Please run a search query.</td>
+                            <td colspan="8" style="text-align: center; padding: 2rem;">Please run a search query.</td>
                         </tr>
                     </tbody>
                 </table>
@@ -382,9 +393,16 @@
         let pieChartInstance = null;
         let barChartInstance = null;
 
+        function getLocalDateStr(dateObj) {
+            const d = dateObj || new Date();
+            const year = d.getFullYear();
+            const month = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+
         document.addEventListener('DOMContentLoaded', () => {
-            const today = new Date();
-            const todayStr = today.toISOString().split('T')[0];
+            const todayStr = getLocalDateStr();
             document.getElementById('start_date').value = todayStr;
             document.getElementById('end_date').value = todayStr;
             fetchReport();
@@ -416,7 +434,8 @@
         function resetFilters() {
             document.getElementById('teacher_search').value = '';
             document.getElementById('status_filter').value = 'ALL';
-            const todayStr = new Date().toISOString().split('T')[0];
+            if (document.getElementById('method_filter')) document.getElementById('method_filter').value = 'ALL';
+            const todayStr = getLocalDateStr();
             document.getElementById('start_date').value = todayStr;
             document.getElementById('end_date').value = todayStr;
             fetchReport();
@@ -429,7 +448,7 @@
 
             if (!startDate || !endDate) return alert("Select start and end dates.");
 
-            tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 2rem;">Loading Data...</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 2rem;">Loading Data...</td></tr>`;
 
             try {
                 const url = `/api/desktop/reports?start_date=${startDate}&end_date=${endDate}`;
@@ -454,6 +473,7 @@
         function applyLocalFilters() {
             const sName = document.getElementById('teacher_search').value.toLowerCase();
             const sStat = document.getElementById('status_filter').value;
+            const sMethod = document.getElementById('method_filter') ? document.getElementById('method_filter').value : 'ALL';
 
             filteredRecords = allRecords.filter(r => {
                 let textMatch = true;
@@ -478,7 +498,14 @@
                         statMatch = (r.out_status === 'MISSING_OUT');
                     }
                 }
-                return textMatch && statMatch;
+
+                let methodMatch = true;
+                if (sMethod !== 'ALL') {
+                    const m = (r.method || r.attendance_method || 'QR').toUpperCase();
+                    methodMatch = (m === sMethod);
+                }
+
+                return textMatch && statMatch && methodMatch;
             });
 
             currentPage = 1;
@@ -518,7 +545,7 @@
         function renderTable() {
             const tbody = document.getElementById('report-tbody');
             if (filteredRecords.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #64748b; padding: 2rem;">No matching records found.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: #64748b; padding: 2rem;">No matching records found.</td></tr>`;
                 document.getElementById('page-info').textContent = "Showing 0-0 of 0";
                 document.getElementById('btn-prev').disabled = true;
                 document.getElementById('btn-next').disabled = true;
@@ -534,6 +561,10 @@
                 const inBadge = getBadgeClass(r.in_status);
                 const outBadge = getBadgeClass(r.out_status);
                 const reasonStr = r.reason ? `<br><small style="color:#64748b">${r.reason}</small>` : '';
+                const methVal = (r.method || r.attendance_method || 'QR').toUpperCase();
+                const methBadge = methVal === 'FACE'
+                    ? '<span class="badge" style="background:#e0e7ff; color:#4338ca; font-weight:600;">FACE</span>'
+                    : '<span class="badge" style="background:#f1f5f9; color:#475569; font-weight:600;">QR</span>';
 
                 return `
                     <tr>
@@ -541,6 +572,7 @@
                         <td>${formatDateDDMMYY(r.attendance_date)}</td>
                         <td><strong>${r.teacher_code || '—'}</strong></td>
                         <td>${r.teacher_name || '—'}</td>
+                        <td>${methBadge}</td>
                         <td>
                             ${formatTimeHM(r.in_time)} <br>
                             <span class="badge ${inBadge}">${r.in_status || '—'}</span>
@@ -678,6 +710,7 @@
                             'Date': formatDateDDMMYY(r.attendance_date),
                             'Teacher ID': r.teacher_code || '',
                             'Teacher Name': r.teacher_name || '',
+                            'Method': (r.method || r.attendance_method || 'QR').toUpperCase(),
                             'IN Time': formatTimeHM(r.in_time) || '',
                             'IN Status': r.in_status || '',
                             'OUT Time': formatTimeHM(r.out_time) || '',
@@ -693,7 +726,7 @@
                     window.XLSX.utils.book_append_sheet(workbook, worksheet, "Attendance Report");
 
                     const startDateStr = document.getElementById('start_date').value;
-                    const dateStr = startDateStr || new Date().toISOString().split('T')[0];
+                    const dateStr = startDateStr || getLocalDateStr();
 
                     await safeDownloadXLSX(workbook, "IndicPro_Attendance_Report_" + dateStr + ".xlsx");
                 } catch (e) {
@@ -739,6 +772,7 @@
                             formatDateDDMMYY(r.attendance_date),
                             r.teacher_code || '-',
                             r.teacher_name || '-',
+                            (r.method || r.attendance_method || 'QR').toUpperCase(),
                             formatTimeHM(r.in_time) || '-',
                             r.in_status || '-',
                             formatTimeHM(r.out_time) || '-',
@@ -760,7 +794,7 @@
 
                     doc.autoTable({
                         startY: 200,
-                        head: [['S.No', 'Date', 'Teacher ID', 'Name', 'IN', 'IN Stat', 'OUT', 'OUT Stat', 'Final', 'SP Reason', 'By']],
+                        head: [['S.No', 'Date', 'Teacher ID', 'Name', 'Method', 'IN', 'IN Stat', 'OUT', 'OUT Stat', 'Final', 'SP Reason', 'By']],
                         body: bodyData,
                         theme: 'grid',
                         headStyles: { fillColor: [41, 128, 185], textColor: 255, fontSize: 8 },
@@ -855,7 +889,7 @@
                         doc.putTotalPages('TOTAL_PAGES');
                     }
 
-                    const dlDateStr = document.getElementById('start_date').value || new Date().toISOString().split('T')[0];
+                    const dlDateStr = document.getElementById('start_date').value || getLocalDateStr();
                     await safeDownloadPDF(doc, "IndicPro_Attendance_Report_" + dlDateStr + ".pdf");
                 } catch (e) {
                     console.error(e);

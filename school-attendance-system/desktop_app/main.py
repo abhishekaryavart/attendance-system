@@ -52,6 +52,18 @@ _ensure_project_root_on_path()
 
 # Now safe to import from the desktop_app package in all execution contexts
 from desktop_app.config import DesktopConfig  # noqa: E402
+from desktop_app.erp_client import build_erp_navigation_context, erp_client  # noqa: E402
+from desktop_app.face.config import FaceConfig  # noqa: E402
+from desktop_app.face.engine import FaceEngine, format_enrollment_feedback  # noqa: E402
+from desktop_app.face.liveness import LivenessSession  # noqa: E402
+from desktop_app.face.memory_cache import FaceMemoryCache  # noqa: E402
+
+import re
+
+_UNSUPPORTED_CASHIER_LOGIN_RE = re.compile(
+    r"(?:^[A-Za-z0-9_-]+-(?:TM|ACC|LIB)-\d+$|^transport_manager|^accountant|^librarian)",
+    re.IGNORECASE,
+)
 
 
 bundle_dir = get_bundle_dir()
@@ -63,17 +75,57 @@ app = Flask(
     static_folder='static'
 )
 app.secret_key = DesktopConfig.SECRET_KEY
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Strict',
+    SESSION_COOKIE_SECURE=False,  # Running on local loopback http://127.0.0.1:5050
+)
 API_BASE_URL = DesktopConfig.API_BASE_URL
+
+
+def check_local_origin():
+    """Security guard for /api/desktop/face/* endpoints:
+    Restricts requests to loopback interface and validates Origin/Referer."""
+    remote_ip = request.remote_addr
+    if remote_ip not in ('127.0.0.1', '::1', 'localhost'):
+        return False
+
+    origin = request.headers.get('Origin')
+    referer = request.headers.get('Referer')
+    allowed_hosts = ('127.0.0.1', 'localhost')
+
+    def is_allowed_url(url_val):
+        if not url_val:
+            return True  # Local WebView2 requests may omit Origin/Referer on same-origin POST
+        from urllib.parse import urlparse
+        try:
+            parsed = urlparse(url_val)
+            return parsed.hostname in allowed_hosts and parsed.port in (5050, None)
+        except Exception:
+            return False
+
+    return is_allowed_url(origin) and is_allowed_url(referer)
 
 
 @app.context_processor
 def inject_role_flags():
-    """Expose server-validated role flags to every desktop template."""
-    return {"is_super_admin": str(session.get('role', '')).upper() == 'SUPER_ADMIN'}
+    """Expose server-validated role and ERP entitlement flags to every desktop template."""
+    ctx = build_erp_navigation_context()
+    ctx["active_path"] = request.path
+    return ctx
+
 
 
 def check_auth(allowed_roles=None):
     if 'admin_jwt' not in session:
+        if session.get('auth_source') == 'ERP_CASHIER' and session.get('erp_jwt'):
+            return abort(403)
+        if (
+            session.get('auth_source') == 'ERP_PLATFORM'
+            and session.get('erp_platform_jwt')
+            and str(session.get('role', '')).upper() == 'SUPER_ADMIN'
+        ):
+            return redirect(url_for('desktop_erp.platform_console'))
         return redirect(url_for('login'))
 
     role = str(session.get('role', '')).upper()
@@ -94,9 +146,13 @@ def login():
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '').strip()
 
+        legacy_base_url, url_err = erp_client.resolve_legacy_base_url()
+        if url_err:
+            return render_template('login.html', error=url_err['error']['message'])
+
         try:
             resp = requests.post(
-                f"{API_BASE_URL}/api/admin/login",
+                f"{legacy_base_url}/api/admin/login",
                 json={"username": username, "password": password},
                 timeout=30
             )
@@ -105,19 +161,62 @@ def login():
             if resp.status_code == 200 and data.get('token'):
                 user_info = data.get('user', {})
                 role = str(user_info.get('role', 'TEACHER_ADMIN')).upper()
+                school_id = user_info.get('school_id')
 
+                session.clear()
                 session['admin_jwt'] = data['token']
                 session['admin_user'] = user_info
                 session['role'] = role
-                session['school_id'] = user_info.get('school_id')
+                session['school_id'] = None if role == 'SUPER_ADMIN' else school_id
 
-                # Dynamic role-based routing upon successful authentication
+                # Dynamic role-based routing & ERP session establishment
                 if role == 'SUPER_ADMIN':
+                    # Platform Super Admin authentication stays strictly isolated from school exchange
+                    erp_client.login_platform_super_admin(
+                        username=username,
+                        password=password,
+                        preserve_legacy_super_admin=True,
+                    )
                     return redirect(url_for('schools_management'))
                 elif role in ('QR_OPERATOR', 'QR_STAFF'):
                     return redirect(url_for('qr_display'))
                 else:
+                    if school_id:
+                        ex_res = erp_client.exchange_legacy_token(
+                            legacy_token=data['token'],
+                            expected_role=role,
+                            expected_school_id=str(school_id),
+                        )
+                        if ex_res['ok']:
+                            erp_client.fetch_effective_access(force=True)
+                            erp_client.fetch_readiness(force=True)
+                    if role == 'TEACHER':
+                        return redirect(url_for('desktop_erp.erp_workspace'))
                     return redirect(url_for('dashboard'))
+            elif resp.status_code == 401:
+                # Never route unsupported ERP roles (e.g. TRANSPORT_MANAGER) through cashier login
+                if _UNSUPPORTED_CASHIER_LOGIN_RE.match(username):
+                    return render_template(
+                        'login.html',
+                        error='Unsupported ERP account role: only authorized school admin, teacher, or cashier accounts may sign in.',
+                    )
+
+                cashier_res = erp_client.login_cashier(username=username, password=password)
+                if cashier_res['ok']:
+                    return redirect(url_for('desktop_erp.erp_workspace'))
+                if cashier_res['status_code'] == 403 and (cashier_res.get('error') or {}).get('code') == 'UNSUPPORTED_CASHIER_ROLE':
+                    return render_template('login.html', error=cashier_res['error']['message'])
+
+                plat_res = erp_client.login_platform_super_admin(
+                    username=username,
+                    password=password,
+                    preserve_legacy_super_admin=False,
+                )
+                if plat_res['ok']:
+                    return redirect(url_for('desktop_erp.platform_console'))
+
+                error_msg = data.get('message') or data.get('error') or 'Invalid login credentials.'
+                return render_template('login.html', error=error_msg)
             else:
                 error_code = data.get('error', '')
                 if error_code == 'school_inactive' or 'inactive' in str(data.get('message', '')).lower():
@@ -128,7 +227,10 @@ def login():
         except Exception as e:
             return render_template('login.html', error=f"Backend connection error: {str(e)}")
 
-    return render_template('login.html')
+    expired_notice = None
+    if request.args.get('expired') == '1':
+        expired_notice = 'Your ERP session expired. Please sign in again.'
+    return render_template('login.html', error=expired_notice)
 
 
 @app.route('/register-school', methods=['GET', 'POST'])
@@ -177,10 +279,17 @@ def school_username_preview_proxy():
         return jsonify({"error": "backend_unavailable", "message": str(e)}), 503
 
 
-@app.route('/logout')
+@app.route('/logout', methods=['GET', 'POST'])
 def logout():
+    erp_client.logout_erp_sessions()
+    school_id = session.get('school_id')
+    if school_id:
+        FaceMemoryCache.clear(school_id)
     session.clear()
-    return redirect(url_for('login'))
+    resp = make_response(redirect(url_for('login')))
+    resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
+
 
 
 @app.route('/')
@@ -193,20 +302,42 @@ def dashboard():
     stats = {"total_teachers": 0, "present_count": 0, "late_count": 0, "absent_count": 0}
     recent_records = []
     error_msg = None
+    erp_dashboard = None
+    erp_dashboard_error = None
 
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from concurrent.futures import ThreadPoolExecutor
     from datetime import datetime
     today_val = datetime.now().strftime("%Y-%m-%d")
+    legacy_base = DesktopConfig.LEGACY_API_BASE_URL
 
     def fetch_summary():
-        return requests.get(f"{API_BASE_URL}/api/admin/attendance/summary", headers=headers, timeout=20)
+        return requests.get(f"{legacy_base}/api/admin/attendance/summary", headers=headers, timeout=20)
 
     def fetch_daily():
-        return requests.get(f"{API_BASE_URL}/api/reports/daily?date={today_val}", headers=headers, timeout=20)
+        return requests.get(f"{legacy_base}/api/reports/daily?date={today_val}", headers=headers, timeout=20)
+
+    role = str(session.get('role', '')).upper()
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         f_summary = executor.submit(fetch_summary)
         f_daily   = executor.submit(fetch_daily)
+
+        # Concurrently query ERP school dashboard on the Flask request thread (preserving session context)
+        if role == 'TEACHER_ADMIN' and session.get('school_id'):
+            if session.get('erp_jwt') or session.get('admin_jwt'):
+                erp_client.fetch_effective_access()
+                nav_ctx = build_erp_navigation_context()
+                if nav_ctx.get('has_school_erp_session') and nav_ctx.get('erp_subscription_valid'):
+                    dash_res = erp_client.request("GET", "/api/erp/school/dashboard", scope="school")
+                    if dash_res["ok"] and isinstance(dash_res.get("data"), dict):
+                        erp_dashboard = dash_res["data"]
+                    else:
+                        erp_dashboard_error = dash_res.get("error") or {
+                            "code": "ERP_DASHBOARD_ERROR",
+                            "message": "Unable to load ERP school dashboard.",
+                        }
+                elif session.get('erp_last_error'):
+                    erp_dashboard_error = session.get('erp_last_error')
 
         try:
             r = f_summary.result()
@@ -224,13 +355,19 @@ def dashboard():
         except Exception as e:
             print(f"[Dashboard] daily report fetch error: {e}")
 
-    return render_template(
-        'dashboard.html',
-        user=session.get('admin_user'),
-        stats=stats,
-        recent_records=recent_records,
-        inactive_error=error_msg
+    resp = make_response(
+        render_template(
+            'dashboard.html',
+            user=session.get('admin_user'),
+            stats=stats,
+            recent_records=recent_records,
+            inactive_error=error_msg,
+            erp_dashboard=erp_dashboard,
+            erp_dashboard_error=erp_dashboard_error,
+        )
     )
+    resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
 
 
 
@@ -592,8 +729,412 @@ def generate_qr_proxy():
         return jsonify({"error": f"Failed to connect to API: {str(e)}"}), 503
 
 
+# ── FACE ATTENDANCE & BIOMETRIC ROUTES ───────────────────────────────────────
+
+_liveness_sessions = {}
+
+@app.route('/face')
+def face_kiosk():
+    """Face Attendance Kiosk Terminal (Teacher Admin and QR Operator/Staff only)."""
+    auth_redirect = check_auth(allowed_roles=['TEACHER_ADMIN', 'QR_OPERATOR', 'QR_STAFF'])
+    if auth_redirect:
+        return auth_redirect
+
+    school_id = session.get('school_id')
+    token = session.get('admin_jwt')
+
+    # Load biometrics into process RAM when /face is opened (not on login)
+    count, err = FaceMemoryCache.load_embeddings(school_id, token, API_BASE_URL)
+    cache_status = FaceMemoryCache.get_status(school_id)
+
+    return render_template(
+        'face.html',
+        user=session.get('admin_user'),
+        cache_status=cache_status,
+        cooldown_seconds=FaceConfig.KIOSK_COOLDOWN_SECONDS
+    )
+
+
+@app.route('/api/desktop/face/refresh-cache', methods=['POST'])
+def refresh_face_cache():
+    """Manual sync button to re-fetch embeddings into process RAM."""
+    if not check_local_origin():
+        return jsonify({"error": "forbidden", "message": "Loopback origin required"}), 403
+
+    auth_err = check_auth(allowed_roles=['TEACHER_ADMIN', 'QR_OPERATOR', 'QR_STAFF'])
+    if auth_err:
+        return jsonify({"error": "unauthorized"}), 401
+
+    school_id = session.get('school_id')
+    token = session.get('admin_jwt')
+    count, err = FaceMemoryCache.load_embeddings(school_id, token, API_BASE_URL)
+    status = FaceMemoryCache.get_status(school_id)
+    return jsonify({
+        "success": count > 0,
+        "count": count,
+        "error": err,
+        "status": status
+    })
+
+
+@app.route('/api/desktop/face/process-frame', methods=['POST'])
+def process_face_frame():
+    """
+    In-memory frame processing for kiosk attendance matching and liveness verification.
+    Guarantees zero disk writes and loopback origin validation.
+    """
+    if not check_local_origin():
+        return jsonify({"error": "forbidden", "message": "Loopback origin required"}), 403
+
+    if 'admin_jwt' not in session:
+        return jsonify({"error": "unauthorized"}), 401
+
+    role = str(session.get('role', '')).upper()
+    if role not in ('TEACHER_ADMIN', 'ADMIN', 'QR_OPERATOR', 'QR_STAFF'):
+        return jsonify({"error": "forbidden"}), 403
+
+    data = request.get_json(silent=True) or {}
+    frame_b64 = data.get('frame')
+    client_sess_id = data.get('session_id', 'default_kiosk')
+    reset_liv = data.get('reset_liveness', False)
+
+    engine = FaceEngine.get_instance()
+
+    # 1. Base64 & Frame Size Validation
+    frame, err = engine.decode_frame(frame_b64)
+    if err:
+        return jsonify({"status": "error", "message": err}), 400
+
+    # 2. Single Face Enforcement (Exactly 1 face)
+    face, det_status, det_msg = engine.detect_single_face(frame)
+    if det_status != 'ok':
+        return jsonify({"status": det_status, "message": det_msg})
+
+    # 3. Blur Check (evaluated on face ROI to ignore plain blank backgrounds)
+    is_sharp, blur_var = engine.check_blur(frame, face=face)
+    if not is_sharp:
+        return jsonify({
+            "status": "blurry",
+            "message": "Image blurry. Please hold still facing the camera."
+        })
+
+    # 4. Extract 128-dim normalized embedding in RAM
+    landmarks = face[4:14]
+    embedding = engine.extract_embedding(frame, face)
+
+    # 5. Local Memory Match
+    school_id = session.get('school_id')
+    match_result = FaceMemoryCache.match(school_id, embedding)
+
+    # 6. Liveness Evaluation with Candidate Identity Lock
+    if reset_liv or client_sess_id not in _liveness_sessions:
+        _liveness_sessions[client_sess_id] = LivenessSession(target_direction='LEFT')
+
+    liv_session = _liveness_sessions[client_sess_id]
+    candidate_id = match_result.get('teacher_id') if match_result.get('status') == 'matched' else None
+    liv_result = liv_session.evaluate_frame(landmarks, embedding, candidate_id)
+
+    response_payload = {
+        "status": match_result.get("status"),
+        "message": match_result.get("message"),
+        "score": match_result.get("score"),
+        "teacher_id": match_result.get("teacher_id"),
+        "teacher_code": match_result.get("teacher_code"),
+        "name": match_result.get("name"),
+        "landmarks": landmarks.tolist(),
+        "liveness": liv_result
+    }
+    return jsonify(response_payload)
+
+
+@app.route('/api/desktop/face/attendance', methods=['POST'])
+def record_face_attendance():
+    """Forwards verified local face attendance match to remote backend API."""
+    if not check_local_origin():
+        return jsonify({"error": "forbidden", "message": "Loopback origin required"}), 403
+
+    if 'admin_jwt' not in session:
+        return jsonify({"error": "unauthorized"}), 401
+
+    data = request.get_json(silent=True) or {}
+    teacher_id = data.get('teacher_id')
+    mode = data.get('mode', 'IN').upper()
+    score = data.get('score', 0.0)
+    liveness = data.get('liveness', True)
+
+    if not teacher_id:
+        return jsonify({"error": "invalid_request", "message": "teacher_id is required"}), 400
+
+    headers = {
+        "Authorization": f"Bearer {session['admin_jwt']}",
+        "Content-Type": "application/json"
+    }
+    school_id = session.get('school_id')
+    payload = {
+        "teacher_id": teacher_id,
+        "school_id": school_id,
+        "mode": mode,
+        "score": score,
+        "liveness": liveness
+    }
+
+    print(f"[FACE_ATTENDANCE] Submitting to {API_BASE_URL}/api/attendance/face: {payload}")
+    try:
+        r = requests.post(
+            f"{API_BASE_URL}/api/attendance/face",
+            json=payload,
+            headers=headers,
+            timeout=15
+        )
+        print(f"[FACE_ATTENDANCE] Backend response HTTP {r.status_code}: {r.text}")
+        try:
+            resp_body = r.json()
+        except Exception:
+            resp_body = {"status": r.status_code, "text": r.text}
+        return jsonify(resp_body), r.status_code
+    except Exception as e:
+        print(f"[FACE_ATTENDANCE] Backend connection error: {e}")
+        return jsonify({"error": "backend_unavailable", "message": str(e)}), 503
+
+
+@app.route('/api/desktop/face/check-frame', methods=['POST'])
+def check_enroll_frame():
+    """Lightweight single-frame quality check for progressive enrollment."""
+    if not check_local_origin():
+        return jsonify({"error": "forbidden", "message": "Loopback origin required"}), 403
+
+    if 'admin_jwt' not in session:
+        return jsonify({"error": "unauthorized"}), 401
+
+    role = str(session.get('role', '')).upper()
+    if role not in ('TEACHER_ADMIN', 'ADMIN'):
+        return jsonify({"error": "forbidden"}), 403
+
+    data = request.get_json(silent=True) or {}
+    frame_b64 = data.get('frame')
+    frame_num = data.get('frame_num', 0)
+
+    engine = FaceEngine.get_instance()
+    frame, err = engine.decode_frame(frame_b64)
+    if err or frame is None:
+        return jsonify({"valid": False, "status": "invalid", "message": err or "Decode failed"})
+
+    face, det_status, det_msg = engine.detect_single_face(frame)
+    is_sharp, blur_var = engine.check_blur(frame, face=face)
+
+    face_w = int(face[2]) if face is not None else 0
+    face_h = int(face[3]) if face is not None else 0
+
+    if FaceConfig.DEBUG_METRICS:
+        status_label = 'PASS' if (is_sharp and det_status == 'ok') else ('BLURRY' if not is_sharp else det_status.upper())
+        print(f"[FACE_METRICS] Frame #{frame_num}: blur={blur_var:.1f} (thresh={FaceConfig.BLUR_THRESHOLD:.0f}), "
+              f"face={'found' if face is not None else 'none'} ({face_w}x{face_h}px, min={FaceConfig.MIN_FACE_WIDTH}px), "
+              f"result={status_label}")
+
+    if not is_sharp:
+        return jsonify({
+            "valid": False,
+            "status": "blurry",
+            "blur_score": round(blur_var, 1),
+            "face_width": face_w,
+            "face_height": face_h,
+            "message": f"Image blurry (score: {blur_var:.1f}, min: {FaceConfig.BLUR_THRESHOLD:.0f}). Please hold still."
+        })
+
+    if det_status != 'ok':
+        return jsonify({
+            "valid": False,
+            "status": det_status,
+            "blur_score": round(blur_var, 1),
+            "face_width": face_w,
+            "face_height": face_h,
+            "message": det_msg
+        })
+
+    return jsonify({
+        "valid": True,
+        "status": "ok",
+        "blur_score": round(blur_var, 1),
+        "face_width": face_w,
+        "face_height": face_h,
+        "message": "Quality frame passed"
+    })
+
+
+@app.route('/api/desktop/face/enroll', methods=['POST'])
+def enroll_teacher_face():
+    """Processes candidate frames, averages & normalizes embedding, calls backend /api/face/enroll."""
+    if not check_local_origin():
+        return jsonify({"error": "forbidden", "message": "Loopback origin required"}), 403
+
+    if 'admin_jwt' not in session:
+        return jsonify({"error": "unauthorized"}), 401
+
+    role = str(session.get('role', '')).upper()
+    if role not in ('TEACHER_ADMIN', 'ADMIN'):
+        return jsonify({"error": "forbidden", "message": "Only TEACHER_ADMIN can enroll face data"}), 403
+
+    data = request.get_json(silent=True) or {}
+    teacher_id = data.get('teacher_id')
+    consent = data.get('consent', False)
+    frames_b64 = data.get('frames', [])
+
+    if not teacher_id:
+        return jsonify({"error": "invalid_request", "message": "teacher_id is required"}), 400
+
+    if not consent:
+        return jsonify({
+            "error": "consent_required",
+            "message": "Explicit consent is legally required to enroll biometric templates"
+        }), 400
+
+    total_frames = len(frames_b64)
+    if total_frames < FaceConfig.MIN_ENROLL_FRAMES:
+        return jsonify({
+            "error": "insufficient_frames",
+            "message": f"At least {FaceConfig.MIN_ENROLL_FRAMES} frames are required for enrollment (received {total_frames})"
+        }), 400
+
+    engine = FaceEngine.get_instance()
+    extracted_vectors = []
+    frame_metrics = []
+    rejection_counts = {
+        "blurry": 0,
+        "face_too_small": 0,
+        "no_face": 0,
+        "multiple_faces": 0,
+        "similarity_low": 0,
+        "invalid": 0
+    }
+
+    for idx, f_b64 in enumerate(frames_b64):
+        frame, err = engine.decode_frame(f_b64)
+        if err or frame is None:
+            rejection_counts["invalid"] += 1
+            frame_metrics.append({"index": idx + 1, "status": "invalid", "error": err or "Decode error"})
+            continue
+
+        face, det_status, det_msg = engine.detect_single_face(frame)
+        is_sharp, blur_var = engine.check_blur(frame, face=face)
+        fw = int(face[2]) if face is not None else 0
+        fh = int(face[3]) if face is not None else 0
+
+        metric_entry = {
+            "index": idx + 1,
+            "blur_score": round(blur_var, 1),
+            "face_width": fw,
+            "face_height": fh,
+            "status": "passed"
+        }
+
+        if not is_sharp:
+            rejection_counts["blurry"] += 1
+            metric_entry["status"] = "blurry"
+            frame_metrics.append(metric_entry)
+            if FaceConfig.DEBUG_METRICS:
+                print(f"[FACE_METRICS] Enroll Frame #{idx+1}: blur={blur_var:.1f} < {FaceConfig.BLUR_THRESHOLD:.0f} (BLURRY)")
+            continue
+
+        if det_status != 'ok':
+            rejection_counts[det_status] = rejection_counts.get(det_status, 0) + 1
+            metric_entry["status"] = det_status
+            frame_metrics.append(metric_entry)
+            if FaceConfig.DEBUG_METRICS:
+                print(f"[FACE_METRICS] Enroll Frame #{idx+1}: face_status={det_status} ({fw}x{fh}px)")
+            continue
+
+        emb = engine.extract_embedding(frame, face)
+        extracted_vectors.append(emb)
+        frame_metrics.append(metric_entry)
+        if FaceConfig.DEBUG_METRICS:
+            print(f"[FACE_METRICS] Enroll Frame #{idx+1}: PASSED (blur={blur_var:.1f}, size={fw}x{fh}px)")
+
+    # Vector similarity check & mean calculation
+    mean_vector, proc_err, sim_details = engine.process_enrollment_vectors(extracted_vectors)
+    if sim_details and sim_details.get("rejected_similarity_count", 0) > 0:
+        rejection_counts["similarity_low"] += sim_details["rejected_similarity_count"]
+
+    passed_count = len(sim_details.get("valid_indices", [])) if (sim_details and sim_details.get("valid_indices")) else len(extracted_vectors)
+
+    if proc_err or mean_vector is None or passed_count < FaceConfig.MIN_ENROLL_FRAMES:
+        feedback_msg, guidance_str = format_enrollment_feedback(
+            total=total_frames,
+            counts=rejection_counts,
+            valid_count=passed_count,
+            min_needed=FaceConfig.MIN_ENROLL_FRAMES
+        )
+        return jsonify({
+            "error": "quality_check_failed",
+            "message": feedback_msg,
+            "rejection_counts": rejection_counts,
+            "total_frames": total_frames,
+            "passed_frames": passed_count,
+            "guidance": guidance_str,
+            "frame_metrics": frame_metrics
+        }), 400
+
+    headers = {
+        "Authorization": f"Bearer {session['admin_jwt']}",
+        "Content-Type": "application/json"
+    }
+    backend_payload = {
+        "teacher_id": teacher_id,
+        "embedding": mean_vector,
+        "consent": True
+    }
+
+    try:
+        r = requests.post(
+            f"{API_BASE_URL}/api/face/enroll",
+            json=backend_payload,
+            headers=headers,
+            timeout=15
+        )
+        if r.status_code in (200, 201):
+            school_id = session.get('school_id')
+            token = session.get('admin_jwt')
+            FaceMemoryCache.load_embeddings(school_id, token, API_BASE_URL)
+            return jsonify({
+                "success": True,
+                "message": "Face biometric template enrolled successfully",
+                "passed_frames": passed_count,
+                "total_frames": total_frames,
+                "frame_metrics": frame_metrics
+            })
+        else:
+            return jsonify(r.json()), r.status_code
+    except Exception as e:
+        return jsonify({"error": "backend_unavailable", "message": str(e)}), 503
+
+
+@app.route('/api/desktop/face/delete/<teacher_id>', methods=['DELETE', 'POST'])
+def delete_teacher_face(teacher_id):
+    """Deletes face biometric template from backend and purges from process RAM."""
+    if not check_local_origin():
+        return jsonify({"error": "forbidden", "message": "Loopback origin required"}), 403
+
+    if 'admin_jwt' not in session:
+        return jsonify({"error": "unauthorized"}), 401
+
+    role = str(session.get('role', '')).upper()
+    if role not in ('TEACHER_ADMIN', 'ADMIN'):
+        return jsonify({"error": "forbidden", "message": "Only TEACHER_ADMIN can delete face data"}), 403
+
+    headers = {"Authorization": f"Bearer {session['admin_jwt']}"}
+    try:
+        r = requests.delete(f"{API_BASE_URL}/api/face/{teacher_id}", headers=headers, timeout=12)
+        # Immediate RAM cache refresh
+        school_id = session.get('school_id')
+        token = session.get('admin_jwt')
+        FaceMemoryCache.load_embeddings(school_id, token, API_BASE_URL)
+        return jsonify({"success": True, "message": "Face biometric template removed successfully"}), r.status_code
+    except Exception as e:
+        return jsonify({"error": "backend_unavailable", "message": str(e)}), 503
+
+
 @app.route('/teachers')
 def teachers():
+
     auth_redirect = check_auth(allowed_roles=['SUPER_ADMIN', 'TEACHER_ADMIN'])
     if auth_redirect:
         return auth_redirect
@@ -609,6 +1150,22 @@ def teachers():
             teachers_list = data.get('data', data.get('teachers', []))
         elif r.status_code == 403 and r.json().get('error') == 'school_inactive':
             error_msg = "Your school account is currently inactive. Please contact the IndicPro administrator."
+
+        # Synchronize face biometric enrollment status for each teacher
+        try:
+            rf = requests.get(f"{API_BASE_URL}/api/face/embeddings", headers=headers, timeout=10)
+            if rf.status_code == 200:
+                face_data = rf.json().get('data') or rf.json().get('embeddings') or []
+                enrolled_ids = {str(item.get('teacher_id')) for item in face_data}
+                for t in teachers_list:
+                    t['is_face_enrolled'] = str(t.get('id')) in enrolled_ids
+            else:
+                for t in teachers_list:
+                    t['is_face_enrolled'] = False
+        except Exception:
+            for t in teachers_list:
+                t['is_face_enrolled'] = False
+
     except Exception as e:
         print(f"Error fetching teachers: {e}")
 
@@ -874,6 +1431,10 @@ def save_file():
     response.headers['Content-Length'] = len(file_bytes)
     return response
 
+
+
+from desktop_app.erp_routes import desktop_erp_bp  # noqa: E402
+app.register_blueprint(desktop_erp_bp)
 
 
 def run_desktop_app():

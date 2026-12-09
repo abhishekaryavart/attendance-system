@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ERP School Profile &amp; Branding — IndicPro Desktop Portal</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <style>
+        .settings-grid-2 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 0.9rem;
+        }
+        .field-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.3rem;
+        }
+        .field-group label {
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: #475569;
+        }
+        .field-group input,
+        .field-group select,
+        .field-group textarea {
+            padding: 0.5rem 0.7rem;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 0.88rem;
+            font-family: inherit;
+            background: #ffffff;
+        }
+        .asset-card {
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 1rem;
+            background: #f8fafc;
+            display: flex;
+            flex-direction: column;
+            gap: 0.6rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        {% include '_sidebar.html' %}
+
+        <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title" style="color: #1e3a8a;">ERP School Profile, Branding &amp; Cashiers</h1>
+                    <p class="page-subtitle" style="color: #64748b;">Manage school identity, UDISE, report headers/footers, logo, signatories, and cashier accounts</p>
+                </div>
+                <div style="display: flex; gap: 0.5rem;">
+                    <a href="/settings" class="btn btn-secondary" style="font-size: 0.85rem;">Attendance Timing</a>
+                    {% if can_mobile_devices %}
+                    <a href="/erp/mobile-devices" class="btn btn-secondary" style="font-size: 0.85rem;">Mobile Devices</a>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div id="erp-settings-banner" style="display: none; padding: 0.9rem 1.1rem; border-radius: 8px; margin-bottom: 1.25rem; font-weight: 600;"></div>
+
+            {% if page_error %}
+            <div style="background: #fef2f2; border: 1px solid #ef4444; color: #991b1b; padding: 1rem; border-radius: 8px; margin-bottom: 1.25rem;">
+                <strong>{{ page_error.get('code') }}:</strong> {{ page_error.get('message') }}
+            </div>
+            {% endif %}
+
+            {% if erp_grace_read_only %}
+            <div style="background: #eff6ff; border: 1px solid #93c5fd; color: #1e40af; padding: 0.9rem 1.1rem; border-radius: 8px; margin-bottom: 1.25rem; font-weight: 600;">
+                ERP subscription is in GRACE (READ_ONLY) mode. Settings are displayed in read-only mode.
+            </div>
+            {% endif %}
+
+            {% set s = school_settings or {} %}
+            {% set rb = report_branding or (s.get('branding') or {}) %}
+
+            <!-- 1. School Profile & Contact Details -->
+            <div class="stat-card" style="background: #ffffff; margin-bottom: 1.5rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
+                    <div>
+                        <h2 style="font-size: 1.1rem; font-weight: 700; color: #0f172a;">1. School Profile, Address &amp; Registration</h2>
+                        <span style="font-size: 0.8rem; color: #64748b;">School Code: <strong>{{ s.get('school_code') or '—' }}</strong> · Status: <strong>{{ s.get('status') or '—' }}</strong></span>
+                    </div>
+                    {% if s.get('erp_overridden_fields') and not erp_grace_read_only %}
+                    <button type="button" class="btn btn-secondary" style="font-size: 0.8rem; padding: 0.35rem 0.75rem;" onclick="resetLegacyOverrides()">
+                        Reset Legacy-Synced Fields ({{ s.get('erp_overridden_fields') | length }})
+                    </button>
+                    {% endif %}
+                </div>
+
+                <form id="school-profile-form" onsubmit="saveSchoolProfile(event)">
+                    <div class="settings-grid-2">
+                        <div class="field-group">
+                            <label for="sp_school_name">School Name *</label>
+                            <input type="text" id="sp_school_name" maxlength="200" required value="{{ s.get('school_name') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_udise_code">UDISE+ Code (11 digits)</label>
+                            <input type="text" id="sp_udise_code" pattern="[0-9]{11}" maxlength="11" placeholder="e.g. 09140100101" value="{{ s.get('udise_code') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_registration_no">Registration Number</label>
+                            <input type="text" id="sp_registration_no" maxlength="100" value="{{ s.get('registration_no') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_affiliation_board">Affiliation Board</label>
+                            <input type="text" id="sp_affiliation_board" maxlength="100" placeholder="CBSE / ICSE / State Board" value="{{ s.get('affiliation_board') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_affiliation_no">Affiliation Number</label>
+                            <input type="text" id="sp_affiliation_no" maxlength="100" value="{{ s.get('affiliation_no') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_establishment_year">Establishment Year</label>
+                            <input type="number" id="sp_establishment_year" min="1800" max="2100" value="{{ s.get('establishment_year') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_principal_name">Principal Name</label>
+                            <input type="text" id="sp_principal_name" maxlength="150" value="{{ s.get('principal_name') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_tagline">School Tagline / Motto</label>
+                            <input type="text" id="sp_tagline" maxlength="250" value="{{ s.get('tagline') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_official_phone">Official Phone</label>
+                            <input type="text" id="sp_official_phone" maxlength="20" value="{{ s.get('official_phone') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_alternate_phone">Alternate Phone</label>
+                            <input type="text" id="sp_alternate_phone" maxlength="20" value="{{ s.get('alternate_phone') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_official_email">Official Email</label>
+                            <input type="email" id="sp_official_email" maxlength="255" value="{{ s.get('official_email') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_website">Website (http:// or https://)</label>
+                            <input type="url" id="sp_website" maxlength="255" placeholder="https://example.edu.in" value="{{ s.get('website') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_address_line1">Address Line 1</label>
+                            <input type="text" id="sp_address_line1" maxlength="200" value="{{ s.get('address_line1') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_address_line2">Address Line 2</label>
+                            <input type="text" id="sp_address_line2" maxlength="200" value="{{ s.get('address_line2') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_village_locality">Village / Locality</label>
+                            <input type="text" id="sp_village_locality" maxlength="120" value="{{ s.get('village_locality') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_city">City</label>
+                            <input type="text" id="sp_city" maxlength="100" value="{{ s.get('city') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_district">District</label>
+                            <input type="text" id="sp_district" maxlength="100" value="{{ s.get('district') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_state">State</label>
+                            <input type="text" id="sp_state" maxlength="100" value="{{ s.get('state') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_pincode">Pincode</label>
+                            <input type="text" id="sp_pincode" maxlength="20" value="{{ s.get('pincode') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="sp_country">Country</label>
+                            <input type="text" id="sp_country" maxlength="100" value="{{ s.get('country') or 'India' }}">
+                        </div>
+                    </div>
+
+                    {% if not erp_grace_read_only %}
+                    <div style="margin-top: 1.1rem; text-align: right;">
+                        <button type="submit" class="btn btn-primary">Save School Profile</button>
+                    </div>
+                    {% endif %}
+                </form>
+            </div>
+
+            <!-- 2. Report Branding Preferences -->
+            <div class="stat-card" style="background: #ffffff; margin-bottom: 1.5rem;">
+                <h2 style="font-size: 1.1rem; font-weight: 700; color: #0f172a; margin-bottom: 0.75rem;">2. Report Header, Footer &amp; Document Branding</h2>
+                <form id="report-branding-form" onsubmit="saveReportBranding(event)">
+                    <div class="settings-grid-2" style="margin-bottom: 1rem;">
+                        <div class="field-group">
+                            <label for="rb_report_header_text">Report Header Text</label>
+                            <input type="text" id="rb_report_header_text" maxlength="250" value="{{ rb.get('report_header_text') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="rb_report_footer_text">Report Footer Text</label>
+                            <input type="text" id="rb_report_footer_text" maxlength="250" value="{{ rb.get('report_footer_text') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="rb_receipt_declaration">Receipt Declaration</label>
+                            <input type="text" id="rb_receipt_declaration" maxlength="300" value="{{ rb.get('receipt_declaration') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="rb_authorized_signatory_designation">Authorized Signatory Designation</label>
+                            <input type="text" id="rb_authorized_signatory_designation" maxlength="100" placeholder="Accounts Officer / Bursar" value="{{ rb.get('authorized_signatory_designation') or '' }}">
+                        </div>
+                        <div class="field-group">
+                            <label for="rb_default_paper_size">Default Paper Size</label>
+                            {% set psize = rb.get('default_paper_size') or 'A4' %}
+                            <select id="rb_default_paper_size">
+                                <option value="A4" {{ 'selected' if psize == 'A4' else '' }}>A4</option>
+                                <option value="A5" {{ 'selected' if psize == 'A5' else '' }}>A5</option>
+                                <option value="LETTER" {{ 'selected' if psize == 'LETTER' else '' }}>LETTER</option>
+                            </select>
+                        </div>
+                        <div class="field-group">
+                            <label for="rb_default_orientation">Default Orientation</label>
+                            {% set orient = rb.get('default_orientation') or 'PORTRAIT' %}
+                            <select id="rb_default_orientation">
+                                <option value="PORTRAIT" {{ 'selected' if orient == 'PORTRAIT' else '' }}>PORTRAIT</option>
+                                <option value="LANDSCAPE" {{ 'selected' if orient == 'LANDSCAPE' else '' }}>LANDSCAPE</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.65rem; padding: 0.9rem; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0;">
+                        <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem;"><input type="checkbox" id="rb_show_logo" {{ 'checked' if rb.get('show_logo', True) else '' }}> Show School Logo</label>
+                        <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem;"><input type="checkbox" id="rb_show_udise_code" {{ 'checked' if rb.get('show_udise_code', True) else '' }}> Show UDISE+ Code</label>
+                        <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem;"><input type="checkbox" id="rb_show_affiliation_details" {{ 'checked' if rb.get('show_affiliation_details', True) else '' }}> Show Affiliation Details</label>
+                        <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem;"><input type="checkbox" id="rb_show_contact_info" {{ 'checked' if rb.get('show_contact_info', True) else '' }}> Show Contact Info</label>
+                        <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem;"><input type="checkbox" id="rb_show_principal_signature" {{ 'checked' if rb.get('show_principal_signature', False) else '' }}> Show Principal Signature</label>
+                        <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem;"><input type="checkbox" id="rb_show_authorized_signature" {{ 'checked' if rb.get('show_authorized_signature', False) else '' }}> Show Authorized Signature</label>
+                        <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem;"><input type="checkbox" id="rb_show_school_stamp" {{ 'checked' if rb.get('show_school_stamp', False) else '' }}> Show School Stamp</label>
+                        {% if migration_020_ready %}
+                        <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem;"><input type="checkbox" id="rb_show_website" {{ 'checked' if rb.get('show_website', True) else '' }}> Show Website</label>
+                        {% endif %}
+                    </div>
+
+                    {% if not migration_020_ready %}
+                    <p style="font-size: 0.8rem; color: #64748b; margin-top: 0.6rem;">
+                        Note: Document website-visibility toggle (<code>show_website</code>) remains suppressed while Migration <code>020</code> is staged.
+                    </p>
+                    {% endif %}
+
+                    {% if not erp_grace_read_only %}
+                    <div style="margin-top: 1rem; text-align: right;">
+                        <button type="submit" class="btn btn-primary">Save Branding Preferences</button>
+                    </div>
+                    {% endif %}
+                </form>
+            </div>
+
+            <!-- 3. School Logo, Authorized Signatures & Stamp -->
+            <div class="stat-card" style="background: #ffffff; margin-bottom: 1.5rem;">
+                <h2 style="font-size: 1.1rem; font-weight: 700; color: #0f172a; margin-bottom: 0.4rem;">3. School Logo, Signatures &amp; Official Stamp</h2>
+                <p style="font-size: 0.85rem; color: #64748b; margin-bottom: 1rem;">
+                    Images are compressed client-side before upload (PNG/JPEG, optimized via Desktop Canvas &amp; OpenCV).
+                </p>
+
+                <div class="settings-grid-2">
+                    <div class="asset-card">
+                        <strong>School Logo</strong>
+                        <div style="font-size: 0.8rem; color: #64748b;">Status: {{ 'Uploaded' if (rb.get('has_logo') or rb.get('logo_file_id')) else 'Not uploaded' }}</div>
+                        {% if rb.get('has_logo') or rb.get('logo_file_id') %}
+                        <img src="/api/desktop/erp/school/settings/logo/download" alt="School Logo" style="max-height: 64px; max-width: 160px; object-fit: contain; border: 1px solid #e2e8f0; background: #fff; padding: 4px; border-radius: 4px;">
+                        {% endif %}
+                        {% if not erp_grace_read_only %}
+                        <input type="file" id="file_logo" accept="image/png,image/jpeg">
+                        <div style="display: flex; gap: 0.5rem;">
+                            <button type="button" class="btn btn-primary" style="font-size: 0.8rem; padding: 0.35rem 0.75rem;" onclick="uploadBrandingAsset('logo', 'file_logo', 800, 800)">Upload Logo</button>
+                            <button type="button" class="btn btn-secondary" style="font-size: 0.8rem; padding: 0.35rem 0.75rem;" onclick="deleteBrandingAsset('logo')">Remove</button>
+                        </div>
+                        {% endif %}
+                    </div>
+
+                    <div class="asset-card">
+                        <strong>Principal Signature</strong>
+                        <div style="font-size: 0.8rem; color: #64748b;">Status: {{ 'Uploaded' if (rb.get('has_principal_signature') or rb.get('principal_signature_file_id')) else 'Not uploaded' }}</div>
+                        {% if not erp_grace_read_only %}
+                        <input type="file" id="file_principal_sig" accept="image/png,image/jpeg">
+                        <div style="display: flex; gap: 0.5rem;">
+                            <button type="button" class="btn btn-primary" style="font-size: 0.8rem; padding: 0.35rem 0.75rem;" onclick="uploadBrandingAsset('principal-signature', 'file_principal_sig', 600, 240)">Upload</button>
+                            <button type="button" class="btn btn-secondary" style="font-size: 0.8rem; padding: 0.35rem 0.75rem;" onclick="deleteBrandingAsset('principal-signature')">Remove</button>
+                        </div>
+                        {% endif %}
+                    </div>
+
+                    <div class="asset-card">
+                        <strong>Authorized Signatory</strong>
+                        <div style="font-size: 0.8rem; color: #64748b;">Status: {{ 'Uploaded' if (rb.get('has_authorized_signature') or rb.get('authorized_signature_file_id')) else 'Not uploaded' }}</div>
+                        {% if not erp_grace_read_only %}
+                        <input type="file" id="file_auth_sig" accept="image/png,image/jpeg">
+                        <div style="display: flex; gap: 0.5rem;">
+                            <button type="button" class="btn btn-primary" style="font-size: 0.8rem; padding: 0.35rem 0.75rem;" onclick="uploadBrandingAsset('authorized-signature', 'file_auth_sig', 600, 240)">Upload</button>
+                            <button type="button" class="btn btn-secondary" style="font-size: 0.8rem; padding: 0.35rem 0.75rem;" onclick="deleteBrandingAsset('authorized-signature')">Remove</button>
+                        </div>
+                        {% endif %}
+                    </div>
+
+                    <div class="asset-card">
+                        <strong>Official School Stamp</strong>
+                        <div style="font-size: 0.8rem; color: #64748b;">Status: {{ 'Uploaded' if (rb.get('has_school_stamp') or rb.get('stamp_file_id')) else 'Not uploaded' }}</div>
+                        {% if not erp_grace_read_only %}
+                        <input type="file" id="file_stamp" accept="image/png,image/jpeg">
+                        <div style="display: flex; gap: 0.5rem;">
+                            <button type="button" class="btn btn-primary" style="font-size: 0.8rem; padding: 0.35rem 0.75rem;" onclick="uploadBrandingAsset('school-stamp', 'file_stamp', 800, 800)">Upload</button>
+                            <button type="button" class="btn btn-secondary" style="font-size: 0.8rem; padding: 0.35rem 0.75rem;" onclick="deleteBrandingAsset('school-stamp')">Remove</button>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- 4. Cashier Accounts (when STAFF module enabled) -->
+            {% if can_cashier_admin %}
+            <div class="stat-card" style="background: #ffffff; margin-bottom: 1.5rem;" id="cashiers">
+                <h2 style="font-size: 1.1rem; font-weight: 700; color: #0f172a; margin-bottom: 0.75rem;">4. ERP Cashier Accounts</h2>
+                {% if not erp_grace_read_only %}
+                <form onsubmit="createCashierAccount(event)" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.65rem; margin-bottom: 1rem; align-items: end;">
+                    <div class="field-group">
+                        <label>Full Name *</label>
+                        <input type="text" id="ca_full_name" required>
+                    </div>
+                    <div class="field-group">
+                        <label>Mobile *</label>
+                        <input type="text" id="ca_mobile" required>
+                    </div>
+                    <div class="field-group">
+                        <label>Email</label>
+                        <input type="email" id="ca_email">
+                    </div>
+                    <div class="field-group">
+                        <label>Initial Password (>=8 chars) *</label>
+                        <input type="password" id="ca_password" minlength="8" required>
+                    </div>
+                    <div>
+                        <button type="submit" class="btn btn-primary" style="width: 100%;">Create Cashier</button>
+                    </div>
+                </form>
+                {% endif %}
+
+                <div style="overflow-x: auto;">
+                    <table class="custom-table" style="width: 100%; border-collapse: collapse;">
+                        <thead>
+                            <tr style="background: #f8fafc; text-align: left;">
+                                <th style="padding: 0.65rem; border-bottom: 1px solid #cbd5e1;">User Code / Login</th>
+                                <th style="padding: 0.65rem; border-bottom: 1px solid #cbd5e1;">Name</th>
+                                <th style="padding: 0.65rem; border-bottom: 1px solid #cbd5e1;">Mobile / Email</th>
+                                <th style="padding: 0.65rem; border-bottom: 1px solid #cbd5e1;">Status</th>
+                                <th style="padding: 0.65rem; border-bottom: 1px solid #cbd5e1; text-align: right;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for c in cashiers %}
+                            <tr>
+                                <td style="padding: 0.65rem; border-bottom: 1px solid #e2e8f0;"><strong>{{ c.get('user_code') }}</strong></td>
+                                <td style="padding: 0.65rem; border-bottom: 1px solid #e2e8f0;">{{ c.get('full_name') }}</td>
+                                <td style="padding: 0.65rem; border-bottom: 1px solid #e2e8f0;">{{ c.get('mobile') }}{% if c.get('email') %} · {{ c.get('email') }}{% endif %}</td>
+                                <td style="padding: 0.65rem; border-bottom: 1px solid #e2e8f0;">
+                                    <span class="badge" style="background: {{ '#dcfce7' if c.get('status') == 'active' else '#fee2e2' }}; color: {{ '#166534' if c.get('status') == 'active' else '#991b1b' }};">{{ c.get('status') | upper }}</span>
+                                </td>
+                                <td style="padding: 0.65rem; border-bottom: 1px solid #e2e8f0; text-align: right;">
+                                    {% if not erp_grace_read_only %}
+                                        {% if c.get('status') == 'active' %}
+                                        <button type="button" class="btn btn-secondary" style="font-size: 0.78rem; padding: 0.25rem 0.6rem;" onclick="toggleCashierStatus('{{ c.get('id') }}', 'deactivate')">Deactivate</button>
+                                        {% else %}
+                                        <button type="button" class="btn btn-primary" style="font-size: 0.78rem; padding: 0.25rem 0.6rem;" onclick="toggleCashierStatus('{{ c.get('id') }}', 'activate')">Activate</button>
+                                        {% endif %}
+                                        <button type="button" class="btn btn-secondary" style="font-size: 0.78rem; padding: 0.25rem 0.6rem;" onclick="resetCashierPw('{{ c.get('id') }}', '{{ c.get('user_code') }}')">Reset Password</button>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="5" style="padding: 1.5rem; text-align: center; color: #64748b;">No ERP cashier accounts created yet.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            {% endif %}
+        </main>
+    </div>
+
+    <script>
+        function showSettingsBanner(msg, isError) {
+            const el = document.getElementById('erp-settings-banner');
+            el.style.display = 'block';
+            el.style.background = isError ? '#fef2f2' : '#dcfce7';
+            el.style.border = isError ? '1px solid #ef4444' : '1px solid #22c55e';
+            el.style.color = isError ? '#991b1b' : '#166534';
+            el.textContent = msg;
+            el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        async function saveSchoolProfile(e) {
+            e.preventDefault();
+            const fields = [
+                'school_name', 'udise_code', 'registration_no', 'affiliation_board',
+                'affiliation_no', 'establishment_year', 'principal_name', 'tagline',
+                'official_phone', 'alternate_phone', 'official_email', 'website',
+                'address_line1', 'address_line2', 'village_locality', 'city',
+                'district', 'state', 'pincode', 'country'
+            ];
+            const payload = {};
+            for (const f of fields) {
+                const el = document.getElementById('sp_' + f);
+                if (!el) continue;
+                const val = el.value.trim();
+                if (f === 'establishment_year') {
+                    payload[f] = val ? parseInt(val, 10) : null;
+                } else {
+                    payload[f] = val === '' ? null : val;
+                }
+            }
+            const res = await fetch('/api/desktop/erp/school/settings', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                showSettingsBanner('School profile updated.', false);
+            } else {
+                showSettingsBanner((body.error && body.error.message) || 'Failed to update school profile.', true);
+            }
+        }
+
+        async function resetLegacyOverrides() {
+            if (!confirm('Reset overridden school fields back to values synced from the legacy school registry?')) return;
+            const res = await fetch('/api/desktop/erp/school/settings/reset-legacy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+            });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                showSettingsBanner('School fields reset from legacy registry.', false);
+                setTimeout(() => window.location.reload(), 600);
+            } else {
+                showSettingsBanner((body.error && body.error.message) || 'Reset failed.', true);
+            }
+        }
+
+        async function saveReportBranding(e) {
+            e.preventDefault();
+            const payload = {
+                report_header_text: document.getElementById('rb_report_header_text').value.trim() || null,
+                report_footer_text: document.getElementById('rb_report_footer_text').value.trim() || null,
+                receipt_declaration: document.getElementById('rb_receipt_declaration').value.trim() || null,
+                authorized_signatory_designation: document.getElementById('rb_authorized_signatory_designation').value.trim() || null,
+                default_paper_size: document.getElementById('rb_default_paper_size').value,
+                default_orientation: document.getElementById('rb_default_orientation').value,
+                show_logo: document.getElementById('rb_show_logo').checked,
+                show_udise_code: document.getElementById('rb_show_udise_code').checked,
+                show_affiliation_details: document.getElementById('rb_show_affiliation_details').checked,
+                show_contact_info: document.getElementById('rb_show_contact_info').checked,
+                show_principal_signature: document.getElementById('rb_show_principal_signature').checked,
+                show_authorized_signature: document.getElementById('rb_show_authorized_signature').checked,
+                show_school_stamp: document.getElementById('rb_show_school_stamp').checked
+            };
+            const webToggle = document.getElementById('rb_show_website');
+            if (webToggle) {
+                payload.show_website = webToggle.checked;
+            }
+            const res = await fetch('/api/desktop/erp/school/settings/report-branding', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                showSettingsBanner('Report branding preferences saved.', false);
+            } else {
+                showSettingsBanner((body.error && body.error.message) || 'Failed to save branding preferences.', true);
+            }
+        }
+
+        function compressImageClientSide(file, maxW, maxH) {
+            return new Promise((resolve) => {
+                if (!file || !file.type.startsWith('image/')) return resolve(file);
+                const img = new Image();
+                const objUrl = URL.createObjectURL(file);
+                img.onload = () => {
+                    URL.revokeObjectURL(objUrl);
+                    const scale = Math.min(maxW / img.width, maxH / img.height, 1);
+                    if (scale >= 1 && file.size <= 400 * 1024) return resolve(file);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(img.width * scale));
+                    canvas.height = Math.max(1, Math.round(img.height * scale));
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    const outMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+                    canvas.toBlob((blob) => {
+                        if (!blob) return resolve(file);
+                        resolve(new File([blob], file.name, { type: outMime }));
+                    }, outMime, 0.85);
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(objUrl);
+                    resolve(file);
+                };
+                img.src = objUrl;
+            });
+        }
+
+        async function uploadBrandingAsset(assetType, inputId, maxW, maxH) {
+            const inp = document.getElementById(inputId);
+            if (!inp || !inp.files || !inp.files[0]) {
+                showSettingsBanner('Please select a PNG or JPEG file first.', true);
+                return;
+            }
+            const compressed = await compressImageClientSide(inp.files[0], maxW, maxH);
+            const fd = new FormData();
+            fd.append('file', compressed);
+            const url = assetType === 'logo'
+                ? '/api/desktop/erp/school/settings/logo'
+                : `/api/desktop/erp/school/settings/branding-assets/${assetType}`;
+            const res = await fetch(url, { method: 'POST', body: fd });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                showSettingsBanner('Branding image uploaded.', false);
+                setTimeout(() => window.location.reload(), 600);
+            } else {
+                showSettingsBanner((body.error && body.error.message) || 'Image upload failed.', true);
+            }
+        }
+
+        async function deleteBrandingAsset(assetType) {
+            if (!confirm('Remove this branding image?')) return;
+            const url = assetType === 'logo'
+                ? '/api/desktop/erp/school/settings/logo'
+                : `/api/desktop/erp/school/settings/branding-assets/${assetType}`;
+            const res = await fetch(url, { method: 'DELETE' });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                showSettingsBanner('Branding image removed.', false);
+                setTimeout(() => window.location.reload(), 600);
+            } else {
+                showSettingsBanner((body.error && body.error.message) || 'Failed to remove asset.', true);
+            }
+        }
+
+        async function createCashierAccount(e) {
+            e.preventDefault();
+            const payload = {
+                full_name: document.getElementById('ca_full_name').value.trim(),
+                mobile: document.getElementById('ca_mobile').value.trim(),
+                email: document.getElementById('ca_email').value.trim() || null,
+                password: document.getElementById('ca_password').value
+            };
+            const res = await fetch('/api/desktop/erp/school/cashiers', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                const code = body.data && body.data.cashier ? body.data.cashier.user_code : '';
+                showSettingsBanner(`Cashier account ${code} created.`, false);
+                setTimeout(() => window.location.reload(), 700);
+            } else {
+                showSettingsBanner((body.error && body.error.message) || 'Failed to create cashier.', true);
+            }
+        }
+
+        async function toggleCashierStatus(cashierId, action) {
+            const res = await fetch(`/api/desktop/erp/school/cashiers/${encodeURIComponent(cashierId)}/${action}`, { method: 'POST' });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                showSettingsBanner(`Cashier ${action}d.`, false);
+                setTimeout(() => window.location.reload(), 500);
+            } else {
+                showSettingsBanner((body.error && body.error.message) || 'Status update failed.', true);
+            }
+        }
+
+        async function resetCashierPw(cashierId, code) {
+            const pw = prompt(`Enter new password (min 8 chars) for cashier ${code}:`);
+            if (!pw) return;
+            const res = await fetch(`/api/desktop/erp/school/cashiers/${encodeURIComponent(cashierId)}/reset-password`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ new_password: pw })
+            });
+            const body = await res.json();
+            if (res.ok && body.success) {
+                showSettingsBanner(`Password reset for ${code}; active tokens invalidated.`, false);
+            } else {
+                showSettingsBanner((body.error && body.error.message) || 'Password reset failed.', true);
+            }
+        }
+    </script>
+</body>
+</html>

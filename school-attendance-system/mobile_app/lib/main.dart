@@ -9,6 +9,9 @@ import 'screens/attendance_result_screen.dart';
 import 'screens/attendance_history_screen.dart';
 import 'screens/attendance_report_screen.dart';
 import 'screens/notifications_screen.dart';
+import 'screens/device_enrollment_screen.dart';
+import 'screens/student_attendance_screen.dart';
+import 'screens/erp_notices_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -56,6 +59,9 @@ class TeacherAttendanceApp extends StatelessWidget {
         AppConstants.routeAttendanceHistory: (context) => const AttendanceHistoryScreen(),
         AppConstants.routeAttendanceReport: (context) => const AttendanceReportScreen(),
         AppConstants.routeNotifications: (context) => const NotificationsScreen(),
+        AppConstants.routeDeviceEnrollment: (context) => DeviceEnrollmentScreen(authService: effectiveAuthService),
+        AppConstants.routeStudentAttendance: (context) => StudentAttendanceScreen(authService: effectiveAuthService),
+        AppConstants.routeErpNotices: (context) => ErpNoticesScreen(authService: effectiveAuthService),
       },
     );
   }

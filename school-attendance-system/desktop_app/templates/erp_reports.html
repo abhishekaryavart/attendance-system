@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Centralized Reports Hub — IndicPro ERP</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/erp_documents.js') }}"></script>
+</head>
+<body>
+<div class="app-container">
+    {% include '_sidebar.html' %}
+    <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+        <div class="header-bar">
+            <div>
+                <h1 class="page-title" style="color: #1e3a8a;">Centralized ERP Reports Hub</h1>
+                <p class="page-subtitle" style="color: #64748b;">Authorized school reports with client-side branded PDF &amp; Excel exports</p>
+            </div>
+            {% if can_legacy_staff_reports %}
+            <a href="/reports" class="btn btn-secondary" style="font-size:0.85rem;">Staff Attendance Reports (Legacy)</a>
+            {% endif %}
+        </div>
+
+        <div id="rep-alert" style="display:none; padding:0.85rem 1rem; border-radius:8px; margin-bottom:1rem; font-weight:600;"></div>
+
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px,1fr)); gap:0.85rem; margin-bottom:1.25rem;" id="rep-catalog-grid"></div>
+
+        <div class="stat-card" style="background:#fff; display:none;" id="rep-viewer">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem; flex-wrap:wrap; gap:0.5rem;">
+                <div><h2 id="rep-title" style="font-size:1.05rem;">Report Results</h2><span id="rep-sub" style="font-size:0.82rem; color:#64748b;"></span></div>
+                <div style="display:flex; gap:0.5rem;">
+                    <select id="rep-subreport" style="display:none; padding:0.4rem; border:1px solid #cbd5e1; border-radius:6px;" onchange="runSelectedReport()">
+                        <option value="daily">daily</option><option value="monthly">monthly</option><option value="class_summary">class_summary</option><option value="student_percentage">student_percentage</option>
+                    </select>
+                    <input type="date" id="rep-from" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:6px;">
+                    <input type="date" id="rep-to" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:6px;">
+                    <button type="button" class="btn btn-primary" onclick="runSelectedReport()">Refresh</button>
+                    <button type="button" class="btn btn-secondary" onclick="exportRep('pdf')">PDF</button>
+                    <button type="button" class="btn btn-secondary" onclick="exportRep('xlsx')">Excel</button>
+                </div>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead id="rep-thead"></thead>
+                    <tbody id="rep-tbody"></tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+</div>
+<script>
+const SUPPORTED_13A5_KEYS = new Set([
+    'student_directory', 'admission_summary', 'class_strength', 'student_attendance',
+    'fee_collections', 'fee_outstanding', 'fee_demand', 'payment_exceptions', 'receipt_register',
+    'exam_results_summary', 'transport_route_occupancy'
+]);
+const PENDING_WORKSPACE_NOTES = {};
+let activeRepKey = null;
+let activeRepData = { cols: [], rows: [], title: '' };
+
+async function loadCatalog() {
+    const res = await fetch('/api/desktop/erp/reports/catalog');
+    const body = await res.json();
+    const al = document.getElementById('rep-alert');
+    if (!res.ok || !body.success) {
+        al.style.display = 'block'; al.style.background = '#fef2f2'; al.style.color = '#991b1b';
+        al.textContent = (body.error && body.error.message) || 'Failed to retrieve report catalog.';
+        return;
+    }
+    const reports = (body.data && (body.data.reports || body.data.catalog || body.data.items)) || [];
+    document.getElementById('rep-catalog-grid').innerHTML = reports.map(r => {
+        const isCore = SUPPORTED_13A5_KEYS.has(r.report_key);
+        const note = PENDING_WORKSPACE_NOTES[r.report_key] || '';
+        const blocked = r.available === false || r.effective_enabled === false;
+        const safeTitle = window.ErpDocs.escHtml(r.title);
+        const safeKey = window.ErpDocs.escHtml(r.report_key);
+        const safeCat = window.ErpDocs.escHtml(r.category);
+        return `<div class="stat-card" style="background:#fff; border-top:4px solid ${blocked ? '#94a3b8' : (isCore ? '#2563eb' : '#eab308')};">
+            <strong style="font-size:0.95rem;">${safeTitle}</strong>
+            <div style="font-size:0.78rem; color:#64748b; margin:0.35rem 0;">Category: ${safeCat}</div>
+            ${note ? `<span class="badge" style="background:#fef9c3; color:#854d0e; margin-bottom:0.5rem;">${note}</span>` : ''}
+            ${blocked ? `<span class="badge" style="background:#fee2e2; color:#991b1b;">Unavailable</span>` : `<button class="btn btn-primary" style="font-size:0.8rem; padding:0.35rem 0.7rem;" data-rkey="${safeKey}" data-rtitle="${safeTitle}" onclick="openReport(this.dataset.rkey, this.dataset.rtitle)">Run Report</button>`}
+        </div>`;
+    }).join('') || '<div class="stat-card">No authorized ERP reports available for your role/subscription.</div>';
+}
+
+function openReport(key, title) {
+    activeRepKey = key;
+    document.getElementById('rep-viewer').style.display = 'block';
+    document.getElementById('rep-title').textContent = title;
+    document.getElementById('rep-subreport').style.display = key === 'student_attendance' ? 'inline-block' : 'none';
+    runSelectedReport();
+}
+
+async function runSelectedReport() {
+    if (!activeRepKey) return;
+    const qs = new URLSearchParams({ limit: '100', offset: '0' });
+    if (activeRepKey === 'student_attendance') qs.set('sub_report', document.getElementById('rep-subreport').value);
+    if (document.getElementById('rep-from').value) qs.set('from_date', document.getElementById('rep-from').value);
+    if (document.getElementById('rep-to').value) qs.set('to_date', document.getElementById('rep-to').value);
+    const res = await fetch(`/api/desktop/erp/reports/${activeRepKey}?${qs}`);
+    const body = await res.json();
+    const al = document.getElementById('rep-alert');
+    al.style.display = 'none';
+    if (!res.ok || !body.success) {
+        al.style.display = 'block'; al.style.background = '#fef2f2'; al.style.color = '#991b1b';
+        al.textContent = (body.error && body.error.message) || 'Report execution failed.';
+        return;
+    }
+    const items = (body.data && (body.data.items || body.data.records)) || [];
+    document.getElementById('rep-sub').textContent = `Rows returned: ${items.length}`;
+    if (!items.length) {
+        activeRepData = { cols: [], rows: [], title: document.getElementById('rep-title').textContent };
+        document.getElementById('rep-thead').innerHTML = '';
+        document.getElementById('rep-tbody').innerHTML = '<tr><td style="padding:1.5rem; text-align:center; color:#64748b;">No records found for selected filters.</td></tr>';
+        return;
+    }
+    const cols = Object.keys(items[0]).filter(k => typeof items[0][k] !== 'object');
+    const rows = items.map(it => cols.map(c => it[c] === null || it[c] === undefined ? '' : String(it[c])));
+    activeRepData = { cols, rows, title: document.getElementById('rep-title').textContent };
+    document.getElementById('rep-thead').innerHTML = `<tr style="background:#f8fafc; text-align:left;">${cols.map(c => `<th style="padding:0.55rem; border-bottom:1px solid #cbd5e1;">${window.ErpDocs.escHtml(c.replace(/_/g, ' ').toUpperCase())}</th>`).join('')}</tr>`;
+    document.getElementById('rep-tbody').innerHTML = rows.map(r => `<tr>${r.map(v => `<td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${window.ErpDocs.escHtml(v)}</td>`).join('')}</tr>`).join('');
+}
+
+function exportRep(fmt) {
+    if (!activeRepData.cols.length) return alert('No rows to export.');
+    if (fmt === 'xlsx') return window.ErpDocs.exportTableXLSX(activeRepKey || 'Report', activeRepData.cols, activeRepData.rows, `${activeRepKey || 'erp'}_report.xlsx`);
+    return window.ErpDocs.exportBrandedTablePDF(activeRepData.title, 'Centralized ERP Report', activeRepData.cols, activeRepData.rows, `${activeRepKey || 'erp'}_report.pdf`);
+}
+
+document.addEventListener('DOMContentLoaded', loadCatalog);
+</script>
+</body>
+</html>

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../utils/constants.dart';
 import '../models/teacher.dart';
 import '../models/attendance.dart';
+import '../models/erp_models.dart';
 import '../services/auth_service.dart';
 import '../services/attendance_service.dart';
 import '../widgets/status_badge.dart';
@@ -28,6 +29,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Teacher? _teacher;
   AttendanceRecord? _todayAttendance;
+  ErpMobileNavigation _erpNav = const ErpMobileNavigation();
   bool _isLoading = true;
   String? _errorMessage;
   int _unreadCount = 0;
@@ -50,6 +52,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       final teacher = await _authService.getStoredTeacher();
       final attResult = await _attendanceService.getTodayAttendance();
+      final erpNav = await _authService.erpAuthService.buildNavigationState(teacher: teacher);
 
       if (!mounted) return;
 
@@ -64,6 +67,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         setState(() {
           _teacher = teacher;
           _todayAttendance = null;
+          _erpNav = erpNav;
           _errorMessage = attResult.errorMessage ?? 'Unable to load today\'s attendance.';
           _isLoading = false;
         });
@@ -73,6 +77,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _teacher = teacher;
         _todayAttendance = attResult.attendance;
+        _erpNav = erpNav;
         _errorMessage = null;
         _isLoading = false;
       });
@@ -285,6 +290,60 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       Navigator.pushNamed(context, AppConstants.routeAttendanceReport);
                     },
                   ),
+                  if (_erpNav.showStudentAttendanceModule || _erpNav.showSchoolNoticesModule) ...[
+                    const Divider(),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      child: Text(
+                        'School ERP Modules',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey),
+                      ),
+                    ),
+                    if (_erpNav.showStudentAttendanceModule) ...[
+                      ListTile(
+                        leading: const Icon(Icons.verified_user_outlined),
+                        title: const Text('Device Authorization'),
+                        subtitle: Text(
+                          _erpNav.mobileChannelActive
+                              ? 'MOBILE Session Active'
+                              : (_erpNav.migration021Applied ? 'Authorize phone for attendance' : 'Pending Migration 021'),
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        onTap: () {
+                          Navigator.pop(context);
+                          Navigator.pushNamed(context, AppConstants.routeDeviceEnrollment).then((_) {
+                            if (mounted) _loadDashboardData();
+                          });
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.fact_check_outlined),
+                        title: const Text('Student Attendance'),
+                        subtitle: Text(
+                          _erpNav.studentAttendanceWriteUnlocked
+                              ? 'Authorized Marking & Reports'
+                              : 'View Roster & Reports',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        onTap: () {
+                          Navigator.pop(context);
+                          Navigator.pushNamed(context, AppConstants.routeStudentAttendance).then((_) {
+                            if (mounted) _loadDashboardData();
+                          });
+                        },
+                      ),
+                    ],
+                    if (_erpNav.showSchoolNoticesModule)
+                      ListTile(
+                        leading: const Icon(Icons.campaign_outlined),
+                        title: const Text('School Notices'),
+                        subtitle: const Text('Published announcements', style: TextStyle(fontSize: 11)),
+                        onTap: () {
+                          Navigator.pop(context);
+                          Navigator.pushNamed(context, AppConstants.routeErpNotices);
+                        },
+                      ),
+                  ],
                   ListTile(
                     leading: const Icon(Icons.lock_reset),
                     title: const Text('Change Password'),
@@ -587,6 +646,73 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 20),
+                    Card(
+                      elevation: 1,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'ERP Modules Status',
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                                ),
+                                Chip(
+                                  label: Text(
+                                    _erpNav.erpConnected ? 'ERP Ready' : 'Attendance Mode',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _erpNav.statusSummary,
+                              style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                            ),
+                            if (_erpNav.showStudentAttendanceModule || _erpNav.showSchoolNoticesModule) ...[
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                children: [
+                                  if (_erpNav.showStudentAttendanceModule) ...[
+                                    ActionChip(
+                                      avatar: Icon(
+                                        _erpNav.studentAttendanceWriteUnlocked ? Icons.fact_check : Icons.lock_outline,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Student Attendance', style: TextStyle(fontSize: 11)),
+                                      onPressed: () => Navigator.pushNamed(context, AppConstants.routeStudentAttendance).then((_) {
+                                        if (mounted) _loadDashboardData();
+                                      }),
+                                    ),
+                                    ActionChip(
+                                      avatar: const Icon(Icons.verified_user_outlined, size: 16),
+                                      label: const Text('Device Auth', style: TextStyle(fontSize: 11)),
+                                      onPressed: () => Navigator.pushNamed(context, AppConstants.routeDeviceEnrollment).then((_) {
+                                        if (mounted) _loadDashboardData();
+                                      }),
+                                    ),
+                                  ],
+                                  if (_erpNav.showSchoolNoticesModule)
+                                    ActionChip(
+                                      avatar: const Icon(Icons.campaign_outlined, size: 16),
+                                      label: const Text('School Notices', style: TextStyle(fontSize: 11)),
+                                      onPressed: () => Navigator.pushNamed(context, AppConstants.routeErpNotices),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
                   ],
                 ),

@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Academic Management — IndicPro ERP</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/erp_documents.js') }}"></script>
+    <style>
+        .tab-bar { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+        .tab-pane { display: none; }
+        .tab-pane.active { display: block; }
+        .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0.75rem; align-items: end; }
+        .fg { display: flex; flex-direction: column; gap: 0.25rem; }
+        .fg label { font-size: 0.8rem; font-weight: 600; color: #475569; }
+        .fg input, .fg select { padding: 0.48rem 0.65rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.86rem; background: #fff; }
+        .setup-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.65rem; margin-bottom: 1rem; }
+        .setup-step { border: 1px solid #cbd5e1; border-radius: 8px; padding: 0.65rem 0.8rem; background: #fff; font-size: 0.83rem; }
+        .setup-step.done { border-color: #22c55e; background: #f0fdf4; }
+    </style>
+</head>
+<body>
+<div class="app-container">
+    {% include '_sidebar.html' %}
+    <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+        <div class="header-bar">
+            <div>
+                <h1 class="page-title" style="color: #1e3a8a;">Academic Management</h1>
+                <p class="page-subtitle" style="color: #64748b;">Sessions, classes, progression rules, sections, subjects, and class/subject teacher assignments</p>
+            </div>
+            <div style="display: flex; gap: 0.5rem;">
+                <button type="button" class="btn btn-secondary" onclick="exportAcademicSnapshot('pdf')" style="font-size: 0.84rem;">Export Snapshot PDF</button>
+                <button type="button" class="btn btn-secondary" onclick="exportAcademicSnapshot('xlsx')" style="font-size: 0.84rem;">Export Excel</button>
+            </div>
+        </div>
+
+        <div id="acad-alert" style="display:none; padding:0.85rem 1rem; border-radius:8px; margin-bottom:1rem; font-weight:600;"></div>
+
+        {% if erp_grace_read_only %}
+        <div style="background:#eff6ff; border:1px solid #93c5fd; color:#1e40af; padding:0.8rem 1rem; border-radius:8px; margin-bottom:1rem; font-weight:600;">
+            ERP subscription is in GRACE (READ_ONLY) mode. Write controls are disabled.
+        </div>
+        {% endif %}
+
+        <!-- First-Time Setup Guided Checklist -->
+        <div class="stat-card" style="background:#ffffff; margin-bottom:1rem;">
+            <strong style="font-size:0.95rem; color:#1e3a8a; display:block; margin-bottom:0.6rem;">Academic Setup Checklist</strong>
+            <div class="setup-steps" id="setup-checklist"></div>
+        </div>
+
+        <div class="tab-bar">
+            <button type="button" class="btn btn-primary tab-btn" onclick="switchTab('sessions', this)">1. Academic Sessions</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTab('classes', this)">2. Classes &amp; Progression</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTab('sections', this)">3. Sections</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTab('subjects', this)">4. Subjects &amp; Mappings</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTab('teachers', this)">5. Teacher Assignments</button>
+        </div>
+
+        <!-- Tab 1: Sessions -->
+        <section id="tab-sessions" class="tab-pane active stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Academic Sessions</h2>
+            {% if not erp_grace_read_only %}
+            <form onsubmit="createSession(event)" class="form-grid" style="margin-bottom:1rem; padding-bottom:1rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Year Code *</label><input id="sess_code" placeholder="2026-27" required></div>
+                <div class="fg"><label>Session Name *</label><input id="sess_name" placeholder="Academic Year 2026-27" required></div>
+                <div class="fg"><label>Start Date *</label><input type="date" id="sess_start" required></div>
+                <div class="fg"><label>End Date *</label><input type="date" id="sess_end" required></div>
+                <button type="submit" class="btn btn-primary">Create Session</button>
+            </form>
+            {% endif %}
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.6rem;">Code</th><th style="padding:0.6rem;">Name</th><th style="padding:0.6rem;">Dates</th><th style="padding:0.6rem;">Status</th><th style="padding:0.6rem; text-align:right;">Actions</th></tr></thead>
+                    <tbody id="sessions-tbody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Tab 2: Classes & Progression -->
+        <section id="tab-classes" class="tab-pane stat-card" style="background:#fff;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.75rem;">
+                <h2 style="font-size:1.05rem;">Classes &amp; Promotion Progression</h2>
+                <button type="button" class="btn btn-secondary" style="font-size:0.82rem;" onclick="validateProgression()">Validate Progression Graph</button>
+            </div>
+            {% if not erp_grace_read_only %}
+            <form onsubmit="createClass(event)" class="form-grid" style="margin-bottom:1rem; padding-bottom:1rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Class Code *</label><input id="cls_code" placeholder="CLS-1" required></div>
+                <div class="fg"><label>Class Name *</label><input id="cls_name" placeholder="Class 1" required></div>
+                <div class="fg"><label>Numeric Level</label><input type="number" id="cls_order" min="0" value="1"></div>
+                <div class="fg"><label>Next Class</label><select id="cls_next"><option value="">-- Optional --</option></select></div>
+                <div class="fg"><label><input type="checkbox" id="cls_terminal"> Terminal Passing Class</label></div>
+                <button type="submit" class="btn btn-primary">Create Class</button>
+            </form>
+            {% endif %}
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.6rem;">Code</th><th style="padding:0.6rem;">Name</th><th style="padding:0.6rem;">Level</th><th style="padding:0.6rem;">Progression Target</th><th style="padding:0.6rem;">Status</th><th style="padding:0.6rem; text-align:right;">Configure</th></tr></thead>
+                    <tbody id="classes-tbody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Tab 3: Sections -->
+        <section id="tab-sections" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Sections</h2>
+            {% if not erp_grace_read_only %}
+            <form onsubmit="createSection(event)" class="form-grid" style="margin-bottom:1rem; padding-bottom:1rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Class *</label><select id="sec_class_id" required></select></div>
+                <div class="fg"><label>Section Name *</label><input id="sec_name" placeholder="A" required></div>
+                <div class="fg"><label>Capacity</label><input type="number" id="sec_cap" min="1" value="40"></div>
+                <button type="submit" class="btn btn-primary">Create Section</button>
+            </form>
+            {% endif %}
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.6rem;">Class</th><th style="padding:0.6rem;">Section</th><th style="padding:0.6rem;">Capacity</th><th style="padding:0.6rem;">Class Teacher</th><th style="padding:0.6rem;">Status</th></tr></thead>
+                    <tbody id="sections-tbody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Tab 4: Subjects & Mappings -->
+        <section id="tab-subjects" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Subjects &amp; Class-Subject Mappings</h2>
+            {% if not erp_grace_read_only %}
+            <form onsubmit="createSubject(event)" class="form-grid" style="margin-bottom:1rem; padding-bottom:1rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Subject Code *</label><input id="sub_code" placeholder="MATH" required></div>
+                <div class="fg"><label>Subject Name *</label><input id="sub_name" placeholder="Mathematics" required></div>
+                <div class="fg"><label>Type</label><select id="sub_type"><option value="CORE">CORE</option><option value="ELECTIVE">ELECTIVE</option><option value="LANGUAGE">LANGUAGE</option><option value="CO_SCHOLASTIC">CO_SCHOLASTIC</option></select></div>
+                <button type="submit" class="btn btn-primary">Add Subject</button>
+            </form>
+            <form onsubmit="createMapping(event)" class="form-grid" style="margin-bottom:1rem; padding-bottom:1rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Academic Session *</label><select id="map_ay_id" required></select></div>
+                <div class="fg"><label>Class *</label><select id="map_cls_id" required onchange="refreshMapSections()"></select></div>
+                <div class="fg"><label>Section (Optional)</label><select id="map_sec_id"><option value="">All Sections</option></select></div>
+                <div class="fg"><label>Subject *</label><select id="map_sub_id" required></select></div>
+                <button type="submit" class="btn btn-primary">Map Subject to Class</button>
+            </form>
+            {% endif %}
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.6rem;">Session</th><th style="padding:0.6rem;">Class / Section</th><th style="padding:0.6rem;">Subject</th><th style="padding:0.6rem;">Subject Teacher</th></tr></thead>
+                    <tbody id="mappings-tbody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Tab 5: Teacher Assignments -->
+        <section id="tab-teachers" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Class Teacher &amp; Subject Teacher Assignments</h2>
+            <p style="font-size:0.84rem; color:#64748b; margin-bottom:0.85rem;">Note: Class teacher assignments grant authorized mobile Student Attendance access for the assigned session/class/section; subject teaching alone does not.</p>
+            {% if not erp_grace_read_only %}
+            <form onsubmit="assignTeacher(event)" class="form-grid" style="margin-bottom:1rem; padding-bottom:1rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg"><label>Assignment Type *</label><select id="ta_type" onchange="toggleTaFields()"><option value="CLASS_TEACHER">CLASS_TEACHER</option><option value="SUBJECT_TEACHER">SUBJECT_TEACHER</option></select></div>
+                <div class="fg"><label>Academic Session *</label><select id="ta_ay_id" required></select></div>
+                <div class="fg"><label>Teacher *</label><select id="ta_teacher_id" required></select></div>
+                <div class="fg" id="ta_sec_group"><label>Section *</label><select id="ta_sec_id"></select></div>
+                <div class="fg" id="ta_map_group" style="display:none;"><label>Class-Subject Mapping *</label><select id="ta_map_id"></select></div>
+                <button type="submit" class="btn btn-primary">Assign Teacher</button>
+            </form>
+            {% endif %}
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.6rem;">Type</th><th style="padding:0.6rem;">Session</th><th style="padding:0.6rem;">Class / Section</th><th style="padding:0.6rem;">Subject</th><th style="padding:0.6rem;">Teacher</th><th style="padding:0.6rem;">Status</th></tr></thead>
+                    <tbody id="assignments-tbody"></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script>
+const READ_ONLY = {{ 'true' if erp_grace_read_only else 'false' }};
+let state = { sessions: [], classes: [], sections: [], subjects: [], mappings: [], teachers: [], assignments: [] };
+
+function showAcadAlert(msg, isErr) {
+    const el = document.getElementById('acad-alert');
+    el.style.display = 'block';
+    el.style.background = isErr ? '#fef2f2' : '#dcfce7';
+    el.style.border = isErr ? '1px solid #ef4444' : '1px solid #22c55e';
+    el.style.color = isErr ? '#991b1b' : '#166534';
+    el.textContent = msg;
+}
+
+function switchTab(name, btn) {
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('btn-primary'); b.classList.add('btn-secondary'); });
+    document.getElementById('tab-' + name).classList.add('active');
+    if (btn) { btn.classList.remove('btn-secondary'); btn.classList.add('btn-primary'); }
+}
+
+async function apiJson(url, opts) {
+    const res = await fetch(url, opts);
+    const body = await res.json();
+    if (!res.ok || !body.success) {
+        throw new Error((body.error && body.error.message) || 'Operation failed');
+    }
+    return body.data || {};
+}
+
+async function loadAllAcademics() {
+    try {
+        const [sD, cD, secD, subD, mapD, taD, tDir] = await Promise.all([
+            apiJson('/api/desktop/erp/academics/sessions?limit=200'),
+            apiJson('/api/desktop/erp/academics/classes?limit=200'),
+            apiJson('/api/desktop/erp/academics/sections?limit=200'),
+            apiJson('/api/desktop/erp/academics/subjects?limit=200'),
+            apiJson('/api/desktop/erp/academics/class-subjects?limit=200'),
+            apiJson('/api/desktop/erp/academics/teacher-assignments?limit=200'),
+            apiJson('/api/desktop/erp/academics/teachers-directory').catch(() => ({ teachers: [] })),
+        ]);
+        state.sessions = sD.sessions || [];
+        state.classes = cD.classes || [];
+        state.sections = secD.sections || [];
+        state.subjects = subD.subjects || [];
+        state.mappings = mapD.mappings || [];
+        state.teachers = tDir.teachers || [];
+        state.assignments = (taD.class_teachers || []).concat(taD.subject_teachers || []).concat(taD.assignments || []);
+        renderAllAcademics();
+    } catch (e) {
+        showAcadAlert(e.message, true);
+    }
+}
+
+function renderChecklist() {
+    const hasActiveSess = state.sessions.some(s => s.status === 'ACTIVE');
+    const items = [
+        ['1. Active Session', hasActiveSess],
+        ['2. Classes Defined', state.classes.length > 0],
+        ['3. Sections Created', state.sections.length > 0],
+        ['4. Subjects Mapped', state.mappings.length > 0],
+        ['5. Teachers Assigned', state.assignments.length > 0],
+    ];
+    document.getElementById('setup-checklist').innerHTML = items.map(([lbl, ok]) =>
+        `<div class="setup-step ${ok ? 'done' : ''}"><strong>${lbl}</strong><div style="color:${ok ? '#15803d' : '#64748b'};">${ok ? 'Configured' : 'Pending'}</div></div>`
+    ).join('');
+}
+
+function renderAllAcademics() {
+    renderChecklist();
+    const clsMap = Object.fromEntries(state.classes.map(c => [c.id, c]));
+
+    document.getElementById('sessions-tbody').innerHTML = state.sessions.map(s => `
+        <tr>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><strong>${window.escHtml(s.year_code)}</strong></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(s.name)}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(s.start_date)} &rarr; ${window.escHtml(s.end_date)}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><span class="badge">${window.escHtml(s.status)}</span></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0; text-align:right;">
+                ${!READ_ONLY && s.status === 'DRAFT' ? `<button class="btn btn-primary" style="font-size:0.76rem; padding:0.25rem 0.6rem;" data-sid="${window.escHtml(s.id)}" onclick="sessionAction(this.dataset.sid,'activate')">Activate</button>` : ''}
+                ${!READ_ONLY && s.status === 'ACTIVE' ? `<button class="btn btn-secondary" style="font-size:0.76rem; padding:0.25rem 0.6rem;" data-sid="${window.escHtml(s.id)}" onclick="sessionAction(this.dataset.sid,'close')">Close Session</button>` : ''}
+            </td>
+        </tr>`).join('') || '<tr><td colspan="5" style="padding:1rem; text-align:center; color:#64748b;">No academic sessions yet.</td></tr>';
+
+    const clsOptions = '<option value="">-- Select Class --</option>' + state.classes.map(c => `<option value="${window.escHtml(c.id)}">${window.escHtml(c.name)} (${window.escHtml(c.class_code)})</option>`).join('');
+    ['cls_next', 'sec_class_id', 'map_cls_id'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = clsOptions; });
+
+    document.getElementById('classes-tbody').innerHTML = state.classes.map(c => {
+        const nxt = c.is_terminal ? 'Terminal (Graduates)' : ((clsMap[c.next_class_id] && clsMap[c.next_class_id].name) || 'Not Configured');
+        return `<tr>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><strong>${window.escHtml(c.class_code)}</strong></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(c.name)}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(c.numeric_order ?? '—')}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(nxt)}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${c.is_active ? 'Active' : 'Inactive'}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0; text-align:right;">
+                ${!READ_ONLY ? `<button class="btn btn-secondary" style="font-size:0.76rem; padding:0.25rem 0.6rem;" data-cid="${window.escHtml(c.id)}" data-cname="${window.escHtml(c.name)}" onclick="promptProgression(this.dataset.cid, this.dataset.cname)">Set Next / Terminal</button>` : ''}
+            </td>
+        </tr>`;
+    }).join('') || '<tr><td colspan="6" style="padding:1rem; text-align:center; color:#64748b;">No classes yet.</td></tr>';
+
+    document.getElementById('sections-tbody').innerHTML = state.sections.map(sec => `
+        <tr>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(sec.class_name || (clsMap[sec.class_id] && clsMap[sec.class_id].name) || '—')}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><strong>${window.escHtml(sec.name)}</strong></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(sec.capacity ?? '—')}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(sec.class_teacher_name || 'Unassigned')}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${sec.is_active ? 'Active' : 'Inactive'}</td>
+        </tr>`).join('') || '<tr><td colspan="5" style="padding:1rem; text-align:center; color:#64748b;">No sections yet.</td></tr>';
+
+    const sessOpts = state.sessions.map(s => `<option value="${window.escHtml(s.id)}" ${s.status === 'ACTIVE' ? 'selected' : ''}>${window.escHtml(s.name)} (${window.escHtml(s.status)})</option>`).join('');
+    ['map_ay_id', 'ta_ay_id'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = sessOpts; });
+    const subEl = document.getElementById('map_sub_id');
+    if (subEl) subEl.innerHTML = state.subjects.map(s => `<option value="${window.escHtml(s.id)}">${window.escHtml(s.name)} (${window.escHtml(s.subject_code)})</option>`).join('');
+
+    document.getElementById('mappings-tbody').innerHTML = state.mappings.map(m => `
+        <tr>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(m.year_code || m.academic_year_id)}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(m.class_name || m.class_id)}${m.section_name ? ' - ' + window.escHtml(m.section_name) : ''}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><strong>${window.escHtml(m.subject_name || m.subject_code)}</strong></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(m.teacher_name || 'Unassigned')}</td>
+        </tr>`).join('') || '<tr><td colspan="4" style="padding:1rem; text-align:center; color:#64748b;">No class-subject mappings yet.</td></tr>';
+
+    const tEl = document.getElementById('ta_teacher_id');
+    if (tEl) tEl.innerHTML = state.teachers.map(t => `<option value="${window.escHtml(t.id)}">${window.escHtml(t.name || t.full_name)} (${window.escHtml(t.teacher_code || '')})</option>`).join('');
+    const taSec = document.getElementById('ta_sec_id');
+    if (taSec) taSec.innerHTML = state.sections.map(s => `<option value="${window.escHtml(s.id)}">${window.escHtml(s.class_name || '')} - ${window.escHtml(s.name)}</option>`).join('');
+    const taMap = document.getElementById('ta_map_id');
+    if (taMap) taMap.innerHTML = state.mappings.map(m => `<option value="${window.escHtml(m.id)}">${window.escHtml(m.class_name || '')} ${window.escHtml(m.section_name || '')} — ${window.escHtml(m.subject_name || m.subject_code)}</option>`).join('');
+
+    document.getElementById('assignments-tbody').innerHTML = state.assignments.map(a => `
+        <tr>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><strong>${window.escHtml(a.assignment_type || (a.subject_name ? 'SUBJECT_TEACHER' : 'CLASS_TEACHER'))}</strong></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(a.year_code || '—')}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(a.class_name || '')} ${window.escHtml(a.section_name || '')}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(a.subject_name || '—')}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(a.teacher_name || a.teacher_id)}</td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(a.status || 'ACTIVE')}</td>
+        </tr>`).join('') || '<tr><td colspan="6" style="padding:1rem; text-align:center; color:#64748b;">No teacher assignments yet.</td></tr>';
+}
+
+function refreshMapSections() {
+    const cid = document.getElementById('map_cls_id').value;
+    const secs = state.sections.filter(s => s.class_id === cid);
+    document.getElementById('map_sec_id').innerHTML = '<option value="">All Sections</option>' + secs.map(s => `<option value="${window.escHtml(s.id)}">${window.escHtml(s.name)}</option>`).join('');
+}
+
+function toggleTaFields() {
+    const isCls = document.getElementById('ta_type').value === 'CLASS_TEACHER';
+    document.getElementById('ta_sec_group').style.display = isCls ? 'flex' : 'none';
+    document.getElementById('ta_map_group').style.display = isCls ? 'none' : 'flex';
+}
+
+async function createSession(e) {
+    e.preventDefault();
+    try {
+        await apiJson('/api/desktop/erp/academics/sessions', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ year_code: document.getElementById('sess_code').value.trim(), name: document.getElementById('sess_name').value.trim(), start_date: document.getElementById('sess_start').value, end_date: document.getElementById('sess_end').value })
+        });
+        showAcadAlert('Academic session created.', false);
+        loadAllAcademics();
+    } catch (err) { showAcadAlert(err.message, true); }
+}
+
+async function sessionAction(id, act) {
+    if (act === 'close' && !confirm('Close this academic session? Closed sessions reject new destination promotions.')) return;
+    try {
+        await apiJson(`/api/desktop/erp/academics/sessions/${id}/${act}`, { method: 'POST' });
+        showAcadAlert(`Session ${act}d.`, false);
+        loadAllAcademics();
+    } catch (err) { showAcadAlert(err.message, true); }
+}
+
+async function createClass(e) {
+    e.preventDefault();
+    try {
+        const body = { class_code: document.getElementById('cls_code').value.trim(), name: document.getElementById('cls_name').value.trim(), numeric_order: parseInt(document.getElementById('cls_order').value || '1', 10), is_terminal: document.getElementById('cls_terminal').checked };
+        const nxt = document.getElementById('cls_next').value;
+        if (nxt && !body.is_terminal) body.next_class_id = nxt;
+        await apiJson('/api/desktop/erp/academics/classes', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+        showAcadAlert('Class created.', false);
+        loadAllAcademics();
+    } catch (err) { showAcadAlert(err.message, true); }
+}
+
+async function promptProgression(classId, className) {
+    const isTerm = confirm(`Is ${className} a terminal graduating class? Cancel = select next class UUID.`);
+    const payload = isTerm ? { is_terminal: true, next_class_id: null } : { is_terminal: false, next_class_id: (prompt('Enter destination Class UUID (blank to clear):') || '').trim() || null };
+    try {
+        await apiJson(`/api/desktop/erp/academics/classes/${classId}/progression`, { method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+        showAcadAlert('Class progression updated.', false);
+        loadAllAcademics();
+    } catch (err) { showAcadAlert(err.message, true); }
+}
+
+async function validateProgression() {
+    try {
+        const d = await apiJson('/api/desktop/erp/academics/class-progression/validate', { method: 'POST' });
+        showAcadAlert(`Progression graph validated: ${d.valid !== false ? 'Valid' : 'Issues detected'}.`, d.valid === false);
+    } catch (err) { showAcadAlert(err.message, true); }
+}
+
+async function createSection(e) {
+    e.preventDefault();
+    try {
+        await apiJson('/api/desktop/erp/academics/sections', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ class_id: document.getElementById('sec_class_id').value, name: document.getElementById('sec_name').value.trim(), capacity: parseInt(document.getElementById('sec_cap').value || '40', 10) })
+        });
+        showAcadAlert('Section created.', false);
+        loadAllAcademics();
+    } catch (err) { showAcadAlert(err.message, true); }
+}
+
+async function createSubject(e) {
+    e.preventDefault();
+    try {
+        await apiJson('/api/desktop/erp/academics/subjects', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ subject_code: document.getElementById('sub_code').value.trim(), name: document.getElementById('sub_name').value.trim(), subject_type: document.getElementById('sub_type').value })
+        });
+        showAcadAlert('Subject created.', false);
+        loadAllAcademics();
+    } catch (err) { showAcadAlert(err.message, true); }
+}
+
+async function createMapping(e) {
+    e.preventDefault();
+    try {
+        await apiJson('/api/desktop/erp/academics/class-subjects', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ academic_year_id: document.getElementById('map_ay_id').value, class_id: document.getElementById('map_cls_id').value, section_id: document.getElementById('map_sec_id').value || null, subject_id: document.getElementById('map_sub_id').value })
+        });
+        showAcadAlert('Subject mapped to class.', false);
+        loadAllAcademics();
+    } catch (err) { showAcadAlert(err.message, true); }
+}
+
+async function assignTeacher(e) {
+    e.preventDefault();
+    const type = document.getElementById('ta_type').value;
+    const payload = { assignment_type: type, teacher_id: document.getElementById('ta_teacher_id').value, academic_year_id: document.getElementById('ta_ay_id').value };
+    if (type === 'CLASS_TEACHER') {
+        const secId = document.getElementById('ta_sec_id').value;
+        const sec = state.sections.find(s => s.id === secId);
+        if (!sec) return showAcadAlert('Select a valid section.', true);
+        payload.class_id = sec.class_id;
+        payload.section_id = sec.id;
+    } else {
+        payload.class_subject_id = document.getElementById('ta_map_id').value;
+    }
+    try {
+        await apiJson('/api/desktop/erp/academics/teacher-assignments', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+        showAcadAlert('Teacher assignment saved.', false);
+        loadAllAcademics();
+    } catch (err) { showAcadAlert(err.message, true); }
+}
+
+function exportAcademicSnapshot(fmt) {
+    const cols = ['Code', 'Class Name', 'Level', 'Status'];
+    const rows = state.classes.map(c => [c.class_code, c.name, String(c.numeric_order ?? ''), c.is_active ? 'Active' : 'Inactive']);
+    if (fmt === 'xlsx') return window.ErpDocs.exportTableXLSX('Classes', cols, rows, 'academic_classes.xlsx');
+    return window.ErpDocs.exportBrandedTablePDF('Academic Classes Overview', `Total Classes: ${state.classes.length}`, cols, rows, 'academic_classes.pdf');
+}
+
+document.addEventListener('DOMContentLoaded', loadAllAcademics);
+</script>
+</body>
+</html>

@@ -27,11 +27,13 @@
                 <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
                 <li><a href="/settings" class="nav-link">System Settings</a></li>
                 <li><a href="/change-password" class="nav-link">Change Password</a></li>
-                {% elif user and user.role == 'QR_OPERATOR' %}
+                {% elif user and (user.role in ['QR_OPERATOR', 'QR_STAFF']) %}
                 <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
+                <li><a href="/face" class="nav-link">Face Attendance</a></li>
                 {% else %}
                 <li><a href="/" class="nav-link">Dashboard</a></li>
                 <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
+                <li><a href="/face" class="nav-link">Face Attendance</a></li>
                 <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
                 <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
                 <li><a href="/settings" class="nav-link">School Settings</a></li>

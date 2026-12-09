@@ -27,10 +27,9 @@ datas = [
     (os.path.join(project_root, 'desktop_app', 'static'),    'static'),
     (os.path.join(project_root, 'desktop_app', 'assets'),    'assets'),
 
-    # Backend environment config (Supabase URL, keys, etc.)
-    # Bundled to the root of sys._MEIPASS so backend/config.py can find it
-    # via Path(__file__).parent / '.env'  →  sys._MEIPASS/.env
-    (os.path.join(backend_dir, '.env'), '.'),
+    # Local Face Recognition ONNX Models (YuNet detector & SFace recognizer)
+    (os.path.join(project_root, 'desktop_app', 'face', 'models'), 'desktop_app/face/models'),
+    (os.path.join(project_root, 'desktop_app', 'face', 'models'), 'face/models'),
 
     # certifi CA bundle — required by requests/httpx for HTTPS to Supabase
     (certifi.where(), 'certifi'),
@@ -46,10 +45,17 @@ datas = [
 #   • supabase client internals
 # ---------------------------------------------------------------------------
 hiddenimports = [
-    # ── desktop app ─────────────────────────────────────────────────────────
+    # ── desktop app & face recognition ──────────────────────────────────────
     'desktop_app',
     'desktop_app.config',
     'desktop_app.main',
+    'desktop_app.face',
+    'desktop_app.face.config',
+    'desktop_app.face.engine',
+    'desktop_app.face.liveness',
+    'desktop_app.face.memory_cache',
+    'cv2',
+    'numpy',
 
     # ── backend top-level modules ────────────────────────────────────────────
     'app',          # backend/app.py  (imported as 'app' because backend/ is on pathex)
@@ -193,11 +199,9 @@ a = Analysis(
         'unittest',
         'tkinter',
         'matplotlib',
-        'numpy',
         'pandas',
         'scipy',
         'PIL',
-        'cv2',
     ],
 
     noarchive=False,

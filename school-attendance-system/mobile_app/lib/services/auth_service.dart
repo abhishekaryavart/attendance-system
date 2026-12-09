@@ -3,6 +3,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../utils/constants.dart';
 import '../models/teacher.dart';
 import 'api_service.dart';
+import 'erp_auth_service.dart';
 import 'push_notification_service.dart';
 
 class AuthResult {
@@ -22,12 +23,17 @@ class AuthResult {
 class AuthService {
   final FlutterSecureStorage _storage;
   final ApiService _apiService;
+  final ErpAuthService _erpAuthService;
 
   AuthService({
     FlutterSecureStorage? storage,
     ApiService? apiService,
+    ErpAuthService? erpAuthService,
   })  : _storage = storage ?? const FlutterSecureStorage(),
-        _apiService = apiService ?? ApiService();
+        _apiService = apiService ?? ApiService(),
+        _erpAuthService = erpAuthService ?? ErpAuthService(storage: storage);
+
+  ErpAuthService get erpAuthService => _erpAuthService;
 
   /// Authenticates teacher with backend REST API
   Future<AuthResult> login(String teacherCode, String password) async {
@@ -39,13 +45,31 @@ class AuthService {
       );
     }
 
-    final response = await _apiService.post(
+    var response = await _apiService.post(
       '/auth/login',
       body: {
         'teacher_code': cleanCode,
         'password': password,
       },
     );
+
+    // Fallback to legacy Teacher Admin endpoint only when teacher endpoint rejects credentials
+    if (response.statusCode == 401) {
+      final adminResp = await _apiService.post(
+        '/admin/login',
+        body: {
+          'username': cleanCode,
+          'password': password,
+        },
+      );
+      if (adminResp.isSuccess && adminResp.data is Map<String, dynamic>) {
+        final adminUser = adminResp.data['user'];
+        final adminRole = (adminUser is Map ? adminUser['role']?.toString() ?? '' : '').toUpperCase();
+        if (adminRole == 'TEACHER_ADMIN') {
+          response = adminResp;
+        }
+      }
+    }
 
     // Handle HTTP 403 Forbidden responses (inactive school or inactive teacher)
     if (response.statusCode == 403) {
@@ -108,12 +132,12 @@ class AuthService {
 
     final teacher = Teacher.fromJson(userData);
 
-    // Role Enforcement: Mobile app is for TEACHER only
-    if (!teacher.isRoleTeacher) {
+    // Role Enforcement: Mobile app supports TEACHER and TEACHER_ADMIN only (blocks SUPER_ADMIN/QR_OPERATOR/CASHIER)
+    if (!teacher.isMobileErpSupportedRole) {
       return AuthResult(
         isSuccess: false,
         errorCode: 'unauthorized_role',
-        errorMessage: AppConstants.unauthorizedRoleMessage,
+        errorMessage: AppConstants.unauthorizedMobileRoleMessage,
       );
     }
 
@@ -143,6 +167,14 @@ class AuthService {
     await PushNotificationService.saveTokenForBackground(token);
     await PushNotificationService.startBackgroundPolling();
 
+    // Non-blocking STANDARD ERP session exchange: ERP outage must not interrupt legacy attendance
+    try {
+      await _erpAuthService.syncStandardSessionFromLegacy(
+        legacyToken: token,
+        expectedTeacher: teacher,
+      );
+    } catch (_) {}
+
     return AuthResult(
       isSuccess: true,
       teacher: teacher,
@@ -165,18 +197,25 @@ class AuthService {
 
     if (response.data is Map<String, dynamic> && response.data['user'] is Map<String, dynamic>) {
       final teacher = Teacher.fromJson(response.data['user'] as Map<String, dynamic>);
-      if (!teacher.isRoleTeacher || !teacher.isAccountActive || !teacher.isSchoolActive) {
+      if (!teacher.isMobileErpSupportedRole || !teacher.isAccountActive || !teacher.isSchoolActive) {
         await logout();
         return false;
       }
       await saveTeacherProfile(teacher);
+      try {
+        await _erpAuthService.ensureValidStandardToken(
+          legacyTokenProvider: () => token,
+          expectedTeacher: teacher,
+        );
+      } catch (_) {}
     }
 
     return true;
   }
 
-  /// Logs out current user and clears stored session
+  /// Logs out current user and clears stored legacy + ERP/device sessions
   Future<void> logout() async {
+    await _erpAuthService.clearErpSession(revokeRemote: true);
     await _storage.delete(key: AppConstants.keyAuthToken);
     await _storage.delete(key: AppConstants.keyTeacherProfile);
     // Stop background polling and clear saved token

@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Manual Payments, Receipts &amp; Closing — IndicPro ERP</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/chart.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/erp_documents.js') }}"></script>
+    <style>
+        .tab-bar { display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1rem; }
+        .tab-pane { display:none; }
+        .tab-pane.active { display:block; }
+        .fgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px,1fr)); gap:0.65rem; align-items:end; }
+        .fg { display:flex; flex-direction:column; gap:0.2rem; }
+        .fg label { font-size:0.78rem; font-weight:600; color:#475569; }
+        .fg input, .fg select { padding:0.44rem 0.6rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; background:#fff; }
+    </style>
+</head>
+<body>
+<div class="app-container">
+    {% include '_sidebar.html' %}
+    <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+        <div class="header-bar">
+            <div>
+                <h1 class="page-title" style="color: #1e3a8a;">Manual Fee Collection, Receipts &amp; Closing</h1>
+                <p class="page-subtitle" style="color: #64748b;">Manual school counter fee recording only (Cash, UPI, Bank Transfer, Cheque — no payment gateway)</p>
+            </div>
+        </div>
+
+        <div id="pay-alert" style="display:none; padding:0.85rem 1rem; border-radius:8px; margin-bottom:1rem; font-weight:600;"></div>
+
+        <div class="tab-bar">
+            {% if pay_caps.collect %}
+            <button type="button" class="btn btn-primary tab-btn" onclick="switchPayTab('collect', this)">Manual Collection</button>
+            {% endif %}
+            {% if pay_caps.advance_utilize %}
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchPayTab('advance', this)">Advance Utilization</button>
+            {% endif %}
+            <button type="button" class="btn {{ 'btn-secondary' if pay_caps.collect else 'btn-primary' }} tab-btn" onclick="switchPayTab('receipts', this)">Receipts &amp; History</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchPayTab('exceptions', this)">Refunds, Reversals &amp; Cheques</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchPayTab('closing', this)">Daily Closing &amp; Reports</button>
+        </div>
+
+        <!-- TAB 1: MANUAL COLLECTION -->
+        {% if pay_caps.collect %}
+        <section id="tab-collect" class="tab-pane active stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Collect Manual Payment (Individual or Family)</h2>
+            <div class="fgrid" style="margin-bottom:0.9rem;">
+                <div class="fg"><label>Student *</label><select id="pc_stu" onchange="loadStudentOutstanding()"></select></div>
+                <div class="fg"><label>Payment Scope</label><select id="pc_scope" onchange="loadStudentOutstanding()"><option value="INDIVIDUAL">Individual Student</option><option value="FAMILY">Family / Siblings (Verified Guardian)</option></select></div>
+                <div class="fg"><label>Guardian (Family Only)</label><select id="pc_guardian" onchange="loadFamilyOutstanding()"><option value="">-- Select Guardian --</option></select></div>
+                <button type="button" class="btn btn-secondary" onclick="loadStudentOutstanding()">Refresh Dues</button>
+            </div>
+
+            <div id="pc-outstanding-box" style="margin-bottom:0.9rem; overflow-x:auto;"></div>
+
+            {% if not erp_grace_read_only %}
+            <div class="fgrid" style="padding:0.85rem; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px;">
+                <div class="fg"><label>Manual Mode *</label><select id="pc_mode"><option value="CASH">CASH</option><option value="UPI">UPI (Manual Ref)</option><option value="BANK_TRANSFER">BANK_TRANSFER</option><option value="CARD">CARD</option><option value="OTHER">OTHER</option></select></div>
+                <div class="fg"><label>Total Received (INR) *</label><input id="pc_amount" placeholder="0.00" inputmode="decimal" required></div>
+                <div class="fg"><label>Advance Amount (Optional)</label><input id="pc_advance" placeholder="0.00" inputmode="decimal" value="0.00"></div>
+                <div class="fg"><label>Payer Name *</label><input id="pc_payer" placeholder="Parent / Guardian Name" required></div>
+                <div class="fg"><label>Instrument / UTR Ref</label><input id="pc_ref" placeholder="Required for UPI/Bank"></div>
+                <div class="fg"><label><input type="checkbox" id="pc_manual_verified" checked> Confirm money already received manually</label></div>
+                <button type="button" class="btn btn-secondary" onclick="previewManualPay()">1. Preview</button>
+                <button type="button" id="pc_confirm_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="confirmManualPay()">2. Confirm &amp; Issue Receipt</button>
+                <button type="button" id="pc_reconcile_btn" class="btn btn-secondary" style="display:none;" onclick="reconcileAmbiguousPay()">Reconcile Status</button>
+            </div>
+            <div id="pc-preview-box" style="margin-top:0.75rem; font-size:0.85rem;"></div>
+            {% endif %}
+        </section>
+        {% endif %}
+
+        <!-- TAB 2: ADVANCE UTILIZATION -->
+        {% if pay_caps.advance_utilize %}
+        <section id="tab-advance" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Utilize Available Student Advance Credit</h2>
+            <div class="fgrid" style="margin-bottom:0.9rem;">
+                <div class="fg"><label>Student *</label><select id="adv_stu" onchange="loadStudentAdvances()"></select></div>
+                <button type="button" class="btn btn-secondary" onclick="loadStudentAdvances()">Load Advance Credits &amp; Invoices</button>
+            </div>
+            <div id="adv-box" style="font-size:0.85rem; margin-bottom:0.8rem;"></div>
+            {% if not erp_grace_read_only %}
+            <div class="fgrid">
+                <div class="fg"><label>Credit ID *</label><input id="adv_credit_id" placeholder="Credit UUID"></div>
+                <div class="fg"><label>Target Invoice ID *</label><input id="adv_inv_id" placeholder="Invoice UUID"></div>
+                <div class="fg"><label>Amount (INR) *</label><input id="adv_amt" placeholder="0.00" inputmode="decimal"></div>
+                <button type="button" class="btn btn-secondary" onclick="previewAdvUtil()">1. Preview</button>
+                <button type="button" id="adv_confirm_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="confirmAdvUtil()">2. Utilize Credit</button>
+            </div>
+            {% endif %}
+        </section>
+        {% endif %}
+
+        <!-- TAB 3: RECEIPTS & HISTORY -->
+        <section id="tab-receipts" class="tab-pane {{ '' if pay_caps.collect else 'active' }} stat-card" style="background:#fff;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.75rem; flex-wrap:wrap; gap:0.5rem;">
+                <h2 style="font-size:1.05rem;">Fee Receipts &amp; Payment History</h2>
+                <div style="display:flex; gap:0.5rem;">
+                    <input id="rct_search" placeholder="Receipt / Payment / Student No" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:6px;">
+                    <button type="button" class="btn btn-primary" onclick="loadReceipts()">Search Receipts</button>
+                </div>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.5rem;">Receipt No</th><th style="padding:0.5rem;">Payment No</th><th style="padding:0.5rem;">Date</th><th style="padding:0.5rem;">Payer / Student</th><th style="padding:0.5rem;">Mode</th><th style="padding:0.5rem;">Amount</th><th style="padding:0.5rem;">Status</th><th style="padding:0.5rem; text-align:right;">Document</th></tr></thead>
+                    <tbody id="rct-tbody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TAB 4: REFUNDS, REVERSALS & CHEQUES -->
+        <section id="tab-exceptions" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Manual Refunds, Payment Reversals &amp; Cheques</h2>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:1rem;">
+                <!-- Refund Request & Lifecycle -->
+                <div style="border:1px solid #e2e8f0; border-radius:8px; padding:0.9rem;">
+                    <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Refund Requests (Manual Return Only)</h3>
+                    {% if pay_caps.refund_request and not erp_grace_read_only %}
+                    <form onsubmit="submitRefundRequest(event)" style="display:flex; flex-direction:column; gap:0.45rem; margin-bottom:0.75rem;">
+                        <input id="rf_pay_id" placeholder="Payment UUID *" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <input id="rf_amt" placeholder="Amount (INR) *" inputmode="decimal" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <input id="rf_reason" placeholder="Mandatory Reason *" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <button type="submit" class="btn btn-primary" style="font-size:0.8rem;">Request Refund</button>
+                    </form>
+                    {% endif %}
+                    <div id="rf-list" style="font-size:0.82rem;"></div>
+                </div>
+
+                <!-- Reversal (Admin Only) -->
+                {% if pay_caps.reversal_manage %}
+                <div style="border:1px solid #e2e8f0; border-radius:8px; padding:0.9rem;">
+                    <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Payment Reversal (Admin Only)</h3>
+                    <form onsubmit="reversePaymentAction(event)" style="display:flex; flex-direction:column; gap:0.45rem;">
+                        <input id="rv_pay_id" placeholder="COMPLETED Payment UUID *" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <input id="rv_reason" placeholder="Mandatory Reversal Reason *" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <label style="font-size:0.78rem;"><input type="checkbox" id="rv_confirm" required> Confirm accounting reversal (voids original receipt)</label>
+                        <button type="submit" class="btn btn-secondary" style="font-size:0.8rem; color:#b91c1c;">Reverse Payment</button>
+                    </form>
+                </div>
+                {% endif %}
+
+                <!-- Cheque Intake, Clearance & Bounce -->
+                <div style="border:1px solid #e2e8f0; border-radius:8px; padding:0.9rem;">
+                    <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Cheques (Pending Until Cleared)</h3>
+                    {% if pay_caps.cheque_collect and not erp_grace_read_only %}
+                    <form onsubmit="collectCheque(event)" style="display:flex; flex-direction:column; gap:0.45rem; margin-bottom:0.75rem;">
+                        <input id="cq_stu" placeholder="Student UUID *" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <input id="cq_num" placeholder="Cheque Number *" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <input id="cq_bank" placeholder="Bank Name *" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <input type="date" id="cq_date" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <input id="cq_amt" placeholder="Amount (INR) *" inputmode="decimal" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <button type="submit" class="btn btn-primary" style="font-size:0.8rem;">Record Pending Cheque</button>
+                    </form>
+                    {% endif %}
+                    <div id="cq-list" style="font-size:0.82rem;"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 5: CASHIER CLOSING & REPORTS -->
+        <section id="tab-closing" class="tab-pane stat-card" style="background:#fff;">
+            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Cashier Daily Closing &amp; Collection Reports</h2>
+            <div style="display:grid; grid-template-columns:1fr 1.2fr; gap:1rem; margin-bottom:1.25rem;">
+                <div style="border:1px solid #cbd5e1; border-radius:8px; padding:0.9rem; background:#f8fafc;">
+                    <div class="fgrid" style="margin-bottom:0.7rem;">
+                        <div class="fg"><label>Business Date</label><input type="date" id="cl_date"></div>
+                        <button type="button" class="btn btn-secondary" onclick="previewClosing()">Preview Physical Cash</button>
+                    </div>
+                    <div id="cl-preview-box" style="font-size:0.84rem; margin-bottom:0.65rem;"></div>
+                    {% if pay_caps.closings_submit and not erp_grace_read_only %}
+                    <form onsubmit="submitClosing(event)" style="display:flex; flex-direction:column; gap:0.45rem;">
+                        <input id="cl_opening" placeholder="Opening Cash (Optional)" inputmode="decimal" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <input id="cl_actual" placeholder="Actual Counted Physical Cash *" inputmode="decimal" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <input id="cl_remarks" placeholder="Remarks (Required if discrepancy)" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                        <button type="submit" class="btn btn-primary">Submit Daily Closing</button>
+                    </form>
+                    {% endif %}
+                </div>
+                <div>
+                    <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Submitted Closings</h3>
+                    <div id="cl-list" style="font-size:0.83rem;"></div>
+                </div>
+            </div>
+
+            <div style="border-top:1px solid #e2e8f0; padding-top:1rem;">
+                <div style="display:flex; gap:0.5rem; margin-bottom:0.75rem; flex-wrap:wrap; align-items:center;">
+                    <select id="pr_name" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:6px;">
+                        <option value="daily">Daily Collection</option><option value="mode_wise">Payment Mode Breakdown</option><option value="cashier_wise">Cashier-Wise</option><option value="class_wise">Class-Wise</option><option value="student_wise">Student-Wise</option><option value="outstanding">Outstanding Dues</option><option value="advances">Available Advances</option><option value="exceptions">Refunds, Reversals &amp; Cheques</option>
+                    </select>
+                    <input type="date" id="pr_from" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:6px;">
+                    <input type="date" id="pr_to" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:6px;">
+                    <button type="button" class="btn btn-primary" onclick="runPayReport()">Run Report</button>
+                    <button type="button" class="btn btn-secondary" onclick="exportPayRep('pdf')">PDF</button>
+                    <button type="button" class="btn btn-secondary" onclick="exportPayRep('xlsx')">Excel</button>
+                </div>
+                <div id="pr-summary" style="font-size:0.85rem; margin-bottom:0.65rem;"></div>
+                <div style="overflow-x:auto;"><table class="custom-table" style="width:100%;"><thead id="pr-thead"></thead><tbody id="pr-tbody"></tbody></table></div>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script>
+const PAY_CAPS = {{ pay_caps | tojson }};
+const GRACE_RO = {{ 'true' if erp_grace_read_only else 'false' }};
+const esc = (v) => window.ErpDocs.escHtml(v);
+let payCache = { students: [], outstanding: [], preview: null, pendingIdemKey: null, advPreview: null };
+let payRepData = { cols: [], rows: [], title: '' };
+
+function newIdemKey() { return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('id-' + Date.now() + '-' + Math.random().toString(16).slice(2)); }
+function showPayAlert(msg, isErr) {
+    const el = document.getElementById('pay-alert');
+    el.style.display = 'block';
+    el.style.background = isErr ? '#fef2f2' : '#dcfce7';
+    el.style.color = isErr ? '#991b1b' : '#166534';
+    el.textContent = msg;
+}
+function switchPayTab(name, btn) {
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('btn-primary'); b.classList.add('btn-secondary'); });
+    document.getElementById('tab-' + name).classList.add('active');
+    if (btn) { btn.classList.remove('btn-secondary'); btn.classList.add('btn-primary'); }
+}
+
+async function initPayments() {
+    const today = new Date().toISOString().slice(0, 10);
+    if (document.getElementById('cl_date')) document.getElementById('cl_date').value = today;
+    if (document.getElementById('pr_from')) document.getElementById('pr_from').value = today;
+    if (document.getElementById('pr_to')) document.getElementById('pr_to').value = today;
+
+    const stuR = await fetch('/api/desktop/erp/students?limit=200').then(r => r.json()).catch(() => ({}));
+    payCache.students = (stuR.data && stuR.data.students) || [];
+    const sOpt = payCache.students.map(s => `<option value="${esc(s.id)}">${esc(s.full_name)} (${esc(s.student_code)})</option>`).join('');
+    ['pc_stu', 'adv_stu'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = sOpt; });
+    if (PAY_CAPS.collect && payCache.students.length) loadStudentOutstanding();
+    loadReceipts(); loadRefunds(); loadCheques(); loadClosings();
+}
+
+async function loadStudentOutstanding() {
+    const stuId = document.getElementById('pc_stu').value;
+    if (!stuId) return;
+    if (document.getElementById('pc_scope').value === 'FAMILY') {
+        const fRes = await fetch(`/api/desktop/erp/payments/students/${stuId}/family`).then(r => r.json()).catch(() => ({}));
+        const gds = (fRes.data && fRes.data.guardians) || [];
+        document.getElementById('pc_guardian').innerHTML = '<option value="">-- Select Guardian --</option>' + gds.map(g => `<option value="${esc(g.guardian_id || g.id)}">${esc(g.full_name || g.guardian_name)} (${esc(g.mobile || g.guardian_mobile || '')})</option>`).join('');
+        return;
+    }
+    const res = await fetch(`/api/desktop/erp/payments/students/${stuId}/outstanding`);
+    const body = await res.json();
+    if (!res.ok || !body.success) return;
+    renderOutstandingTable(body.data.invoices || []);
+}
+
+async function loadFamilyOutstanding() {
+    const gid = document.getElementById('pc_guardian').value;
+    if (!gid) return;
+    const res = await fetch(`/api/desktop/erp/payments/guardians/${gid}/outstanding`);
+    const body = await res.json();
+    if (!res.ok || !body.success) return;
+    renderOutstandingTable(body.data.invoices || []);
+}
+
+function renderOutstandingTable(invs) {
+    payCache.outstanding = invs || [];
+    document.getElementById('pc-outstanding-box').innerHTML = invs.length
+        ? `<table class="custom-table" style="width:100%;"><thead><tr style="background:#f8fafc;"><th>Invoice No</th><th>Student</th><th>Due Date</th><th>Outstanding</th><th>Allocate Now (INR)</th></tr></thead><tbody>${invs.map(i => `<tr><td>${esc(i.invoice_no)}</td><td>${esc(i.student_name || '')}</td><td>${esc(i.due_date || '')}</td><td><strong>INR ${esc(i.outstanding_amount)}</strong></td><td><input class="pc-alloc" data-inv="${esc(i.id)}" data-stu="${esc(i.student_id || '')}" value="${esc(i.outstanding_amount)}" inputmode="decimal" style="width:110px; padding:0.3rem;"></td></tr>`).join('')}</tbody></table>`
+        : '<div style="color:#64748b;">No unpaid invoices. Fresh collections can record explicit advance credit.</div>';
+}
+
+async function previewManualPay() {
+    const allocs = Array.from(document.querySelectorAll('.pc-alloc')).filter(el => parseFloat(el.value || '0') > 0).map(el => ({ invoice_id: el.dataset.inv, student_id: el.dataset.stu || document.getElementById('pc_stu').value, amount: el.value.trim() }));
+    const payload = {
+        student_id: document.getElementById('pc_stu').value,
+        guardian_id: document.getElementById('pc_scope').value === 'FAMILY' ? (document.getElementById('pc_guardian').value || null) : null,
+        is_family_payment: document.getElementById('pc_scope').value === 'FAMILY',
+        payment_mode: document.getElementById('pc_mode').value,
+        received_amount: document.getElementById('pc_amount').value.trim(),
+        advance_amount: document.getElementById('pc_advance').value.trim() || '0.00',
+        payer_name: document.getElementById('pc_payer').value.trim(),
+        instrument_ref: document.getElementById('pc_ref').value.trim() || null,
+        allocations: allocs,
+    };
+    const res = await fetch('/api/desktop/erp/payments/preview', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Payment preview failed.', true);
+    payCache.preview = { payload, data: body.data };
+    payCache.pendingIdemKey = newIdemKey();
+    document.getElementById('pc_confirm_btn').style.display = 'inline-block';
+    document.getElementById('pc_reconcile_btn').style.display = 'none';
+    document.getElementById('pc-preview-box').innerHTML = `<div style="padding:0.75rem; background:#f0fdf4; border:1px solid #86efac; border-radius:6px;">Preview validated (${esc(body.data.preview_id || 'OK')}). Idempotency Key locked. Click Confirm to record payment &amp; issue receipt.</div>`;
+}
+
+async function confirmManualPay() {
+    if (!payCache.preview) return;
+    if (!document.getElementById('pc_manual_verified').checked) return showPayAlert('Confirm manual payment receipt checkbox first.', true);
+    const btn = document.getElementById('pc_confirm_btn');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const reqBody = Object.assign({}, payCache.preview.payload, { preview_id: payCache.preview.data.preview_id, preview_token: payCache.preview.data.preview_token, idempotency_key: payCache.pendingIdemKey, manual_payment_confirmed: true });
+    try {
+        const res = await fetch('/api/desktop/erp/payments', { method:'POST', headers:{'Content-Type':'application/json', 'Idempotency-Key': payCache.pendingIdemKey}, body:JSON.stringify(reqBody) });
+        const body = await res.json();
+        if (!res.ok || !body.success) {
+            if (res.status === 409 && body.error && body.error.code === 'AUTH_RENEWED_PLEASE_RETRY') {
+                document.getElementById('pc_reconcile_btn').style.display = 'inline-block';
+            }
+            return showPayAlert((body.error && body.error.message) || 'Payment confirmation failed.', true);
+        }
+        showPayAlert(`Payment confirmed (${esc((body.data.payment && body.data.payment.payment_no) || '')}). Receipt issued.`, false);
+        payCache.preview = null; payCache.pendingIdemKey = null; btn.style.display = 'none';
+        loadStudentOutstanding(); loadReceipts();
+    } catch (e) {
+        document.getElementById('pc_reconcile_btn').style.display = 'inline-block';
+        showPayAlert('Network error during confirmation. Reconcile status with original Idempotency-Key before retrying.', true);
+    } finally { btn.disabled = false; }
+}
+
+async function reconcileAmbiguousPay() {
+    const stuId = document.getElementById('pc_stu').value;
+    const res = await fetch(`/api/desktop/erp/payments/students/${stuId}/history?limit=10`);
+    const body = await res.json();
+    if (res.ok && body.success) {
+        showPayAlert(`Latest student payment count checked (${(body.data.payments || []).length} recent records). Same Idempotency-Key safely prevents duplicate posting if resubmitted.`, false);
+        loadReceipts();
+    }
+}
+
+async function loadStudentAdvances() {
+    const stuId = document.getElementById('adv_stu').value;
+    if (!stuId) return;
+    const [aR, oR] = await Promise.all([
+        fetch(`/api/desktop/erp/payments/students/${stuId}/advances`).then(r => r.json()).catch(() => ({})),
+        fetch(`/api/desktop/erp/payments/students/${stuId}/outstanding`).then(r => r.json()).catch(() => ({})),
+    ]);
+    const creds = (aR.data && (aR.data.credits || aR.data.advances)) || [];
+    const invs = (oR.data && oR.data.invoices) || [];
+    document.getElementById('adv-box').innerHTML = `<strong>Credits:</strong> ${creds.map(c => `${esc(c.id)} (Avail: INR ${esc(c.available_amount)})`).join('; ') || 'None'}<br><strong>Unpaid Invoices:</strong> ${invs.map(i => `${esc(i.invoice_no)} [${esc(i.id)}] Due INR ${esc(i.outstanding_amount)}`).join('; ') || 'None'}`;
+}
+
+async function previewAdvUtil() {
+    const payload = { student_id: document.getElementById('adv_stu').value, applications: [{ credit_id: document.getElementById('adv_credit_id').value.trim(), invoice_id: document.getElementById('adv_inv_id').value.trim(), amount: document.getElementById('adv_amt').value.trim() }] };
+    const res = await fetch('/api/desktop/erp/payments/advances/preview', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Preview failed.', true);
+    payCache.advPreview = { payload, data: body.data, key: newIdemKey() };
+    document.getElementById('adv_confirm_btn').style.display = 'inline-block';
+    showPayAlert('Advance utilization preview ready.', false);
+}
+
+async function confirmAdvUtil() {
+    if (!payCache.advPreview) return;
+    const bodyReq = Object.assign({}, payCache.advPreview.payload, { preview_id: payCache.advPreview.data.preview_id, preview_token: payCache.advPreview.data.preview_token, idempotency_key: payCache.advPreview.key });
+    const res = await fetch('/api/desktop/erp/payments/advances/utilize', { method:'POST', headers:{'Content-Type':'application/json', 'Idempotency-Key': payCache.advPreview.key}, body:JSON.stringify(bodyReq) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Utilization failed.', true);
+    showPayAlert('Advance credit applied to invoice.', false);
+    document.getElementById('adv_confirm_btn').style.display = 'none'; loadStudentAdvances();
+}
+
+async function loadReceipts() {
+    const qs = new URLSearchParams({ limit:'50' });
+    const q = document.getElementById('rct_search').value.trim();
+    if (q) qs.set('receipt_no', q);
+    const res = await fetch('/api/desktop/erp/payments/receipts?' + qs);
+    const body = await res.json();
+    if (!res.ok || !body.success) return;
+    const rows = body.data.receipts || body.data.items || [];
+    document.getElementById('rct-tbody').innerHTML = rows.map(r => `
+        <tr>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;"><strong>${esc(r.receipt_no)}</strong></td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${esc(r.payment_no || '—')}</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${esc(r.issued_at || '—')}</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${esc(r.payer_name || r.student_name || '—')}</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">${esc(r.payment_mode || '—')}</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;">INR ${esc(r.total_amount || r.received_amount || '0.00')}</td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0;"><span class="badge">${esc(r.status)}</span></td>
+            <td style="padding:0.5rem; border-bottom:1px solid #e2e8f0; text-align:right;">
+                <button class="btn btn-secondary" style="font-size:0.75rem;" onclick="downloadReceiptPDF('${esc(r.id || r.receipt_id)}', false)">Original PDF</button>
+                <button class="btn btn-secondary" style="font-size:0.75rem;" onclick="downloadReceiptPDF('${esc(r.id || r.receipt_id)}', true)">Reprint</button>
+            </td>
+        </tr>`).join('') || '<tr><td colspan="8" style="padding:1rem; text-align:center; color:#64748b;">No receipts found.</td></tr>';
+}
+
+async function downloadReceiptPDF(receiptId, isReprint) {
+    const res = await fetch(`/api/desktop/erp/payments/receipts/${receiptId}/document-data?reprint=${isReprint ? 'true' : 'false'}`);
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Failed to fetch receipt document.', true);
+    await window.ErpDocs.exportReceiptPDF(body.data);
+}
+
+async function loadRefunds() {
+    const res = await fetch('/api/desktop/erp/payments/refunds?limit=30');
+    const body = await res.json();
+    if (!res.ok || !body.success) return;
+    const rows = body.data.refunds || body.data.items || [];
+    document.getElementById('rf-list').innerHTML = rows.map(r => `<div style="padding:0.4rem 0; border-bottom:1px solid #e2e8f0;"><strong>${esc(r.refund_no || r.id)}</strong> · INR ${esc(r.amount || r.refund_amount)} · <span class="badge">${esc(r.status)}</span> ${PAY_CAPS.refund_approve && !GRACE_RO && r.status === 'REQUESTED' ? `<button class="btn btn-secondary" style="font-size:0.72rem;" onclick="rfAct('${esc(r.id)}','approve')">Approve</button>` : ''} ${PAY_CAPS.refund_complete && !GRACE_RO && r.status === 'APPROVED' ? `<button class="btn btn-primary" style="font-size:0.72rem;" onclick="rfComplete('${esc(r.id)}')">Mark Returned</button>` : ''}</div>`).join('') || 'No refund requests.';
+}
+
+async function submitRefundRequest(e) {
+    e.preventDefault();
+    const res = await fetch('/api/desktop/erp/payments/refunds', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ payment_id: document.getElementById('rf_pay_id').value.trim(), amount: document.getElementById('rf_amt').value.trim(), reason: document.getElementById('rf_reason').value.trim(), idempotency_key: newIdemKey() }) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Refund request failed.', true);
+    showPayAlert('Refund request submitted.', false); loadRefunds();
+}
+async function rfAct(id, act) { const res = await fetch(`/api/desktop/erp/payments/refunds/${id}/${act}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({}) }); if (res.ok) loadRefunds(); }
+async function rfComplete(id) {
+    if (!confirm('Confirm manual refund money was already returned outside ERP?')) return;
+    const res = await fetch(`/api/desktop/erp/payments/refunds/${id}/complete`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ refund_mode:'CASH', manual_refund_confirmed:true, idempotency_key:newIdemKey() }) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Completion failed.', true);
+    showPayAlert('Manual refund completed.', false); loadRefunds();
+}
+
+async function reversePaymentAction(e) {
+    e.preventDefault();
+    const pid = document.getElementById('rv_pay_id').value.trim();
+    const res = await fetch(`/api/desktop/erp/payments/${pid}/reverse`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ reason: document.getElementById('rv_reason').value.trim(), accounting_correction_confirmed: true, idempotency_key: newIdemKey() }) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Reversal failed.', true);
+    showPayAlert('Payment reversed and original receipt marked VOID.', false); loadReceipts();
+}
+
+async function loadCheques() {
+    const res = await fetch('/api/desktop/erp/payments/cheques?limit=30');
+    const body = await res.json();
+    if (!res.ok || !body.success) return;
+    const rows = body.data.cheques || body.data.items || [];
+    document.getElementById('cq-list').innerHTML = rows.map(c => `<div style="padding:0.4rem 0; border-bottom:1px solid #e2e8f0;"><strong>${esc(c.cheque_number || c.instrument_ref)}</strong> (${esc(c.bank_name || '')}) · INR ${esc(c.amount)} · <span class="badge">${esc(c.cheque_status || c.status)}</span> ${PAY_CAPS.cheque_manage && !GRACE_RO && (c.status === 'PENDING' || c.cheque_status === 'PENDING') ? `<button class="btn btn-primary" style="font-size:0.72rem;" onclick="cqClear('${esc(c.id || c.payment_id)}')">Clear</button> <button class="btn btn-secondary" style="font-size:0.72rem;" onclick="cqBounce('${esc(c.id || c.payment_id)}')">Bounce</button>` : ''}</div>`).join('') || 'No cheques recorded.';
+}
+async function collectCheque(e) {
+    e.preventDefault();
+    const res = await fetch('/api/desktop/erp/payments/cheques', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ student_id: document.getElementById('cq_stu').value.trim(), cheque_number: document.getElementById('cq_num').value.trim(), bank_name: document.getElementById('cq_bank').value.trim(), cheque_date: document.getElementById('cq_date').value, amount: document.getElementById('cq_amt').value.trim(), idempotency_key: newIdemKey() }) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Cheque recording failed.', true);
+    showPayAlert('Pending cheque recorded (not counted until cleared).', false); loadCheques();
+}
+async function cqClear(pid) { const res = await fetch(`/api/desktop/erp/payments/cheques/${pid}/clear`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ idempotency_key:newIdemKey() }) }); if (res.ok) { showPayAlert('Cheque cleared and receipt issued.', false); loadCheques(); loadReceipts(); } }
+async function cqBounce(pid) { const rsn = prompt('Mandatory cheque bounce reason:'); if (!rsn) return; const res = await fetch(`/api/desktop/erp/payments/cheques/${pid}/bounce`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ reason:rsn, idempotency_key:newIdemKey() }) }); if (res.ok) { showPayAlert('Cheque bounce recorded.', false); loadCheques(); } }
+
+async function previewClosing() {
+    const dt = document.getElementById('cl_date').value;
+    const res = await fetch(`/api/desktop/erp/payments/cashier-closings/preview?business_date=${encodeURIComponent(dt)}`);
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Preview failed.', true);
+    const d = body.data || {};
+    document.getElementById('cl-preview-box').innerHTML = `Cash Received: <strong>INR ${esc(d.cash_received || '0.00')}</strong> · Non-Cash: <strong>INR ${esc(d.non_cash_received || '0.00')}</strong> · Expected Closing Cash: <strong>INR ${esc(d.expected_closing_cash || '0.00')}</strong>`;
+}
+
+async function submitClosing(e) {
+    e.preventDefault();
+    const op = document.getElementById('cl_opening').value.trim();
+    const res = await fetch('/api/desktop/erp/payments/cashier-closings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ business_date: document.getElementById('cl_date').value, opening_cash: op || null, actual_counted_cash: document.getElementById('cl_actual').value.trim(), remarks: document.getElementById('cl_remarks').value.trim() || null, idempotency_key: newIdemKey() }) });
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Closing failed.', true);
+    showPayAlert('Cashier daily closing submitted.', false); loadClosings();
+}
+
+async function loadClosings() {
+    const res = await fetch('/api/desktop/erp/payments/cashier-closings?limit=20');
+    const body = await res.json();
+    if (!res.ok || !body.success) return;
+    const rows = body.data.closings || body.data.items || [];
+    document.getElementById('cl-list').innerHTML = rows.map(c => `<div style="padding:0.4rem 0; border-bottom:1px solid #e2e8f0;">${esc(c.business_date)} · ${esc(c.cashier_name || c.cashier_code || '')} · Expected INR ${esc(c.expected_closing_cash)} · Actual INR ${esc(c.actual_counted_cash)} · Diff INR ${esc(c.difference_amount || '0.00')} · <span class="badge">${esc(c.status)}</span> ${PAY_CAPS.closings_approve && !GRACE_RO && c.status === 'SUBMITTED' ? `<button class="btn btn-primary" style="font-size:0.72rem;" onclick="approveClosing('${esc(c.id)}')">Approve</button>` : ''}</div>`).join('') || 'No closings yet.';
+}
+async function approveClosing(id) {
+    const res = await fetch(`/api/desktop/erp/payments/cashier-closings/${id}/approve`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ idempotency_key:newIdemKey() }) });
+    if (res.ok) { showPayAlert('Closing approved.', false); loadClosings(); }
+}
+
+async function runPayReport() {
+    const name = document.getElementById('pr_name').value;
+    const qs = new URLSearchParams({ limit:'100', from_date: document.getElementById('pr_from').value, to_date: document.getElementById('pr_to').value });
+    const res = await fetch(`/api/desktop/erp/payments/reports/${name}?` + qs);
+    const body = await res.json();
+    if (!res.ok || !body.success) return showPayAlert((body.error && body.error.message) || 'Report failed.', true);
+    const d = body.data || {};
+    document.getElementById('pr-summary').innerHTML = Object.entries(d.summary || {}).filter(([,v]) => typeof v !== 'object').map(([k,v]) => `<span class="badge" style="margin-right:0.4rem;">${esc(k)}: ${esc(v)}</span>`).join('');
+    const items = d.items || d.rows || [];
+    if (!items.length) { document.getElementById('pr-tbody').innerHTML = '<tr><td>No rows returned.</td></tr>'; return; }
+    const cols = Object.keys(items[0]).filter(k => typeof items[0][k] !== 'object');
+    const rows = items.map(it => cols.map(c => String(it[c] ?? '')));
+    payRepData = { cols, rows, title: `Collection Report — ${name.toUpperCase()}` };
+    document.getElementById('pr-thead').innerHTML = `<tr>${cols.map(c => `<th style="padding:0.5rem;">${esc(c.toUpperCase())}</th>`).join('')}</tr>`;
+    document.getElementById('pr-tbody').innerHTML = rows.map(r => `<tr>${r.map(v => `<td style="padding:0.45rem; border-bottom:1px solid #e2e8f0;">${esc(v)}</td>`).join('')}</tr>`).join('');
+}
+function exportPayRep(fmt) {
+    if (!payRepData.cols.length) return alert('Run report first.');
+    return fmt === 'xlsx' ? window.ErpDocs.exportTableXLSX('CollectionReport', payRepData.cols, payRepData.rows, 'collection_report.xlsx') : window.ErpDocs.exportBrandedTablePDF(payRepData.title, 'Authoritative Collection Report', payRepData.cols, payRepData.rows, 'collection_report.pdf');
+}
+
+document.addEventListener('DOMContentLoaded', initPayments);
+</script>
+</body>
+</html>

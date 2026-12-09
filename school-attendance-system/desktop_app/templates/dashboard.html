@@ -7,6 +7,7 @@
     <title>Dashboard — School Teacher Attendance System</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/chart.min.js') }}"></script>
     <script>
         // Notification Logic
         let _notifications = [];
@@ -123,136 +124,7 @@
 <body>
     <div class="app-container">
         <!-- Sidebar -->
-        <aside class="sidebar">
-            <button class="sidebar-toggle-btn" id="sidebarToggle" title="Toggle Sidebar">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
-                </svg>
-            </button>
-            <div class="brand">
-                <div class="brand-icon">ST</div>
-                <div class="brand-title">IndicPro Portal</div>
-            </div>
-            <ul class="nav-list">
-                {% if is_super_admin %}
-                <li><a href="/" class="nav-link active" title="Dashboard"><svg fill="none" stroke="currentColor"
-                            viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z">
-                            </path>
-                        </svg><span class="nav-text">Dashboard</span></a></li>
-                <li><a href="/schools" class="nav-link" title="School Management"><svg fill="none" stroke="currentColor"
-                            viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4">
-                            </path>
-                        </svg><span class="nav-text">School Management</span></a></li>
-                <li><a href="/qr" class="nav-link" title="QR Code Display"><svg fill="none" stroke="currentColor"
-                            viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z">
-                            </path>
-                        </svg><span class="nav-text">QR Code Display</span></a></li>
-                <li><a href="/teachers" class="nav-link" title="Teachers Directory"><svg fill="none"
-                            stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z">
-                            </path>
-                        </svg><span class="nav-text">Teachers Directory</span></a></li>
-                <li><a href="/reports" class="nav-link" title="Attendance Reports"><svg fill="none"
-                            stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z">
-                            </path>
-                        </svg><span class="nav-text">Attendance Reports</span></a></li>
-                <li><a href="/notifications" class="nav-link" title="Notifications"><svg fill="none"
-                            stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9">
-                            </path>
-                        </svg><span class="nav-text">Notifications</span></a></li>
-                <li><a href="/audit" class="nav-link" title="Audit"><svg fill="none" stroke="currentColor"
-                            viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z">
-                            </path>
-                        </svg><span class="nav-text">Audit</span></a></li>
-                <li><a href="/settings" class="nav-link" title="System Settings"><svg fill="none" stroke="currentColor"
-                            viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z">
-                            </path>
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
-                        </svg><span class="nav-text">System Settings</span></a></li>
-                <li><a href="/change-password" class="nav-link" title="Change Password"><svg fill="none"
-                            stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z">
-                            </path>
-                        </svg><span class="nav-text">Change Password</span></a></li>
-                {% elif user and user.role == 'QR_OPERATOR' %}
-                <li><a href="/qr" class="nav-link active" title="QR Code Display"><svg fill="none" stroke="currentColor"
-                            viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z">
-                            </path>
-                        </svg><span class="nav-text">QR Code Display</span></a></li>
-                {% else %}
-                <li><a href="/" class="nav-link active" title="Dashboard"><svg fill="none" stroke="currentColor"
-                            viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z">
-                            </path>
-                        </svg><span class="nav-text">Dashboard</span></a></li>
-                <li><a href="/qr" class="nav-link" title="QR Code Display"><svg fill="none" stroke="currentColor"
-                            viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z">
-                            </path>
-                        </svg><span class="nav-text">QR Code Display</span></a></li>
-                <li><a href="/teachers" class="nav-link" title="Teachers Directory"><svg fill="none"
-                            stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z">
-                            </path>
-                        </svg><span class="nav-text">Teachers Directory</span></a></li>
-                <li><a href="/reports" class="nav-link" title="Attendance Reports"><svg fill="none"
-                            stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z">
-                            </path>
-                        </svg><span class="nav-text">Attendance Reports</span></a></li>
-                <li><a href="/settings" class="nav-link" title="School Settings"><svg fill="none" stroke="currentColor"
-                            viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z">
-                            </path>
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
-                        </svg><span class="nav-text">School Settings</span></a></li>
-                <li><a href="/change-password" class="nav-link" title="Change Password"><svg fill="none"
-                            stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z">
-                            </path>
-                        </svg><span class="nav-text">Change Password</span></a></li>
-                {% endif %}
-            </ul>
-            <div class="user-footer">
-                <div class="user-info">
-                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
-                    <span class="user-role">{{ user.role if user else 'ADMIN' }}</span>
-                </div>
-                <a href="/logout" class="btn btn-secondary" title="Logout"
-                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem; display: flex; align-items: center; justify-content: center;"><svg
-                        fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                            d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1">
-                        </path>
-                    </svg><span class="nav-text" style="margin-left: 0.4rem;">Logout</span></a>
-            </div>
-        </aside>
+        {% include '_sidebar.html' %}
 
         <!-- Main Content -->
         <main class="main-content" style="background-color: #f1f5f9;">
@@ -340,6 +212,175 @@
                 </div>
             </div>
 
+            <!-- ERP School Dashboard Overview (Step 13A.2) -->
+            {% if not is_super_admin and erp_dashboard and erp_dashboard.get('widgets') %}
+            {% set w = erp_dashboard.get('widgets') %}
+            <div class="table-card" style="border-radius: 12px; border: 1px solid #d1d5db; background: #ffffff; margin-bottom: 1.75rem; padding: 1.25rem 1.5rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
+                    <div>
+                        <h2 style="font-size: 1.1rem; font-weight: 700; color: #1e3a8a;">School ERP Overview</h2>
+                        <span style="font-size: 0.8rem; color: #64748b;">As of {{ erp_dashboard.get('as_of_date') }} ({{ erp_dashboard.get('timezone') }}) · Authoritative ERP Metrics</span>
+                    </div>
+                    {% if erp_grace_read_only %}
+                    <span class="badge" style="background: #eff6ff; color: #1d4ed8;">ERP Grace (Read-Only)</span>
+                    {% endif %}
+                </div>
+
+                <div class="stats-grid" style="margin-bottom: 1.1rem;">
+                    <!-- Active Students -->
+                    {% set w_stu = w.get('active_students') or {} %}
+                    <div class="stat-card" style="border-top: 4px solid #2563eb;">
+                        <span class="stat-title">Active Students (ERP)</span>
+                        {% if w_stu.get('status') == 'AVAILABLE' and w_stu.get('data') is not none %}
+                        <span class="stat-value">{{ w_stu['data'].get('total_active_students') }}</span>
+                        {% else %}
+                        <span style="font-size: 0.85rem; font-weight: 600; color: #64748b;">Unavailable ({{ w_stu.get('reason') or 'MODULE_DISABLED' }})</span>
+                        {% endif %}
+                    </div>
+
+                    <!-- ERP Teachers & Staff -->
+                    {% set w_stf = w.get('active_teachers') or {} %}
+                    <div class="stat-card" style="border-top: 4px solid #0f766e;">
+                        <span class="stat-title">Active Teachers (ERP Registry)</span>
+                        {% if w_stf.get('status') == 'AVAILABLE' and w_stf.get('data') is not none %}
+                        <span class="stat-value">{{ w_stf['data'].get('total_active_teachers') }}</span>
+                        <span style="font-size: 0.78rem; color: #64748b;">Total Active Staff: {{ w_stf['data'].get('total_active_staff') }}</span>
+                        {% else %}
+                        <span style="font-size: 0.85rem; font-weight: 600; color: #64748b;">Unavailable ({{ w_stf.get('reason') or 'MODULE_DISABLED' }})</span>
+                        {% endif %}
+                    </div>
+
+                    <!-- Classes & Sections -->
+                    {% set w_cls = w.get('classes_and_sections') or {} %}
+                    <div class="stat-card" style="border-top: 4px solid #4f46e5;">
+                        <span class="stat-title">Classes &amp; Sections</span>
+                        {% if w_cls.get('status') == 'AVAILABLE' and w_cls.get('data') is not none %}
+                        <span class="stat-value">{{ w_cls['data'].get('active_classes') }} / {{ w_cls['data'].get('active_sections') }}</span>
+                        <span style="font-size: 0.78rem; color: #64748b;">Classes / Sections</span>
+                        {% else %}
+                        <span style="font-size: 0.85rem; font-weight: 600; color: #64748b;">Unavailable ({{ w_cls.get('reason') or 'MODULE_DISABLED' }})</span>
+                        {% endif %}
+                    </div>
+
+                    <!-- Recorded Student Attendance -->
+                    {% set w_att = w.get('recorded_student_attendance') or {} %}
+                    <div class="stat-card" style="border-top: 4px solid #10b981;">
+                        <span class="stat-title">Recorded Student Attendance</span>
+                        {% if w_att.get('status') == 'AVAILABLE' and w_att.get('data') is not none %}
+                        <span class="stat-value" style="color: #047857;">{{ w_att['data'].get('present_count') }} / {{ w_att['data'].get('total_marked') }}</span>
+                        <span style="font-size: 0.78rem; color: #64748b;">Absent: {{ w_att['data'].get('absent_count') }} · Leave: {{ w_att['data'].get('leave_count') }} ({{ w_att['data'].get('attendance_percentage') }}% · Read-Only)</span>
+                        {% else %}
+                        <span style="font-size: 0.85rem; font-weight: 600; color: #64748b;">Unavailable ({{ w_att.get('reason') or 'MODULE_DISABLED' }})</span>
+                        {% endif %}
+                    </div>
+
+                    <!-- Current Month Fee Collection -->
+                    {% set w_pay = w.get('current_month_fee_collection') or {} %}
+                    <div class="stat-card" style="border-top: 4px solid #16a34a;">
+                        <span class="stat-title">Current Month Net Collection</span>
+                        {% if w_pay.get('status') == 'AVAILABLE' and w_pay.get('data') is not none %}
+                        <span class="stat-value" style="font-size: 1.45rem; color: #15803d;">&#8377;{{ w_pay['data'].get('net_collection', '0.00') }}</span>
+                        <span style="font-size: 0.78rem; color: #64748b;">Gross: &#8377;{{ w_pay['data'].get('gross_collection', '0.00') }} · Payments: {{ w_pay['data'].get('payment_count', 0) }}</span>
+                        {% else %}
+                        <span style="font-size: 0.85rem; font-weight: 600; color: #64748b;">Unavailable ({{ w_pay.get('reason') or 'MODULE_DISABLED' }})</span>
+                        {% endif %}
+                    </div>
+
+                    <!-- Outstanding Fees -->
+                    {% set w_out = w.get('outstanding_fees') or {} %}
+                    <div class="stat-card" style="border-top: 4px solid #dc2626;">
+                        <span class="stat-title">Outstanding Fee Dues</span>
+                        {% if w_out.get('status') == 'AVAILABLE' and w_out.get('data') is not none %}
+                        <span class="stat-value" style="font-size: 1.45rem; color: #b91c1c;">&#8377;{{ w_out['data'].get('total_outstanding', '0.00') }}</span>
+                        <span style="font-size: 0.78rem; color: #64748b;">Invoices: {{ w_out['data'].get('invoice_count', 0) }} · Overdue: &#8377;{{ w_out['data'].get('total_overdue', '0.00') }}</span>
+                        {% else %}
+                        <span style="font-size: 0.85rem; font-weight: 600; color: #64748b;">Unavailable ({{ w_out.get('reason') or 'MODULE_DISABLED' }})</span>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem;">
+                    <!-- Upcoming Examinations -->
+                    {% set w_ex = w.get('upcoming_examinations') or {} %}
+                    <div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.9rem; background: #f8fafc;">
+                        <strong style="font-size: 0.9rem; color: #1e3a8a;">Upcoming Examinations</strong>
+                        {% if w_ex.get('status') == 'AVAILABLE' and w_ex.get('data') is not none %}
+                            {% set ex_items = w_ex['data'].get('items') or [] %}
+                            {% if ex_items %}
+                            <ul style="list-style: none; margin-top: 0.5rem; font-size: 0.84rem;">
+                                {% for ex in ex_items %}
+                                <li style="padding: 0.35rem 0; border-bottom: 1px solid #e2e8f0;">
+                                    <strong>{{ ex.get('name') }}</strong> ({{ ex.get('exam_code') }}) — {{ ex.get('start_date') }}
+                                </li>
+                                {% endfor %}
+                            </ul>
+                            {% else %}
+                            <div style="font-size: 0.84rem; color: #64748b; margin-top: 0.5rem;">No upcoming scheduled examinations.</div>
+                            {% endif %}
+                        {% else %}
+                        <div style="font-size: 0.84rem; color: #64748b; margin-top: 0.5rem;">Unavailable ({{ w_ex.get('reason') or 'MODULE_DISABLED' }})</div>
+                        {% endif %}
+                    </div>
+
+                    <!-- Recent Published Notices -->
+                    {% set w_nt = w.get('recent_published_notices') or {} %}
+                    <div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.9rem; background: #f8fafc;">
+                        <strong style="font-size: 0.9rem; color: #1e3a8a;">Recent Published Notices</strong>
+                        {% if w_nt.get('status') == 'AVAILABLE' and w_nt.get('data') is not none %}
+                            {% set nt_items = w_nt['data'].get('items') or [] %}
+                            {% if nt_items %}
+                            <ul style="list-style: none; margin-top: 0.5rem; font-size: 0.84rem;">
+                                {% for nt in nt_items %}
+                                <li style="padding: 0.35rem 0; border-bottom: 1px solid #e2e8f0;">
+                                    <strong>{{ nt.get('title') }}</strong> <span style="color: #64748b;">({{ nt.get('category') }})</span>
+                                </li>
+                                {% endfor %}
+                            </ul>
+                            {% else %}
+                            <div style="font-size: 0.84rem; color: #64748b; margin-top: 0.5rem;">No published school notices yet.</div>
+                            {% endif %}
+                        {% else %}
+                        <div style="font-size: 0.84rem; color: #64748b; margin-top: 0.5rem;">Unavailable ({{ w_nt.get('reason') or 'MODULE_DISABLED' }})</div>
+                        {% endif %}
+                    </div>
+
+                    {% if w_att.get('status') == 'AVAILABLE' and w_att.get('data') and w_att['data'].get('total_marked', 0) > 0 %}
+                    <div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.9rem; background: #ffffff; max-height: 185px;">
+                        <canvas id="erpStudentAttChart" height="120"></canvas>
+                    </div>
+                    <script>
+                        document.addEventListener('DOMContentLoaded', function () {
+                            if (typeof Chart !== 'undefined') {
+                                const ctx = document.getElementById('erpStudentAttChart');
+                                if (ctx) {
+                                    new Chart(ctx, {
+                                        type: 'doughnut',
+                                        data: {
+                                            labels: ['Present', 'Absent', 'Leave'],
+                                            datasets: [{
+                                                data: [
+                                                    {{ w_att['data'].get('present_count', 0) }},
+                                                    {{ w_att['data'].get('absent_count', 0) }},
+                                                    {{ w_att['data'].get('leave_count', 0) }}
+                                                ],
+                                                backgroundColor: ['#10b981', '#ef4444', '#eab308']
+                                            }]
+                                        },
+                                        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right' } } }
+                                    });
+                                }
+                            }
+                        });
+                    </script>
+                    {% endif %}
+                </div>
+            </div>
+            {% elif not is_super_admin and erp_dashboard_error %}
+            <div style="background: #f8fafc; border: 1px solid #cbd5e1; color: #475569; padding: 0.85rem 1.1rem; border-radius: 10px; margin-bottom: 1.5rem; font-size: 0.88rem;">
+                <strong>ERP Dashboard Status ({{ erp_dashboard_error.get('code') }}):</strong> {{ erp_dashboard_error.get('message') }}
+            </div>
+            {% endif %}
+
             <!-- Recent Activity Table -->
             <div class="table-card" style="border-radius: 12px; border: 1px solid #d1d5db; background: #ffffff;">
                 <div
@@ -374,6 +415,9 @@
                                 <th
                                     style="color: #334155; border-bottom: 1px solid #cbd5e1; padding: 0.75rem 1.5rem; text-align: left;">
                                     OUT Status</th>
+                                <th
+                                    style="color: #334155; border-bottom: 1px solid #cbd5e1; padding: 0.75rem 1.5rem; text-align: left;">
+                                    Method</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -411,11 +455,19 @@
                                         }}</span>
                                     {% endif %}
                                 </td>
+                                <td>
+                                    {% set meth = (rec.method or rec.attendance_method or 'QR') | upper %}
+                                    {% if meth == 'FACE' %}
+                                    <span class="badge" style="background: #e0e7ff; color: #4338ca; font-weight: 600;">FACE</span>
+                                    {% else %}
+                                    <span class="badge" style="background: #f1f5f9; color: #475569; font-weight: 600;">QR</span>
+                                    {% endif %}
+                                </td>
                             </tr>
                             {% endfor %}
                             {% else %}
                             <tr>
-                                <td colspan="7" style="text-align: center; color: #64748b; padding: 3rem;">
+                                <td colspan="8" style="text-align: center; color: #64748b; padding: 3rem;">
                                     <div style="display:flex; flex-direction:column; align-items:center;">
                                         <svg style="width: 48px; height: 48px; color: #d1d5db; margin-bottom: 1rem;"
                                             fill="none" stroke="currentColor" viewBox="0 0 24 24"

@@ -11,40 +11,7 @@
 
 <body>
     <div class="app-container">
-        <aside class="sidebar">
-            <div class="brand">
-                <div class="brand-icon">ST</div>
-                <div class="brand-title">IndicPro Portal</div>
-            </div>
-            <ul class="nav-list">
-                {% if is_super_admin %}
-                <li><a href="/" class="nav-link">Dashboard</a></li>
-                <li><a href="/schools" class="nav-link">School Management</a></li>
-                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
-                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
-                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
-                <li><a href="/settings" class="nav-link active">System Settings</a></li>
-                <li><a href="/change-password" class="nav-link">Change Password</a></li>
-                {% elif user and user.role == 'QR_OPERATOR' %}
-                <li><a href="/qr" class="nav-link active">QR Code Display</a></li>
-                {% else %}
-                <li><a href="/" class="nav-link">Dashboard</a></li>
-                <li><a href="/qr" class="nav-link">QR Code Display</a></li>
-                <li><a href="/teachers" class="nav-link">Teachers Directory</a></li>
-                <li><a href="/reports" class="nav-link">Attendance Reports</a></li>
-                <li><a href="/settings" class="nav-link active">School Settings</a></li>
-                <li><a href="/change-password" class="nav-link">Change Password</a></li>
-                {% endif %}
-            </ul>
-            <div class="user-footer">
-                <div class="user-info">
-                    <span class="user-name">{{ user.full_name if user else 'Administrator' }}</span>
-                    <span class="user-role">{{ user.role if user else 'ADMIN' }}</span>
-                </div>
-                <a href="/logout" class="btn btn-secondary"
-                    style="padding: 0.4rem 0.75rem; font-size: 0.8rem;">Logout</a>
-            </div>
-        </aside>
+        {% include '_sidebar.html' %}
 
         <main class="main-content" style="overflow-y: auto;">
             <div class="header-bar">
@@ -52,6 +19,16 @@
                     <h1 class="page-title">School Timing & Attendance Settings</h1>
                     <p class="page-subtitle">Configure operational hours, threshold rules, and timezone parameters</p>
                 </div>
+                {% if show_erp_school_nav %}
+                <div style="display: flex; gap: 0.5rem;">
+                    {% if can_erp_settings %}
+                    <a href="/erp/settings" class="btn btn-primary" style="font-size: 0.85rem;">ERP Profile &amp; Branding</a>
+                    {% endif %}
+                    {% if can_mobile_devices %}
+                    <a href="/erp/mobile-devices" class="btn btn-secondary" style="font-size: 0.85rem;">Mobile Device Approval</a>
+                    {% endif %}
+                </div>
+                {% endif %}
             </div>
 
             <div class="stat-card" style="max-width: 600px; margin-bottom: 2rem;">

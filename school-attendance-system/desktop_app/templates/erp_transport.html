@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Transport Management — IndicPro ERP</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/xlsx.full.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/erp_documents.js') }}"></script>
+    <style>
+        .tab-bar { display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:1rem; }
+        .tab-pane { display:none; }
+        .tab-pane.active { display:block; }
+        .fgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px,1fr)); gap:0.65rem; align-items:end; }
+        .fg { display:flex; flex-direction:column; gap:0.2rem; }
+        .fg label { font-size:0.78rem; font-weight:600; color:#475569; }
+        .fg input, .fg select { padding:0.44rem 0.6rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; background:#fff; }
+    </style>
+</head>
+<body>
+<div class="app-container">
+    {% include '_sidebar.html' %}
+    <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+        <div class="header-bar">
+            <div>
+                <h1 class="page-title" style="color: #1e3a8a;">Transport Management</h1>
+                <p class="page-subtitle" style="color: #64748b;">Vehicles, drivers, routes, stops, capacity &amp; ownership-scoped transport billing</p>
+            </div>
+        </div>
+
+        <div id="tr-alert" style="display:none; padding:0.85rem 1rem; border-radius:8px; margin-bottom:1rem; font-weight:600;"></div>
+
+        <div class="tab-bar">
+            <button type="button" class="btn btn-primary tab-btn" onclick="switchTrTab('vehicles', this)">Vehicles &amp; Drivers</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTrTab('routes', this)">Routes &amp; Stops</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTrTab('assignments', this)">Student Assignments {% if not transport_caps.assignments_ready %}(Pending 021){% endif %}</button>
+            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTrTab('report', this)">Occupancy Report</button>
+        </div>
+
+        <!-- TAB 1: VEHICLES & DRIVERS (Schema 001-019 Active) -->
+        <section id="tab-vehicles" class="tab-pane active stat-card" style="background:#fff;">
+            <details open style="margin-bottom:1rem;">
+                <summary style="cursor:pointer; font-weight:600; color:#1e3a8a;">+ Register School Vehicle</summary>
+                <div class="fgrid" style="margin-top:0.65rem;">
+                    <div class="fg"><label>Registration No *</label><input id="vh_reg" placeholder="MH12AB1234"></div>
+                    <div class="fg"><label>Type</label><select id="vh_type"><option>BUS</option><option>VAN</option><option>MINIBUS</option><option>OTHER</option></select></div>
+                    <div class="fg"><label>Capacity *</label><input id="vh_cap" type="number" min="1" value="40"></div>
+                    <div class="fg"><label>Driver Name</label><input id="vh_drv" placeholder="Driver Name"></div>
+                    <div class="fg"><label>Driver Phone</label><input id="vh_drv_ph" placeholder="9800000001"></div>
+                    <div class="fg"><label>Helper Name</label><input id="vh_hlp" placeholder="Optional"></div>
+                    <button type="button" class="btn btn-primary" onclick="createVehicle()">Add Vehicle</button>
+                </div>
+            </details>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th>Code</th><th>Reg No</th><th>Type</th><th>Capacity</th><th>Driver</th><th>Phone</th><th>Status</th></tr></thead>
+                    <tbody id="vh-tbody"><tr><td colspan="7">Loading vehicles...</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TAB 2: ROUTES & STOPS (Schema 001-019 Active) -->
+        <section id="tab-routes" class="tab-pane stat-card" style="background:#fff;">
+            <details style="margin-bottom:0.85rem;">
+                <summary style="cursor:pointer; font-weight:600; color:#1e3a8a;">+ Create Transport Route</summary>
+                <div class="fgrid" style="margin-top:0.65rem;">
+                    <div class="fg"><label>Route Name *</label><input id="rt_name" placeholder="North Sector Route"></div>
+                    <div class="fg"><label>Vehicle</label><select id="rt_vh"><option value="">Unassigned</option></select></div>
+                    <div class="fg"><label>Default Monthly Fee</label><input id="rt_fee" type="number" step="0.01" value="1200.00"></div>
+                    <button type="button" class="btn btn-primary" onclick="createRoute()">Create Route</button>
+                </div>
+            </details>
+            <div style="overflow-x:auto; margin-bottom:1rem;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th>Code</th><th>Route Name</th><th>Vehicle</th><th>Default Fee</th><th>Status</th><th>Inspect</th></tr></thead>
+                    <tbody id="rt-tbody"><tr><td colspan="6">Loading routes...</td></tr></tbody>
+                </table>
+            </div>
+            <div class="fgrid" style="margin-bottom:0.75rem;">
+                <div class="fg"><label>Selected Route *</label><select id="st_route" onchange="loadRouteDetail()"></select></div>
+                <div class="fg"><label>Stop Name *</label><input id="st_name" placeholder="Main Chowk"></div>
+                <div class="fg"><label>Order *</label><input id="st_order" type="number" min="1" value="1"></div>
+                <div class="fg"><label>Pickup</label><input id="st_pick" type="time"></div>
+                <div class="fg"><label>Drop</label><input id="st_drop" type="time"></div>
+                <div class="fg"><label>Stop Fee</label><input id="st_fee" type="number" step="0.01"></div>
+                <button type="button" class="btn btn-primary" onclick="addRouteStop()">Add Stop</button>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th>Order</th><th>Stop Name</th><th>Pickup</th><th>Drop</th><th>Monthly Fee</th><th>Action</th></tr></thead>
+                    <tbody id="st-tbody"><tr><td colspan="6">Select a route to inspect stops.</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TAB 3: STUDENT TRANSPORT ASSIGNMENTS (Migration 021 Gated) -->
+        <section id="tab-assignments" class="tab-pane stat-card" style="background:#fff;">
+            {% if not transport_caps.assignments_ready %}
+            <div style="padding:1rem; border:1px solid #f59e0b; background:#fffbeb; color:#92400e; border-radius:8px; margin-bottom:1rem;">
+                <strong>Pending Staged Migration 021:</strong> Student transport assignments and ownership-scoped transport billing sync require staged Migration 021 (<code>021_mobile_attendance_devices_and_transport_sync.sql</code>) to be promoted and applied (active applied migrations: {{ readiness.applied_migrations or 19 }}).<br>
+                Vehicles, routes, stops, and route occupancy reporting above operate normally on schema 001–019. Existing issued invoices and manual EXEMPT fee assignments are preserved.
+            </div>
+            {% else %}
+            <div class="fgrid" style="margin-bottom:0.9rem;">
+                <div class="fg"><label>Session *</label><select id="as_ay"></select></div>
+                <div class="fg"><label>Student *</label><select id="as_stu"></select></div>
+                <div class="fg"><label>Route *</label><select id="as_rt"></select></div>
+                <div class="fg"><label>Explicit Transport Fee Head</label><select id="as_head"><option value="">Select Fee Head (Optional)</option></select></div>
+                <div class="fg"><label>Custom Monthly Fee</label><input id="as_fee" type="number" step="0.01"></div>
+                <div class="fg"><label><input type="checkbox" id="as_sync" checked> Ownership-Scoped Fee Sync</label></div>
+                <button type="button" class="btn btn-primary" onclick="createTransportAssignment()">Save Assignment</button>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th>Student</th><th>Route</th><th>Stop</th><th>Effective Fee</th><th>Billing Sync</th><th>Status</th></tr></thead>
+                    <tbody id="as-tbody"><tr><td colspan="6">Loading assignments...</td></tr></tbody>
+                </table>
+            </div>
+            {% endif %}
+        </section>
+
+        <!-- TAB 4: ROUTE OCCUPANCY REPORT (Schema 001-019 Active) -->
+        <section id="tab-report" class="tab-pane stat-card" style="background:#fff;">
+            <div style="display:flex; gap:0.5rem; margin-bottom:0.85rem;">
+                <button type="button" class="btn btn-primary" onclick="loadOccupancyReport()">Refresh Occupancy Report</button>
+                <button type="button" class="btn btn-secondary" onclick="exportOcc('pdf')">PDF</button>
+                <button type="button" class="btn btn-secondary" onclick="exportOcc('xlsx')">Excel</button>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th>Route Code</th><th>Route Name</th><th>Vehicle</th><th>Capacity</th><th>Active Students</th><th>Available</th><th>Expected Monthly Revenue</th></tr></thead>
+                    <tbody id="occ-tbody"><tr><td colspan="7">Click Refresh to load report.</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script>
+const DESKTOP_CSRF = {{ desktop_csrf_token | tojson }};
+const ASSIGNMENTS_READY = {{ transport_caps.assignments_ready | tojson }};
+const esc = (v) => window.ErpDocs.escHtml(v);
+let _inFlight = false;
+let _occRows = [];
+
+function showTrAlert(msg, isErr) {
+    const el = document.getElementById('tr-alert');
+    el.style.display = 'block';
+    el.style.background = isErr ? '#fef2f2' : '#ecfdf5';
+    el.style.color = isErr ? '#991b1b' : '#065f46';
+    el.textContent = msg;
+}
+
+function switchTrTab(id, btn) {
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.replace('btn-primary', 'btn-secondary'));
+    document.getElementById('tab-' + id).classList.add('active');
+    btn.classList.replace('btn-secondary', 'btn-primary');
+}
+
+async function trApi(url, method = 'GET', jsonBody = null) {
+    const opts = { method, headers: {} };
+    if (method !== 'GET' && method !== 'DELETE') {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.headers['X-CSRF-Token'] = DESKTOP_CSRF;
+        opts.body = JSON.stringify(jsonBody || {});
+    } else if (method === 'DELETE') {
+        opts.headers['X-CSRF-Token'] = DESKTOP_CSRF;
+    }
+    const res = await fetch(url, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+        showTrAlert((data.error && data.error.message) || `Request failed (${res.status})`, true);
+        return { ok: false, data };
+    }
+    return { ok: true, data: data.data || {} };
+}
+
+async function initTransport() {
+    await Promise.all([loadVehicles(), loadRoutes(), loadOccupancyReport()]);
+    if (ASSIGNMENTS_READY) {
+        await loadAssignmentsRefs();
+        await loadAssignments();
+    }
+}
+
+async function loadVehicles() {
+    const res = await trApi('/api/desktop/erp/transport/vehicles?limit=100');
+    if (!res.ok) return;
+    const list = res.data.vehicles || [];
+    document.getElementById('rt_vh').innerHTML = `<option value="">Unassigned</option>` + list.map(v => `<option value="${esc(v.id)}">${esc(v.vehicle_code)} (${esc(v.registration_no)})</option>`).join('');
+    document.getElementById('vh-tbody').innerHTML = list.map(v => `<tr>
+        <td>${esc(v.vehicle_code)}</td><td><strong>${esc(v.registration_no)}</strong></td><td>${esc(v.vehicle_type)}</td>
+        <td>${esc(v.capacity)}</td><td>${esc(v.driver_name || '—')}</td><td>${esc(v.driver_phone || '—')}</td><td><span class="badge">${esc(v.status)}</span></td>
+    </tr>`).join('') || '<tr><td colspan="7">No vehicles registered.</td></tr>';
+}
+
+async function createVehicle() {
+    if (_inFlight) return; _inFlight = true;
+    try {
+        const res = await trApi('/api/desktop/erp/transport/vehicles', 'POST', {
+            registration_no: document.getElementById('vh_reg').value.trim(),
+            vehicle_type: document.getElementById('vh_type').value,
+            capacity: Number(document.getElementById('vh_cap').value || 0),
+            driver_name: document.getElementById('vh_drv').value.trim() || null,
+            driver_phone: document.getElementById('vh_drv_ph').value.trim() || null,
+            helper_name: document.getElementById('vh_hlp').value.trim() || null,
+        });
+        if (res.ok) { showTrAlert('Vehicle registered.'); await loadVehicles(); }
+    } finally { _inFlight = false; }
+}
+
+async function loadRoutes() {
+    const res = await trApi('/api/desktop/erp/transport/routes?limit=100');
+    if (!res.ok) return;
+    const list = res.data.routes || [];
+    const optHtml = `<option value="">Select Route...</option>` + list.map(r => `<option value="${esc(r.id)}">${esc(r.route_code)} — ${esc(r.route_name)}</option>`).join('');
+    document.getElementById('st_route').innerHTML = optHtml;
+    if (document.getElementById('as_rt')) document.getElementById('as_rt').innerHTML = optHtml;
+    document.getElementById('rt-tbody').innerHTML = list.map(r => `<tr>
+        <td>${esc(r.route_code)}</td><td><strong>${esc(r.route_name)}</strong></td><td>${esc(r.vehicle_registration_no || r.vehicle_id || '—')}</td>
+        <td>INR ${esc(r.default_monthly_fee || '0.00')}</td><td><span class="badge">${esc(r.status)}</span></td>
+        <td><button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:0.25rem 0.5rem;" data-rid="${esc(r.id)}" onclick="inspectRoute(this.dataset.rid)">Stops</button></td>
+    </tr>`).join('') || '<tr><td colspan="6">No transport routes configured.</td></tr>';
+}
+
+function inspectRoute(rid) {
+    document.getElementById('st_route').value = rid;
+    loadRouteDetail();
+}
+
+async function createRoute() {
+    if (_inFlight) return; _inFlight = true;
+    try {
+        const res = await trApi('/api/desktop/erp/transport/routes', 'POST', {
+            route_name: document.getElementById('rt_name').value.trim(),
+            vehicle_id: document.getElementById('rt_vh').value || null,
+            default_monthly_fee: document.getElementById('rt_fee').value || '0.00',
+        });
+        if (res.ok) { showTrAlert('Transport route created.'); await loadRoutes(); }
+    } finally { _inFlight = false; }
+}
+
+async function loadRouteDetail() {
+    const rid = document.getElementById('st_route').value;
+    if (!rid) return;
+    const res = await trApi(`/api/desktop/erp/transport/routes/${rid}`);
+    if (!res.ok) return;
+    const stops = res.data.stops || [];
+    document.getElementById('st-tbody').innerHTML = stops.map(s => `<tr>
+        <td>${esc(s.stop_order)}</td><td>${esc(s.stop_name)}</td><td>${esc(s.pickup_time || '—')}</td><td>${esc(s.drop_time || '—')}</td>
+        <td>${s.monthly_fee !== null && s.monthly_fee !== undefined ? `INR ${esc(s.monthly_fee)}` : 'Route Default'}</td>
+        <td><button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:0.2rem 0.45rem;" data-sid="${esc(s.id)}" onclick="deleteStop(this.dataset.sid)">Remove</button></td>
+    </tr>`).join('') || '<tr><td colspan="6">No stops added to this route yet.</td></tr>';
+}
+
+async function addRouteStop() {
+    const rid = document.getElementById('st_route').value;
+    if (!rid) return showTrAlert('Select a route first.', true);
+    const res = await trApi(`/api/desktop/erp/transport/routes/${rid}/stops`, 'POST', {
+        stop_name: document.getElementById('st_name').value.trim(),
+        stop_order: Number(document.getElementById('st_order').value || 1),
+        pickup_time: document.getElementById('st_pick').value || null,
+        drop_time: document.getElementById('st_drop').value || null,
+        monthly_fee: document.getElementById('st_fee').value || null,
+    });
+    if (res.ok) { showTrAlert('Stop added cleanly.'); await loadRouteDetail(); }
+}
+
+async function deleteStop(sid) {
+    const rid = document.getElementById('st_route').value;
+    const res = await trApi(`/api/desktop/erp/transport/routes/${rid}/stops/${sid}`, 'DELETE');
+    if (res.ok) { showTrAlert('Stop removed.'); await loadRouteDetail(); }
+}
+
+async function loadAssignmentsRefs() {
+    const [ayRes, stuRes, hdRes] = await Promise.all([
+        trApi('/api/desktop/erp/academics/sessions'),
+        trApi('/api/desktop/erp/students?limit=100'),
+        trApi('/api/desktop/erp/billing/fee-heads'),
+    ]);
+    document.getElementById('as_ay').innerHTML = ((ayRes.data && ayRes.data.sessions) || []).map(s => `<option value="${esc(s.id)}">${esc(s.year_code || s.name)}</option>`).join('');
+    document.getElementById('as_stu').innerHTML = ((stuRes.data && stuRes.data.students) || []).map(s => `<option value="${esc(s.id)}">${esc(s.full_name)} (${esc(s.admission_no || s.student_code)})</option>`).join('');
+    const trHeads = ((hdRes.data && hdRes.data.fee_heads) || []).filter(h => h.category === 'TRANSPORT');
+    document.getElementById('as_head').innerHTML = `<option value="">Select Fee Head (Optional)</option>` + trHeads.map(h => `<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('');
+}
+
+async function loadAssignments() {
+    if (!ASSIGNMENTS_READY) return;
+    const res = await trApi('/api/desktop/erp/transport/assignments?limit=100');
+    if (!res.ok) return;
+    const list = res.data.assignments || [];
+    document.getElementById('as-tbody').innerHTML = list.map(a => `<tr>
+        <td>${esc(a.student_name)} (${esc(a.student_code)})</td><td>${esc(a.route_name)}</td><td>${esc(a.stop_name || '—')}</td>
+        <td>INR ${esc(a.effective_monthly_fee || '0.00')}</td><td>${esc(a.synced_fee_assignment_id ? 'SYNCED' : 'UNLINKED')}</td><td><span class="badge">${esc(a.status)}</span></td>
+    </tr>`).join('') || '<tr><td colspan="6">No student transport assignments found.</td></tr>';
+}
+
+async function createTransportAssignment() {
+    if (!ASSIGNMENTS_READY) return showTrAlert('Migration 021 is not active yet.', true);
+    if (_inFlight) return; _inFlight = true;
+    try {
+        const res = await trApi('/api/desktop/erp/transport/assignments', 'POST', {
+            academic_year_id: document.getElementById('as_ay').value,
+            student_id: document.getElementById('as_stu').value,
+            route_id: document.getElementById('as_rt').value,
+            fee_head_id: document.getElementById('as_head').value || null,
+            custom_monthly_fee: document.getElementById('as_fee').value || null,
+            sync_billing: document.getElementById('as_sync').checked,
+        });
+        if (res.ok) { showTrAlert('Transport assignment saved.'); await loadAssignments(); }
+    } finally { _inFlight = false; }
+}
+
+async function loadOccupancyReport() {
+    const res = await trApi('/api/desktop/erp/reports/transport_route_occupancy?limit=100');
+    if (!res.ok) return;
+    _occRows = res.data.items || [];
+    document.getElementById('occ-tbody').innerHTML = _occRows.map(r => `<tr>
+        <td>${esc(r.route_code)}</td><td>${esc(r.route_name)}</td><td>${esc(r.registration_no || r.vehicle_code || '—')}</td>
+        <td>${esc(r.vehicle_capacity || 0)}</td><td>${esc(r.active_students || 0)}</td><td>${esc(r.available_seats || 0)}</td>
+        <td>INR ${esc(r.expected_monthly_revenue || '0.00')}</td>
+    </tr>`).join('') || '<tr><td colspan="7">No route occupancy data available.</td></tr>';
+}
+
+function exportOcc(fmt) {
+    if (!_occRows.length) return showTrAlert('Refresh occupancy report first.', true);
+    const cols = ['Route Code', 'Route Name', 'Vehicle', 'Capacity', 'Active Students', 'Available', 'Expected Monthly Revenue'];
+    const rows = _occRows.map(r => [r.route_code, r.route_name, r.registration_no || r.vehicle_code || '', r.vehicle_capacity, r.active_students, r.available_seats, r.expected_monthly_revenue]);
+    return fmt === 'xlsx'
+        ? window.ErpDocs.exportTableXLSX('TransportOccupancy', cols, rows, 'transport_route_occupancy.xlsx')
+        : window.ErpDocs.exportBrandedTablePDF('Transport Route Occupancy Report', 'Authorized School Transport Summary', cols, rows, 'transport_route_occupancy.pdf');
+}
+
+document.addEventListener('DOMContentLoaded', initTransport);
+</script>
+</body>
+</html>
