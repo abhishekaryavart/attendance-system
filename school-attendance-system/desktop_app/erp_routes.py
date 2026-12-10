@@ -36,6 +36,7 @@ from desktop_app.erp_client import (
     ROLE_DESKTOP_PERMISSIONS,
     build_erp_navigation_context,
     erp_client,
+    sanitize_client_error_message,
     scrub_sensitive_fields,
 )
 from desktop_app.image_utils import optimize_branding_image, optimize_student_photo
@@ -120,7 +121,8 @@ def _json_proxy_response(res: dict[str, Any]):
             "message": res.get("message") or "OK",
         }
     else:
-        err = res.get("error") or {"code": f"HTTP_{status}", "message": "Request failed."}
+        err = dict(res.get("error") or {"code": f"HTTP_{status}", "message": "Request failed."})
+        err["message"] = sanitize_client_error_message(err.get("message"), "Request failed.")
         payload = {
             "success": False,
             "error": scrub_sensitive_fields(err),
@@ -249,7 +251,7 @@ def erp_workspace():
     if guard is not None:
         return guard
 
-    erp_client.fetch_effective_access()
+    erp_client.fetch_effective_access(force=True)
     readiness = erp_client.fetch_readiness()
     identity = session.get("erp_identity") or session.get("admin_user") or {}
     return _no_store_html(
@@ -259,6 +261,30 @@ def erp_workspace():
             erp_identity=scrub_sensitive_fields(identity),
             readiness=readiness,
         )
+    )
+
+
+@desktop_erp_bp.route("/api/desktop/erp/effective-access/refresh", methods=["POST"])
+def refresh_desktop_effective_access():
+    guard = _require_school_api_role(("TEACHER_ADMIN", "TEACHER", "CASHIER"))
+    if guard is not None:
+        return guard
+    access = erp_client.fetch_effective_access(force=True)
+    nav_ctx = build_erp_navigation_context()
+    return _json_proxy_response(
+        {
+            "ok": bool(access),
+            "status_code": 200 if access else 503,
+            "data": {
+                "effective_access": access,
+                "erp_subscription_valid": nav_ctx["erp_subscription_valid"],
+                "active_module_count": len(nav_ctx["erp_active_nav_items"]),
+            },
+            "message": "ERP modules and permissions refreshed.",
+            "error": None
+            if access
+            else {"code": "ERP_ACCESS_UNAVAILABLE", "message": "Unable to refresh ERP access rights right now."},
+        }
     )
 
 
@@ -948,8 +974,11 @@ def proxy_platform_school_effective_access(school_id: str):
     guard = _require_platform_api()
     if guard is not None:
         return guard
+    uid = _valid_uuid(school_id)
+    if not uid:
+        return _bad_id_response("school_id")
     return _json_proxy_response(
-        erp_client.request("GET", f"/api/erp/platform/schools/{school_id}/effective-access", scope="platform")
+        erp_client.request("GET", f"/api/erp/platform/schools/{uid}/effective-access", scope="platform")
     )
 
 
@@ -958,24 +987,28 @@ def proxy_platform_school_subscriptions(school_id: str):
     guard = _require_platform_api()
     if guard is not None:
         return guard
+    uid = _valid_uuid(school_id)
+    if not uid:
+        return _bad_id_response("school_id")
     if request.method == "GET":
         return _json_proxy_response(
             erp_client.request(
                 "GET",
-                f"/api/erp/platform/schools/{school_id}/subscriptions",
+                f"/api/erp/platform/schools/{uid}/subscriptions",
                 scope="platform",
                 params=request.args,
             )
         )
     payload = request.get_json(silent=True) or {}
-    return _json_proxy_response(
-        erp_client.request(
-            "POST",
-            f"/api/erp/platform/schools/{school_id}/subscriptions",
-            scope="platform",
-            json_body=payload,
-        )
+    res = erp_client.request(
+        "POST",
+        f"/api/erp/platform/schools/{uid}/subscriptions",
+        scope="platform",
+        json_body=payload,
     )
+    if res["ok"]:
+        erp_client.invalidate_access_cache()
+    return _json_proxy_response(res)
 
 
 @desktop_erp_bp.route(
@@ -986,15 +1019,22 @@ def proxy_platform_update_subscription(school_id: str, subscription_id: str):
     guard = _require_platform_api()
     if guard is not None:
         return guard
+    uid = _valid_uuid(school_id)
+    if not uid:
+        return _bad_id_response("school_id")
+    sub_uid = _valid_uuid(subscription_id)
+    if not sub_uid:
+        return _bad_id_response("subscription_id")
     payload = request.get_json(silent=True) or {}
-    return _json_proxy_response(
-        erp_client.request(
-            "PATCH",
-            f"/api/erp/platform/schools/{school_id}/subscriptions/{subscription_id}",
-            scope="platform",
-            json_body=payload,
-        )
+    res = erp_client.request(
+        "PATCH",
+        f"/api/erp/platform/schools/{uid}/subscriptions/{sub_uid}",
+        scope="platform",
+        json_body=payload,
     )
+    if res["ok"]:
+        erp_client.invalidate_access_cache()
+    return _json_proxy_response(res)
 
 
 @desktop_erp_bp.route("/api/desktop/erp/platform/schools/<school_id>/modules", methods=["GET"])
@@ -1002,8 +1042,11 @@ def proxy_platform_school_modules(school_id: str):
     guard = _require_platform_api()
     if guard is not None:
         return guard
+    uid = _valid_uuid(school_id)
+    if not uid:
+        return _bad_id_response("school_id")
     return _json_proxy_response(
-        erp_client.request("GET", f"/api/erp/platform/schools/{school_id}/modules", scope="platform")
+        erp_client.request("GET", f"/api/erp/platform/schools/{uid}/modules", scope="platform")
     )
 
 
@@ -1012,15 +1055,19 @@ def proxy_platform_set_module(school_id: str, module_key: str):
     guard = _require_platform_api()
     if guard is not None:
         return guard
+    uid = _valid_uuid(school_id)
+    if not uid:
+        return _bad_id_response("school_id")
     payload = request.get_json(silent=True) or {}
-    return _json_proxy_response(
-        erp_client.request(
-            "PUT",
-            f"/api/erp/platform/schools/{school_id}/modules/{module_key}",
-            scope="platform",
-            json_body=payload,
-        )
+    res = erp_client.request(
+        "PUT",
+        f"/api/erp/platform/schools/{uid}/modules/{module_key}",
+        scope="platform",
+        json_body=payload,
     )
+    if res["ok"]:
+        erp_client.invalidate_access_cache()
+    return _json_proxy_response(res)
 
 
 @desktop_erp_bp.route("/api/desktop/erp/platform/schools/<school_id>/features/<feature_key>", methods=["PUT"])
@@ -1028,15 +1075,19 @@ def proxy_platform_set_feature(school_id: str, feature_key: str):
     guard = _require_platform_api()
     if guard is not None:
         return guard
+    uid = _valid_uuid(school_id)
+    if not uid:
+        return _bad_id_response("school_id")
     payload = request.get_json(silent=True) or {}
-    return _json_proxy_response(
-        erp_client.request(
-            "PUT",
-            f"/api/erp/platform/schools/{school_id}/features/{feature_key}",
-            scope="platform",
-            json_body=payload,
-        )
+    res = erp_client.request(
+        "PUT",
+        f"/api/erp/platform/schools/{uid}/features/{feature_key}",
+        scope="platform",
+        json_body=payload,
     )
+    if res["ok"]:
+        erp_client.invalidate_access_cache()
+    return _json_proxy_response(res)
 
 
 # ==============================================================================
@@ -2203,17 +2254,17 @@ def erp_exams_view():
     erp_client.fetch_effective_access()
     readiness = erp_client.fetch_readiness()
     role = str(session.get("role") or "").upper()
-    is_admin = role == "TEACHER_ADMIN"
+    perms = ROLE_DESKTOP_PERMISSIONS.get(role, frozenset())
     exam_caps = {
-        "manage": is_admin,
-        "grading": is_admin,
-        "schedules_write": is_admin,
-        "admit_read": is_admin,
-        "admit_issue": is_admin,
-        "override_fee": is_admin,
-        "marks_write": role in ("TEACHER_ADMIN", "TEACHER"),
-        "results_publish": is_admin,
-        "results_read": role in ("TEACHER_ADMIN", "TEACHER"),
+        "manage": "exams:manage" in perms,
+        "grading": "exams:grading:manage" in perms,
+        "schedules_write": "exams:schedules:write" in perms,
+        "admit_read": "admit_cards:read" in perms,
+        "admit_issue": "admit_cards:issue" in perms,
+        "override_fee": "admit_cards:override_fee_gate" in perms,
+        "marks_write": "exams:marks:write" in perms,
+        "results_publish": "exams:results:publish" in perms,
+        "results_read": "exams:results:read" in perms,
     }
     return _no_store_html(
         render_template("erp_exams.html", user=session.get("admin_user"), readiness=readiness, exam_caps=exam_caps)
@@ -2227,8 +2278,12 @@ def erp_transport_view():
         return guard
     erp_client.fetch_effective_access()
     readiness = erp_client.fetch_readiness()
+    role = str(session.get("role") or "").upper()
+    perms = ROLE_DESKTOP_PERMISSIONS.get(role, frozenset())
     transport_caps = {
-        "routes_write": True,
+        "routes_write": "transport:routes:write" in perms,
+        "assignments_read": "transport:assignments:read" in perms,
+        "assignments_write": "transport:assignments:write" in perms,
         "assignments_ready": bool(readiness.get("ready") and readiness.get("migration_021_applied", False)),
     }
     return _no_store_html(

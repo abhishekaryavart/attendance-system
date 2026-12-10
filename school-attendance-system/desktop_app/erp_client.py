@@ -45,47 +45,164 @@ SENSITIVE_RESPONSE_KEYS = frozenset(
     }
 )
 
-# Authoritative role -> desktop navigation capability map (mirrors erp_backend/app/auth/permissions.py)
-ROLE_DESKTOP_PERMISSIONS: dict[str, frozenset[str]] = {
-    "TEACHER_ADMIN": frozenset(
+# Mobile-only attendance write / self-registration permissions NEVER granted to desktop sessions
+MOBILE_ONLY_DESKTOP_EXCLUDED: frozenset[str] = frozenset(
+    {
+        "attendance:student:mark",
+        "attendance:student:correct",
+        "attendance:mobile_devices:register",
+    }
+)
+
+_TEACHER_DESKTOP_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        "school:access:read",
+        "academics:sessions:read",
+        "academics:classes:read",
+        "academics:sections:read",
+        "academics:subjects:read",
+        "academics:assignments:read_own",
+        "academics:configuration:read",
+        "students:read",
+        "students:enrollments:read",
+        "exams:read",
+        "exams:schedules:read",
+        "exams:marks:read",
+        "exams:marks:write",
+        "exams:results:read",
+        "attendance:student:read",
+        "attendance:student:reports:read",
+        "communication:notices:read",
+        "reports:hub:read",
+    }
+)
+
+_CASHIER_DESKTOP_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        "school:access:read",
+        "academics:sessions:read",
+        "academics:classes:read",
+        "academics:sections:read",
+        "academics:subjects:read",
+        "academics:configuration:read",
+        "students:read",
+        "students:enrollments:read",
+        "students:guardians:read",
+        "fees:heads:read",
+        "fees:structures:read",
+        "fees:assignments:read",
+        "fees:concessions:read",
+        "fees:policies:read",
+        "billing:periods:read",
+        "billing:late_fees:read",
+        "billing:invoices:read",
+        "billing:invoices:preview",
+        "billing:invoices:generate",
+        "billing:invoices:pdf",
+        "payments:read",
+        "payments:preview",
+        "payments:collect",
+        "payments:advance:utilize",
+        "payments:receipts:read",
+        "payments:refunds:read",
+        "payments:refunds:request",
+        "payments:cheques:read",
+        "payments:cheques:collect",
+        "payments:reports:read",
+        "payments:closings:read",
+        "payments:closings:submit",
+        "reports:hub:read",
+    }
+)
+
+_TEACHER_ADMIN_DESKTOP_PERMISSIONS: frozenset[str] = (
+    _TEACHER_DESKTOP_PERMISSIONS
+    | _CASHIER_DESKTOP_PERMISSIONS
+    | frozenset(
         {
+            "school:cashiers:read",
+            "school:cashiers:create",
+            "school:cashiers:update",
+            "school:cashiers:status",
+            "school:cashiers:password_reset",
+            "school:audit:read",
             "school:dashboard:read",
             "school:settings:read",
+            "school:settings:write",
             "school:branding:read",
-            "school:cashiers:read",
-            "attendance:mobile_devices:manage",
-            "academics:sessions:read",
+            "school:branding:write",
+            "school:signatories:manage",
+            "academics:sessions:create",
+            "academics:sessions:update",
+            "academics:sessions:activate",
+            "academics:sessions:close",
+            "academics:classes:manage",
+            "academics:sections:manage",
+            "academics:subjects:manage",
+            "academics:assignments:read",
+            "academics:assignments:manage",
             "admissions:read",
-            "students:read",
-            "billing:invoices:read",
-            "payments:read",
-            "exams:read",
+            "admissions:create",
+            "admissions:review",
+            "admissions:approve",
+            "admissions:reject",
+            "students:update",
+            "students:documents:manage",
+            "students:guardians:manage",
+            "students:enrollments:manage",
+            "students:import:preview",
+            "students:import:execute",
+            "students:promotion:preview",
+            "students:promotion:execute",
+            "students:lifecycle:manage",
+            "students:medical:read",
+            "students:medical:manage",
+            "students:identifiers:read",
+            "students:identifiers:manage",
+            "files:read",
+            "files:upload",
+            "files:delete",
+            "fees:heads:write",
+            "fees:structures:write",
+            "fees:assignments:write",
+            "fees:concessions:write",
+            "fees:concessions:approve",
+            "fees:policies:write",
+            "billing:periods:write",
+            "billing:late_fees:write",
+            "billing:late_fees:apply",
+            "billing:invoices:bulk_generate",
+            "billing:invoices:void",
+            "reports:finance:read",
+            "payments:refunds:approve",
+            "payments:refunds:complete",
+            "payments:reversals:manage",
+            "payments:cheques:manage",
+            "payments:closings:approve",
+            "exams:manage",
+            "exams:schedules:write",
+            "exams:results:publish",
+            "exams:grading:manage",
+            "admit_cards:read",
+            "admit_cards:issue",
+            "admit_cards:override_fee_gate",
             "transport:routes:read",
-            "attendance:student:reports:read",
+            "transport:routes:write",
+            "transport:assignments:read",
+            "transport:assignments:write",
+            "attendance:mobile_devices:manage",
             "communication:notices:manage",
-            "reports:hub:read",
         }
-    ),
-    "TEACHER": frozenset(
-        {
-            "exams:read",
-            "exams:marks:write",
-            "attendance:student:reports:read",
-            "communication:notices:read",
-            "reports:hub:read",
-        }
-    ),
-    "CASHIER": frozenset(
-        {
-            "students:read",
-            "billing:invoices:read",
-            "payments:read",
-            "payments:collect",
-            "reports:hub:read",
-        }
-    ),
-    "QR_OPERATOR": frozenset(),
-    "QR_STAFF": frozenset(),
+    )
+)
+
+# Synchronized desktop permission matrix (parity-tested against erp_backend/app/auth/permissions.py)
+ROLE_DESKTOP_PERMISSIONS: dict[str, frozenset[str]] = {
+    "TEACHER_ADMIN": _TEACHER_ADMIN_DESKTOP_PERMISSIONS - MOBILE_ONLY_DESKTOP_EXCLUDED,
+    "TEACHER": _TEACHER_DESKTOP_PERMISSIONS - MOBILE_ONLY_DESKTOP_EXCLUDED,
+    "CASHIER": _CASHIER_DESKTOP_PERMISSIONS - MOBILE_ONLY_DESKTOP_EXCLUDED,
+    "QR_OPERATOR": frozenset({"school:access:read"}),
+    "QR_STAFF": frozenset({"school:access:read"}),
 }
 
 ACTIVE_ERP_WORKSPACES: dict[str, dict[str, Any]] = {
@@ -187,6 +304,32 @@ def scrub_sensitive_fields(payload: Any) -> Any:
     if isinstance(payload, list):
         return [scrub_sensitive_fields(item) for item in payload]
     return payload
+
+
+def sanitize_client_error_message(raw_message: Any, fallback: str = "Operation could not be completed.") -> str:
+    """Ensure raw database constraint names, stack traces, or connection URLs never leak to UI."""
+    text = str(raw_message or "").strip()
+    if not text:
+        return fallback
+    lower = text.lower()
+    if "uq_school_active_subscription_scope" in lower:
+        return "An active subscription already exists for this school and scope. Please edit or cancel the existing subscription instead."
+    if any(
+        tok in lower
+        for tok in (
+            "violates unique constraint",
+            "duplicate resource",
+            "traceback (most recent call last)",
+            "postgresql://",
+            "postgres://",
+            "psycopg2",
+            "pgcode",
+            "detail: key",
+            "sqlstate",
+        )
+    ):
+        return fallback
+    return text
 
 
 def _is_requests_mocked(method: str) -> bool:
@@ -303,7 +446,7 @@ class ERPApiClient:
                     "data": None,
                     "error": {
                         "code": str(err.get("code") or f"HTTP_{status}"),
-                        "message": str(err.get("message") or "ERP request failed."),
+                        "message": sanitize_client_error_message(err.get("message"), "ERP request failed."),
                         "details": err.get("details"),
                     },
                 }
@@ -314,7 +457,10 @@ class ERPApiClient:
                     "data": None,
                     "error": {
                         "code": str(body.get("error") or f"HTTP_{status}").upper(),
-                        "message": str(body.get("message") or body.get("error") or "ERP request failed."),
+                        "message": sanitize_client_error_message(
+                            body.get("message") or body.get("error"),
+                            "ERP request failed.",
+                        ),
                     },
                 }
 
@@ -399,6 +545,10 @@ class ERPApiClient:
         session["erp_readiness_fetched_at"] = now
         return state
 
+    def invalidate_access_cache(self) -> None:
+        session.pop("erp_access", None)
+        session.pop("erp_access_fetched_at", None)
+
     def fetch_effective_access(self, *, force: bool = False) -> dict[str, Any] | None:
         cached = session.get("erp_access")
         fetched_at = float(session.get("erp_access_fetched_at") or 0)
@@ -406,7 +556,7 @@ class ERPApiClient:
         if not force and isinstance(cached, dict) and (now - fetched_at) < DesktopConfig.ERP_ACCESS_CACHE_TTL_SECONDS:
             return cached
 
-        if not session.get("erp_jwt"):
+        if not session.get("erp_jwt") and not session.get("admin_jwt"):
             return None
 
         res = self.request("GET", "/api/erp/school/effective-access", scope="school")
@@ -415,6 +565,10 @@ class ERPApiClient:
             session["erp_access_fetched_at"] = now
             session["erp_state"] = "READY"
             return res["data"]
+        if res.get("status_code") in (401, 403):
+            session.pop("erp_access", None)
+            session.pop("erp_access_fetched_at", None)
+            return None
         return cached if isinstance(cached, dict) else None
 
     # ------------------------------------------------------------------

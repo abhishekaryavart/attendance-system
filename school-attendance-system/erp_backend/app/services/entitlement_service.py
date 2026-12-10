@@ -10,6 +10,13 @@ from app.repositories.module_control_repository import ModuleControlRepository
 from app.repositories.school_registry_repository import SchoolRegistryRepository
 from app.repositories.subscription_repository import SubscriptionRepository, SubscriptionRow
 from app.utils.exceptions import ForbiddenError, NotFoundError, ValidationError
+from app.utils.timezone import (
+    DEFAULT_SCHOOL_TIMEZONE,
+    compute_remaining_days,
+    evaluate_subscription_validity,
+    format_local_iso,
+    resolve_school_tz,
+)
 from app.utils.validators import parse_uuid
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -20,103 +27,90 @@ def _evaluate_scope_subscription(
     live_sub: SubscriptionRow | None,
     latest_sub: SubscriptionRow | None,
     now: datetime,
+    *,
+    tz_name: str = DEFAULT_SCHOOL_TIMEZONE,
 ) -> dict[str, Any]:
+    resolved_tz, _ = resolve_school_tz(tz_name)
     if live_sub is None:
         if latest_sub is None:
             return {
                 "scope": scope,
                 "is_valid": False,
                 "effective_status": "MISSING",
+                "effective_state_label": "MISSING",
+                "timezone": resolved_tz,
                 "grace_policy": None,
                 "plan_code": None,
                 "plan_name": None,
                 "starts_at": None,
                 "ends_at": None,
                 "grace_ends_at": None,
+                "starts_at_local": None,
+                "ends_at_local": None,
+                "grace_ends_at_local": None,
                 "blocked_reason": f"MISSING_{scope}_SUBSCRIPTION",
             }
+        _, internal_status, display_label = evaluate_subscription_validity(
+            status=latest_sub.status,
+            starts_at=latest_sub.starts_at,
+            ends_at=latest_sub.ends_at,
+            grace_ends_at=latest_sub.grace_ends_at,
+            grace_policy=latest_sub.grace_policy,
+            now=now,
+        )
         return {
             "scope": scope,
             "is_valid": False,
             "effective_status": latest_sub.status,
+            "effective_state_label": display_label,
+            "timezone": resolved_tz,
             "grace_policy": latest_sub.grace_policy,
             "plan_code": latest_sub.plan_code,
             "plan_name": latest_sub.plan_name,
             "starts_at": latest_sub.starts_at.isoformat(),
             "ends_at": latest_sub.ends_at.isoformat(),
             "grace_ends_at": latest_sub.grace_ends_at.isoformat() if latest_sub.grace_ends_at else None,
-            "blocked_reason": f"{scope}_SUBSCRIPTION_{latest_sub.status}",
+            "starts_at_local": format_local_iso(latest_sub.starts_at, resolved_tz),
+            "ends_at_local": format_local_iso(latest_sub.ends_at, resolved_tz),
+            "grace_ends_at_local": format_local_iso(latest_sub.grace_ends_at, resolved_tz),
+            "blocked_reason": f"{scope}_SUBSCRIPTION_{internal_status}",
         }
 
-    in_primary_window = live_sub.starts_at <= now <= live_sub.ends_at
-    in_grace_window = live_sub.grace_ends_at is not None and live_sub.ends_at < now <= live_sub.grace_ends_at
-
-    if live_sub.status in ("TRIAL", "ACTIVE") and in_primary_window:
-        return {
-            "scope": scope,
-            "is_valid": True,
-            "effective_status": live_sub.status,
-            "grace_policy": live_sub.grace_policy,
-            "plan_code": live_sub.plan_code,
-            "plan_name": live_sub.plan_name,
-            "starts_at": live_sub.starts_at.isoformat(),
-            "ends_at": live_sub.ends_at.isoformat(),
-            "grace_ends_at": live_sub.grace_ends_at.isoformat() if live_sub.grace_ends_at else None,
-            "blocked_reason": None,
-        }
-
-    if (live_sub.status == "GRACE" and (live_sub.grace_ends_at is None or now <= live_sub.grace_ends_at)) or in_grace_window:
-        if live_sub.grace_policy == "LOCKED":
-            return {
-                "scope": scope,
-                "is_valid": False,
-                "effective_status": "GRACE_LOCKED",
-                "grace_policy": live_sub.grace_policy,
-                "plan_code": live_sub.plan_code,
-                "plan_name": live_sub.plan_name,
-                "starts_at": live_sub.starts_at.isoformat(),
-                "ends_at": live_sub.ends_at.isoformat(),
-                "grace_ends_at": live_sub.grace_ends_at.isoformat() if live_sub.grace_ends_at else None,
-                "blocked_reason": f"{scope}_SUBSCRIPTION_GRACE_LOCKED",
-            }
-        return {
-            "scope": scope,
-            "is_valid": True,
-            "effective_status": "GRACE",
-            "grace_policy": live_sub.grace_policy,
-            "plan_code": live_sub.plan_code,
-            "plan_name": live_sub.plan_name,
-            "starts_at": live_sub.starts_at.isoformat(),
-            "ends_at": live_sub.ends_at.isoformat(),
-            "grace_ends_at": live_sub.grace_ends_at.isoformat() if live_sub.grace_ends_at else None,
-            "blocked_reason": None,
-        }
-
-    if now < live_sub.starts_at:
-        return {
-            "scope": scope,
-            "is_valid": False,
-            "effective_status": "NOT_STARTED",
-            "grace_policy": live_sub.grace_policy,
-            "plan_code": live_sub.plan_code,
-            "plan_name": live_sub.plan_name,
-            "starts_at": live_sub.starts_at.isoformat(),
-            "ends_at": live_sub.ends_at.isoformat(),
-            "grace_ends_at": live_sub.grace_ends_at.isoformat() if live_sub.grace_ends_at else None,
-            "blocked_reason": f"{scope}_SUBSCRIPTION_NOT_STARTED",
-        }
-
+    is_valid, internal_status, display_label = evaluate_subscription_validity(
+        status=live_sub.status,
+        starts_at=live_sub.starts_at,
+        ends_at=live_sub.ends_at,
+        grace_ends_at=live_sub.grace_ends_at,
+        grace_policy=live_sub.grace_policy,
+        now=now,
+    )
+    rem_days, grace_rem_days = compute_remaining_days(
+        starts_at=live_sub.starts_at,
+        ends_at=live_sub.ends_at,
+        grace_ends_at=live_sub.grace_ends_at,
+        now=now,
+    )
+    blocked_reason = None
+    if not is_valid:
+        blocked_reason = f"{scope}_SUBSCRIPTION_{internal_status}"
     return {
         "scope": scope,
-        "is_valid": False,
-        "effective_status": "EXPIRED",
+        "is_valid": is_valid,
+        "effective_status": internal_status,
+        "effective_state_label": display_label,
+        "remaining_days": rem_days if display_label in ("ACTIVE", "NOT YET STARTED") else 0,
+        "grace_remaining_days": grace_rem_days if display_label == "GRACE PERIOD" else 0,
+        "timezone": resolved_tz,
         "grace_policy": live_sub.grace_policy,
         "plan_code": live_sub.plan_code,
         "plan_name": live_sub.plan_name,
         "starts_at": live_sub.starts_at.isoformat(),
         "ends_at": live_sub.ends_at.isoformat(),
         "grace_ends_at": live_sub.grace_ends_at.isoformat() if live_sub.grace_ends_at else None,
-        "blocked_reason": f"{scope}_SUBSCRIPTION_EXPIRED",
+        "starts_at_local": format_local_iso(live_sub.starts_at, resolved_tz),
+        "ends_at_local": format_local_iso(live_sub.ends_at, resolved_tz),
+        "grace_ends_at_local": format_local_iso(live_sub.grace_ends_at, resolved_tz),
+        "blocked_reason": blocked_reason,
     }
 
 
@@ -130,11 +124,13 @@ class EntitlementService:
         school_repo: SchoolRegistryRepository | None = None,
         mc_repo: ModuleControlRepository | None = None,
         sub_repo: SubscriptionRepository | None = None,
+        default_timezone: str = DEFAULT_SCHOOL_TIMEZONE,
     ) -> None:
         self._db = db
         self._school_repo = school_repo or SchoolRegistryRepository()
         self._mc_repo = mc_repo or ModuleControlRepository()
         self._sub_repo = sub_repo or SubscriptionRepository()
+        self._default_timezone, _ = resolve_school_tz(default_timezone)
 
     def get_effective_access(self, school_id: str, *, now: datetime | None = None) -> dict[str, Any]:
         norm_school = parse_uuid(school_id, "school_id")
@@ -157,8 +153,12 @@ class EntitlementService:
                 school_feats = self._mc_repo.list_school_features(cur, norm_school)
 
         sub_states = {
-            "ATTENDANCE": _evaluate_scope_subscription("ATTENDANCE", live_att, att_subs[0] if att_subs else None, ref_now),
-            "ERP": _evaluate_scope_subscription("ERP", live_erp, erp_subs[0] if erp_subs else None, ref_now),
+            "ATTENDANCE": _evaluate_scope_subscription(
+                "ATTENDANCE", live_att, att_subs[0] if att_subs else None, ref_now, tz_name=self._default_timezone
+            ),
+            "ERP": _evaluate_scope_subscription(
+                "ERP", live_erp, erp_subs[0] if erp_subs else None, ref_now, tz_name=self._default_timezone
+            ),
         }
         school_active = school.status == "ACTIVE"
 

@@ -161,9 +161,15 @@ def create_app(
     app.extensions["super_admin_service"] = SuperAdminService(db=db_manager)
     app.extensions["revoked_token_repo"] = RevokedTokenRepository()
     app.extensions["audit_repo"] = AuditRepository()
-    app.extensions["subscription_service"] = SubscriptionService(db=db_manager)
+    app.extensions["subscription_service"] = SubscriptionService(
+        db=db_manager,
+        default_timezone=cfg.ERP_DEFAULT_SCHOOL_TIMEZONE,
+    )
     app.extensions["module_control_service"] = ModuleControlService(db=db_manager)
-    app.extensions["entitlement_service"] = EntitlementService(db=db_manager)
+    app.extensions["entitlement_service"] = EntitlementService(
+        db=db_manager,
+        default_timezone=cfg.ERP_DEFAULT_SCHOOL_TIMEZONE,
+    )
     app.extensions["academic_session_service"] = AcademicSessionService(db=db_manager)
     app.extensions["class_service"] = ClassService(db=db_manager)
     app.extensions["section_service"] = SectionService(db=db_manager)

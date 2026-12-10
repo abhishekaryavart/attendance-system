@@ -91,6 +91,77 @@ const OVERLAY_CSS = `
     transition: width 0.4s ease;
     border-radius: 0 2px 2px 0;
   }
+  #indicpro-toast-container {
+    position: fixed;
+    top: 1rem;
+    right: 1rem;
+    z-index: 100002;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    max-width: 410px;
+    width: calc(100vw - 2rem);
+    pointer-events: none;
+  }
+  .indicpro-toast {
+    pointer-events: auto;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    padding: 0.85rem 1rem;
+    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    border-left-width: 5px;
+    box-shadow: 0 12px 24px -6px rgba(15, 23, 42, 0.16);
+    font-family: var(--font-family, 'Segoe UI', system-ui, -apple-system, sans-serif);
+    font-size: 0.88rem;
+    line-height: 1.4;
+    background: #ffffff;
+    color: #0f172a;
+    opacity: 0;
+    transform: translateY(-6px);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  .indicpro-toast.visible { opacity: 1; transform: translateY(0); }
+  .indicpro-toast-success { background: #f0fdf4; border-color: #86efac; border-left-color: #16a34a; color: #166534; }
+  .indicpro-toast-error   { background: #fef2f2; border-color: #fca5a5; border-left-color: #dc2626; color: #991b1b; }
+  .indicpro-toast-warning { background: #fff7ed; border-color: #fdba74; border-left-color: #ea580c; color: #9a3412; }
+  .indicpro-toast-info    { background: #eff6ff; border-color: #93c5fd; border-left-color: #2563eb; color: #1e40af; }
+  .indicpro-toast-body { flex: 1; word-break: break-word; }
+  .indicpro-toast-title { font-weight: 700; font-size: 0.84rem; margin-bottom: 0.15rem; }
+  .indicpro-toast-close {
+    background: transparent;
+    border: none;
+    color: inherit;
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.7;
+    padding: 0 0.2rem;
+  }
+  .indicpro-toast-close:hover { opacity: 1; }
+  #indicpro-confirm-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100003;
+    background: rgba(15, 23, 42, 0.45);
+    backdrop-filter: blur(2px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+  }
+  #indicpro-confirm-backdrop.visible { display: flex; }
+  .indicpro-confirm-card {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    max-width: 440px;
+    width: 100%;
+    padding: 1.25rem 1.35rem;
+    box-shadow: 0 20px 30px -10px rgba(15, 23, 42, 0.25);
+    font-family: var(--font-family, 'Segoe UI', system-ui, -apple-system, sans-serif);
+  }
 `;
 
 function _injectOverlayIfNeeded() {
@@ -112,7 +183,151 @@ function _injectOverlayIfNeeded() {
       <div class="nav-overlay-sub"   id="nav-overlay-sub"></div>
     `;
     document.body.appendChild(overlay);
+
+    if (!document.getElementById('indicpro-toast-container')) {
+        const tc = document.createElement('div');
+        tc.id = 'indicpro-toast-container';
+        tc.setAttribute('aria-live', 'polite');
+        document.body.appendChild(tc);
+    }
+
+    if (!document.getElementById('indicpro-confirm-backdrop')) {
+        const cb = document.createElement('div');
+        cb.id = 'indicpro-confirm-backdrop';
+        cb.innerHTML = `
+          <div class="indicpro-confirm-card" role="dialog" aria-modal="true">
+            <h3 id="indicpro-confirm-title" style="font-size:1.02rem;font-weight:700;color:#0f172a;margin-bottom:0.45rem;">Confirm Action</h3>
+            <p id="indicpro-confirm-msg" style="font-size:0.88rem;color:#475569;margin-bottom:1.1rem;line-height:1.45;"></p>
+            <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+              <button type="button" id="indicpro-confirm-cancel" class="btn btn-secondary" style="padding:0.45rem 0.9rem;font-size:0.85rem;">Cancel</button>
+              <button type="button" id="indicpro-confirm-ok" class="btn btn-primary" style="padding:0.45rem 0.9rem;font-size:0.85rem;">Confirm</button>
+            </div>
+          </div>
+        `;
+        document.body.appendChild(cb);
+    }
 }
+
+window.sanitizeUiErrorMessage = function sanitizeUiErrorMessage(rawMessage, fallbackMessage) {
+    const fallback = fallbackMessage || 'Operation could not be completed. Please verify input and try again.';
+    const text = String(rawMessage === null || rawMessage === undefined ? '' : rawMessage).trim();
+    if (!text) return fallback;
+    const lower = text.toLowerCase();
+    if (lower.includes('uq_school_active_subscription_scope')) {
+        return 'An active subscription already exists for this school and scope. Please edit or cancel the existing subscription instead.';
+    }
+    if (
+        lower.includes('violates unique constraint') ||
+        lower.includes('duplicate resource') ||
+        lower.includes('traceback (most recent call last)') ||
+        lower.includes('postgresql://') ||
+        lower.includes('postgres://') ||
+        lower.includes('psycopg2') ||
+        lower.includes('pgcode') ||
+        lower.includes('detail: key') ||
+        lower.includes('sqlstate')
+    ) {
+        return fallback;
+    }
+    return text;
+};
+
+window.showToast = function showToast(message, type, options) {
+    if (!document.body) return null;
+    _injectOverlayIfNeeded();
+    const container = document.getElementById('indicpro-toast-container');
+    if (!container) return null;
+
+    const cleanType = ['success', 'error', 'warning', 'info'].includes(String(type || '').toLowerCase())
+        ? String(type).toLowerCase()
+        : 'info';
+    const opts = options || {};
+    const titles = { success: 'Success', error: 'Error', warning: 'Warning', info: 'Information' };
+    const safeMsg = cleanType === 'error'
+        ? window.sanitizeUiErrorMessage(message, 'Operation failed. Please try again.')
+        : String(message || '').trim();
+    if (!safeMsg) return null;
+
+    const toast = document.createElement('div');
+    toast.className = `indicpro-toast indicpro-toast-${cleanType}`;
+    toast.setAttribute('role', 'alert');
+
+    const body = document.createElement('div');
+    body.className = 'indicpro-toast-body';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'indicpro-toast-title';
+    titleEl.textContent = opts.title || titles[cleanType];
+    const msgEl = document.createElement('div');
+    msgEl.textContent = safeMsg;
+    body.appendChild(titleEl);
+    body.appendChild(msgEl);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'indicpro-toast-close';
+    closeBtn.setAttribute('aria-label', 'Close notification');
+    closeBtn.innerHTML = '&times;';
+
+    function dismiss() {
+        toast.classList.remove('visible');
+        setTimeout(() => { if (toast.parentNode) toast.parentNode.removeChild(toast); }, 180);
+    }
+    closeBtn.addEventListener('click', dismiss);
+
+    toast.appendChild(body);
+    toast.appendChild(closeBtn);
+    container.appendChild(toast);
+    requestAnimationFrame(() => toast.classList.add('visible'));
+
+    const duration = typeof opts.duration === 'number'
+        ? opts.duration
+        : (cleanType === 'success' ? 4000 : (cleanType === 'info' ? 5000 : 0));
+    if (duration > 0) {
+        setTimeout(dismiss, duration);
+    }
+    return toast;
+};
+
+window.showNotification = window.showToast;
+
+window.showConfirmDialog = function showConfirmDialog(options) {
+    const opts = options || {};
+    if (!document.body) {
+        return Promise.resolve(window.confirm(opts.message || 'Are you sure?'));
+    }
+    _injectOverlayIfNeeded();
+    const backdrop = document.getElementById('indicpro-confirm-backdrop');
+    const titleEl = document.getElementById('indicpro-confirm-title');
+    const msgEl = document.getElementById('indicpro-confirm-msg');
+    const cancelBtn = document.getElementById('indicpro-confirm-cancel');
+    const okBtn = document.getElementById('indicpro-confirm-ok');
+
+    titleEl.textContent = opts.title || 'Confirm Action';
+    msgEl.textContent = opts.message || 'Please confirm you want to proceed.';
+    cancelBtn.textContent = opts.cancelText || 'Cancel';
+    okBtn.textContent = opts.confirmText || 'Confirm';
+    okBtn.style.background = opts.danger ? '#dc2626' : '';
+    okBtn.style.borderColor = opts.danger ? '#dc2626' : '';
+
+    return new Promise((resolve) => {
+        function cleanup(result) {
+            backdrop.classList.remove('visible');
+            cancelBtn.removeEventListener('click', onCancel);
+            okBtn.removeEventListener('click', onOk);
+            document.removeEventListener('keydown', onKey);
+            resolve(result);
+        }
+        function onCancel() { cleanup(false); }
+        function onOk() { cleanup(true); }
+        function onKey(e) {
+            if (e.key === 'Escape') cleanup(false);
+        }
+        cancelBtn.addEventListener('click', onCancel);
+        okBtn.addEventListener('click', onOk);
+        document.addEventListener('keydown', onKey);
+        backdrop.classList.add('visible');
+    });
+};
 
 /* ── Public API ─────────────────────────────────────────────────────────────── */
 
@@ -341,12 +556,48 @@ function _setupDesktopCsrfFetch() {
 
 /* ── Bootstrap — runs exactly once ──────────────────────────────────────────── */
 
+function _hookLegacyPageAlerts() {
+    const fnNames = [
+        'showPlatformBanner',
+        'showSettingsBanner',
+        'showAcadAlert',
+        'showBillAlert',
+        'showPayAlert',
+        'showNoticeAlert',
+        'showExAlert',
+        'showDeviceAlert',
+        'showStuAlert',
+        'showTrAlert',
+    ];
+    fnNames.forEach((name) => {
+        const orig = window[name];
+        if (typeof orig === 'function' && !orig.__indicproToastWrapped && !orig.__indicproToastDirect) {
+            const wrapped = function (msg, levelOrErr) {
+                const level = typeof levelOrErr === 'string'
+                    ? levelOrErr
+                    : (levelOrErr ? 'error' : 'success');
+                const safeMsg = level === 'error'
+                    ? window.sanitizeUiErrorMessage(msg)
+                    : msg;
+                try {
+                    return orig.call(this, safeMsg, levelOrErr);
+                } finally {
+                    window.showToast(safeMsg, level);
+                }
+            };
+            wrapped.__indicproToastWrapped = true;
+            window[name] = wrapped;
+        }
+    });
+}
+
 (function init() {
     function setup() {
         _setupDesktopCsrfFetch();
         _injectOverlayIfNeeded();
         _setupNavInterception();   // guarded by _navListenerRegistered — safe to call multiple times
         _initSidebar();
+        _hookLegacyPageAlerts();
         _reportNavigationTiming();
         // Each new page load resets the overlay state
         hideNavLoader();

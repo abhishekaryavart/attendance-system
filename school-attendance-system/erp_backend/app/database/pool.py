@@ -28,16 +28,18 @@ def sanitize_db_error(exc: Exception) -> DatabaseError:
     constraint = getattr(diag, "constraint_name", None) if diag else None
 
     if pgcode == "23505":
-        detail = f" ({constraint})" if constraint else ""
-        return ConflictError(f"Duplicate resource violates unique constraint{detail}.", error_code="DUPLICATE_RECORD")
+        if constraint == "uq_school_active_subscription_scope":
+            return ConflictError(
+                "An active subscription already exists for this school and scope. Please edit or cancel the existing subscription instead.",
+                error_code="DUPLICATE_RECORD",
+            )
+        return ConflictError("A conflicting record already exists.", error_code="DUPLICATE_RECORD")
     if pgcode == "23503":
-        detail = f" ({constraint})" if constraint else ""
-        return ValidationError(f"Referenced record does not exist or violates scope{detail}.", error_code="FOREIGN_KEY_VIOLATION")
+        return ValidationError("Referenced record does not exist or violates scope.", error_code="FOREIGN_KEY_VIOLATION")
     if pgcode == "23502":
         return ValidationError("A required database column cannot be null.", error_code="NOT_NULL_VIOLATION")
     if pgcode == "23514":
-        detail = f" ({constraint})" if constraint else ""
-        return ValidationError(f"Input violates database check constraint{detail}.", error_code="CHECK_VIOLATION")
+        return ValidationError("Input violates a database validation rule.", error_code="CHECK_VIOLATION")
     if pgcode == "P0001":
         msg = sanitize_log_text(str(exc)).splitlines()[0]
         return ConflictError(msg or "Database business rule rejected operation.", error_code="DB_RULE_VIOLATION")

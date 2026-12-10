@@ -11,6 +11,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 from app.utils.exceptions import ConfigurationError
+from app.utils.timezone import DEFAULT_SCHOOL_TIMEZONE, resolve_school_tz
 
 _INSECURE_SECRETS = frozenset(
     {
@@ -210,6 +211,16 @@ class BaseConfig:
         )
         self.ERP_API_DEFAULT_LIMIT = _parse_int("ERP_API_DEFAULT_LIMIT", 50, 1, 100, overrides)
         self.ERP_API_MAX_LIMIT = _parse_int("ERP_API_MAX_LIMIT", 100, 1, 500, overrides)
+        raw_tz = str(
+            overrides.get("ERP_DEFAULT_SCHOOL_TIMEZONE")
+            or os.environ.get("ERP_DEFAULT_SCHOOL_TIMEZONE")
+            or DEFAULT_SCHOOL_TIMEZONE
+        ).strip()
+        try:
+            resolved_tz, _ = resolve_school_tz(raw_tz)
+        except Exception as exc:
+            raise ConfigurationError(f"Invalid ERP_DEFAULT_SCHOOL_TIMEZONE '{raw_tz}'.") from exc
+        self.ERP_DEFAULT_SCHOOL_TIMEZONE = resolved_tz
         self.MAX_CONTENT_LENGTH = max(self.ERP_DOCUMENT_MAX_BYTES, self.ERP_IMPORT_MAX_BYTES, self.ERP_PHOTO_MAX_BYTES) + (
             1024 * 1024
         )
@@ -241,6 +252,7 @@ class BaseConfig:
             "LEGACY_DB_CONFIGURED": self.LEGACY_DB_READONLY_URL is not None,
             "ERP_CONFIRMED_TEST_SCHOOL_CODES_COUNT": len(self.ERP_CONFIRMED_TEST_SCHOOL_CODES),
             "ERP_ACCESS_TOKEN_TTL_SECONDS": self.ERP_ACCESS_TOKEN_TTL_SECONDS,
+            "ERP_DEFAULT_SCHOOL_TIMEZONE": self.ERP_DEFAULT_SCHOOL_TIMEZONE,
             "ERP_LOG_LEVEL": self.ERP_LOG_LEVEL,
             "ERP_STORAGE_ROOT_CONFIGURED": bool(self.ERP_STORAGE_ROOT),
             "ERP_IMPORT_MAX_ROWS": self.ERP_IMPORT_MAX_ROWS,

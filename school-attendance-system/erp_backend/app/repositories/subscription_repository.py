@@ -154,6 +154,14 @@ class SubscriptionRepository(BaseRepository):
         ends_at: datetime,
         grace_ends_at: datetime | None,
         notes: str | None,
+        plan_code: str | None = None,
+        plan_name: str | None = None,
+        billing_cycle: str | None = None,
+        amount: Decimal | None = None,
+        currency: str | None = None,
+        starts_at: datetime | None = None,
+        grace_days: int | None = None,
+        auto_renew: bool | None = None,
     ) -> SubscriptionRow | None:
         row = self.fetch_one(
             cur,
@@ -163,11 +171,35 @@ class SubscriptionRepository(BaseRepository):
                 grace_policy = %s,
                 ends_at = %s,
                 grace_ends_at = %s,
-                notes = COALESCE(%s, notes)
+                notes = %s,
+                plan_code = COALESCE(%s, plan_code),
+                plan_name = COALESCE(%s, plan_name),
+                billing_cycle = COALESCE(%s, billing_cycle),
+                amount = COALESCE(%s, amount),
+                currency = COALESCE(%s, currency),
+                starts_at = COALESCE(%s, starts_at),
+                grace_days = COALESCE(%s, grace_days),
+                auto_renew = COALESCE(%s, auto_renew)
             WHERE school_id = %s AND id = %s
             RETURNING {self._COLS};
             """,
-            (status, grace_policy, ends_at, grace_ends_at, notes, school_id, subscription_id),
+            (
+                status,
+                grace_policy,
+                ends_at,
+                grace_ends_at,
+                notes,
+                plan_code,
+                plan_name,
+                billing_cycle,
+                amount,
+                currency,
+                starts_at,
+                grace_days,
+                auto_renew,
+                school_id,
+                subscription_id,
+            ),
         )
         return self._to_row(row) if row else None
 
