@@ -116,6 +116,24 @@
         }
     }
 
+    function formatAddress(addr, fallbackFlat) {
+        if (addr && typeof addr === 'object') {
+            if (addr.display) return addr.display;
+            const parts = [
+                addr.address_line_1,
+                addr.address_line_2,
+                addr.village_or_locality,
+                addr.city,
+                addr.district,
+                addr.state,
+                addr.pincode,
+                addr.country,
+            ].filter(Boolean);
+            if (parts.length) return parts.join(', ');
+        }
+        return fallbackFlat || '—';
+    }
+
     async function exportStudentProfilePDF(studentBundle, filename) {
         if (!window.jspdf || !window.jspdf.jsPDF) {
             alert('jsPDF library is unavailable.');
@@ -140,8 +158,8 @@
             ['Blood Group / Category', [stu.blood_group, stu.category].filter(Boolean).join(' / ') || '—'],
             ['Admission Type', stu.admission_type || 'NEW'],
             ['Previous School / TC No', [stu.previous_school, stu.tc_number].filter(Boolean).join(' | ') || '—'],
-            ['Current Address', (stu.current_address && stu.current_address.display) || stu.address || '—'],
-            ['Permanent Address', (stu.permanent_address && stu.permanent_address.display) || '—'],
+            ['Current Address', formatAddress(stu.current_address, stu.address)],
+            ['Permanent Address', formatAddress(stu.permanent_address, stu.same_as_current_address ? stu.address : '')],
         ];
         doc.autoTable({
             head: [['Field', 'Value']],
@@ -194,7 +212,7 @@
                 ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
                 let bestBlob = null;
-                for (const q of [0.82, 0.72, 0.60, 0.48]) {
+                for (const q of [0.82, 0.72, 0.60, 0.48, 0.36]) {
                     const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', q));
                     if (blob) {
                         bestBlob = blob;
@@ -583,6 +601,7 @@
 
     window.ErpDocs = {
         escHtml,
+        formatAddress,
         loadSchoolBrandingInfo,
         exportBrandedTablePDF,
         exportStudentProfilePDF,

@@ -179,6 +179,29 @@ class EnrollmentRepository(BaseRepository):
         )
         return self._to_row(row) if row else None
 
+    def list_current_by_student_ids(
+        self, cur, *, school_id: str, student_ids: list[str]
+    ) -> dict[str, EnrollmentRow]:
+        """Batch-fetch current academic session enrollment per student without N+1 queries."""
+        if not student_ids:
+            return {}
+        rows = self.fetch_all(
+            cur,
+            f"""
+            {self._SELECT}
+            WHERE se.school_id = %s
+              AND se.student_id = ANY(%s::uuid[])
+              AND ay.is_current = TRUE
+            ORDER BY se.created_at DESC;
+            """,
+            (school_id, student_ids),
+        )
+        mapping: dict[str, EnrollmentRow] = {}
+        for r in rows:
+            enr = self._to_row(r)
+            mapping.setdefault(enr.student_id, enr)
+        return mapping
+
     def list_for_student(self, cur, *, school_id: str, student_id: str, limit: int = 50, offset: int = 0) -> list[EnrollmentRow]:
         rows = self.fetch_all(
             cur,

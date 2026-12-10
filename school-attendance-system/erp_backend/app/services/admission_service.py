@@ -75,6 +75,7 @@ ALLOWED_CREATE_FIELDS = frozenset(
         "remarks",
         "direct_admit",
         "admission_no",
+        "admission_date",
         "section_id",
         "roll_no",
         "relationship",
@@ -320,6 +321,11 @@ class AdmissionService:
         direct_admit = bool(payload.get("direct_admit", False))
         if direct_admit and not can_approve_direct:
             raise ForbiddenError("Direct admission requires admissions:approve permission.", error_code="INSUFFICIENT_PERMISSION")
+        direct_adm_no: str | None = None
+        if direct_admit:
+            direct_adm_no = _normalize_admission_no(payload.get("admission_no"))
+        if payload.get("admission_date"):
+            parse_iso_date(payload["admission_date"], "admission_date")
 
         year_id = parse_uuid(payload.get("academic_year_id"), "academic_year_id")
         class_id = parse_uuid(payload.get("applied_class_id"), "applied_class_id")
@@ -404,7 +410,7 @@ class AdmissionService:
                     )
 
                     if direct_admit:
-                        adm_no = _normalize_admission_no(payload.get("admission_no"))
+                        adm_no = direct_adm_no or _normalize_admission_no(payload.get("admission_no"))
                         created = self._repo.set_status(
                             cur,
                             school_id=norm_school,
@@ -422,6 +428,7 @@ class AdmissionService:
                             actor_role=actor_role,
                             payload={
                                 "admission_no": adm_no,
+                                "admission_date": payload.get("admission_date"),
                                 "section_id": payload.get("section_id"),
                                 "roll_no": payload.get("roll_no"),
                                 "relationship": payload.get("relationship", "GUARDIAN"),
@@ -869,6 +876,10 @@ class AdmissionService:
         self._medical_repo.attach_admission_medical_to_student(
             cur, school_id=school_id, application_id=app_row.id, student_id=student.id
         )
+        if hasattr(self._student_repo, "attach_admission_photo_from_files"):
+            self._student_repo.attach_admission_photo_from_files(
+                cur, school_id=school_id, application_id=app_row.id, student_id=student.id
+            )
 
         raw_gid = payload.get("guardian_id")
         if raw_gid:

@@ -391,6 +391,7 @@ class ERPApiClient:
         headers: dict[str, str] | None = None,
         params: Mapping[str, Any] | None = None,
         json_body: Any = None,
+        data: Any = None,
         files: Any = None,
         timeout: tuple[float, float] | float = (
             DesktopConfig.ERP_CONNECT_TIMEOUT,
@@ -407,6 +408,8 @@ class ERPApiClient:
             kwargs["params"] = params
         if json_body is not None:
             kwargs["json"] = json_body
+        if data is not None:
+            kwargs["data"] = data
         if files is not None:
             kwargs["files"] = files
         if stream:
@@ -1050,6 +1053,7 @@ class ERPApiClient:
         scope: str = "school",
         params: Mapping[str, Any] | None = None,
         json_body: Any = None,
+        data: Mapping[str, Any] | None = None,
         files: Any = None,
         extra_headers: Mapping[str, str] | None = None,
         bulk: bool = False,
@@ -1108,6 +1112,7 @@ class ERPApiClient:
                 headers=headers,
                 params=params,
                 json_body=json_body,
+                data=data,
                 files=files,
                 timeout=timeout,
             )
@@ -1178,6 +1183,7 @@ class ERPApiClient:
                     headers=headers,
                     params=params,
                     json_body=json_body,
+                    data=data,
                     files=files,
                     timeout=timeout,
                 )

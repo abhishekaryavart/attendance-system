@@ -494,6 +494,37 @@ class StudentRepository(BaseRepository):
         )
         return self.get_by_id(cur, school_id, student_id) if updated else None
 
+    def attach_admission_photo_from_files(
+        self, cur, *, school_id: str, application_id: str, student_id: str
+    ) -> str | None:
+        """Link the latest non-deleted admission PHOTO file onto a newly converted student."""
+        row = self.fetch_one(
+            cur,
+            """
+            SELECT id::text
+            FROM files
+            WHERE school_id = %s
+              AND owner_entity_type = 'ADMISSION'
+              AND owner_entity_id = %s
+              AND category = 'PHOTO'
+              AND is_deleted = FALSE
+            ORDER BY created_at DESC
+            LIMIT 1;
+            """,
+            (school_id, application_id),
+        )
+        if not row or not row[0]:
+            return None
+        cur.execute(
+            """
+            UPDATE students
+            SET photo_file_id = %s
+            WHERE school_id = %s AND id = %s AND photo_file_id IS NULL;
+            """,
+            (row[0], school_id, student_id),
+        )
+        return row[0]
+
     @staticmethod
     def _to_row(row: tuple) -> StudentRow:
         return StudentRow(

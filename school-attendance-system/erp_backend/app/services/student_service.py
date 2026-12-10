@@ -239,7 +239,17 @@ class StudentService:
                     limit=limit,
                     offset=offset,
                 )
-        return [serialize_student(r, minimal=minimal, list_view=True) for r in rows]
+                enr_map: dict[str, EnrollmentRow] = {}
+                if rows and hasattr(self._enrollment_repo, "list_current_by_student_ids"):
+                    enr_map = self._enrollment_repo.list_current_by_student_ids(
+                        cur, school_id=norm_school, student_ids=[r.id for r in rows]
+                    )
+        items = []
+        for r in rows:
+            item = serialize_student(r, minimal=minimal, list_view=True)
+            item["current_enrollment"] = _serialize_enr_brief(enr_map.get(r.id))
+            items.append(item)
+        return items
 
     def get_student(
         self,

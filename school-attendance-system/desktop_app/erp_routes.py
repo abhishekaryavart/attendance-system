@@ -1517,11 +1517,15 @@ def proxy_admission_documents(app_id: str):
     if "file" not in request.files:
         return _json_proxy_response({"ok": False, "status_code": 400, "error": {"code": "VALIDATION_ERROR", "message": "Document file is required."}})
     uploaded = request.files["file"]
+    form_data: dict[str, str] = {}
+    if request.form.get("category"):
+        form_data["category"] = str(request.form.get("category")).strip().upper()
     return _json_proxy_response(
         erp_client.request(
             "POST",
             f"/api/erp/admissions/applications/{uid}/documents",
             scope="school",
+            data=form_data or None,
             files={"file": (uploaded.filename or "document.pdf", uploaded.read(), uploaded.mimetype or "application/octet-stream")},
         )
     )
@@ -1650,11 +1654,17 @@ def proxy_student_documents(student_id: str):
     if "file" not in request.files:
         return _json_proxy_response({"ok": False, "status_code": 400, "error": {"code": "VALIDATION_ERROR", "message": "Document file is required."}})
     uploaded = request.files["file"]
+    form_data: dict[str, str] = {}
+    if request.form.get("category"):
+        form_data["category"] = str(request.form.get("category")).strip().upper()
+    if "set_as_student_photo" in request.form:
+        form_data["set_as_student_photo"] = str(request.form.get("set_as_student_photo")).strip().lower()
     return _json_proxy_response(
         erp_client.request(
             "POST",
             f"/api/erp/students/{uid}/documents",
             scope="school",
+            data=form_data or None,
             files={"file": (uploaded.filename or "document.pdf", uploaded.read(), uploaded.mimetype or "application/octet-stream")},
         )
     )
