@@ -46,6 +46,9 @@ class _FakeCur:
     def fetchone(self):
         return (False,)
 
+    def fetchall(self):
+        return []
+
 
 class _FakeConn:
     def __init__(self):

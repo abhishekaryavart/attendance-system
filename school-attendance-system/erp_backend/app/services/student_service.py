@@ -241,12 +241,33 @@ class StudentService:
                 )
                 enr_map: dict[str, EnrollmentRow] = {}
                 if rows and hasattr(self._enrollment_repo, "list_current_by_student_ids"):
-                    enr_map = self._enrollment_repo.list_current_by_student_ids(
-                        cur, school_id=norm_school, student_ids=[r.id for r in rows]
+                    try:
+                        enr_map = self._enrollment_repo.list_current_by_student_ids(
+                            cur, school_id=norm_school, student_ids=[r.id for r in rows], academic_year_id=norm_ay
+                        )
+                    except TypeError:
+                        enr_map = self._enrollment_repo.list_current_by_student_ids(
+                            cur, school_id=norm_school, student_ids=[r.id for r in rows]
+                        )
+                adm_photo_map: dict[str, str] = {}
+                missing_photo_adm_ids = [
+                    r.admission_application_id
+                    for r in rows
+                    if r.photo_file_id is None and r.admission_application_id is not None
+                ]
+                if missing_photo_adm_ids and hasattr(self._file_repo, "list_active_photos_for_admissions"):
+                    adm_photo_map = self._file_repo.list_active_photos_for_admissions(
+                        cur, school_id=norm_school, admission_ids=missing_photo_adm_ids
                     )
         items = []
         for r in rows:
             item = serialize_student(r, minimal=minimal, list_view=True)
+            if not item.get("photo_file_id") and r.admission_application_id in adm_photo_map:
+                eff_pid = adm_photo_map[r.admission_application_id]
+                item["photo_file_id"] = eff_pid
+                item["photo_download_url"] = f"/api/erp/files/{eff_pid}/download"
+            elif item.get("photo_file_id"):
+                item["photo_download_url"] = f"/api/erp/files/{item['photo_file_id']}/download"
             item["current_enrollment"] = _serialize_enr_brief(enr_map.get(r.id))
             items.append(item)
         return items
@@ -258,9 +279,11 @@ class StudentService:
         student_id: str,
         actor_id: str,
         actor_role: str,
+        academic_year_id: str | None = None,
     ) -> dict[str, Any]:
         norm_school = parse_uuid(school_id, "school_id")
         norm_sid = parse_uuid(student_id, "student_id")
+        norm_ay = parse_uuid(academic_year_id, "academic_year_id") if academic_year_id else None
         role_upper = actor_role.strip().upper()
 
         with self._db.connection() as conn:
@@ -276,12 +299,33 @@ class StudentService:
                             "Teacher access is restricted to students in your assigned academic sections/subjects.",
                             error_code="STUDENT_OUTSIDE_TEACHER_SCOPE",
                         )
-                current_enr = self._enrollment_repo.get_current_for_student(
-                    cur, school_id=norm_school, student_id=norm_sid
-                )
+                try:
+                    current_enr = self._enrollment_repo.get_current_for_student(
+                        cur, school_id=norm_school, student_id=norm_sid, academic_year_id=norm_ay
+                    )
+                except TypeError:
+                    current_enr = self._enrollment_repo.get_current_for_student(
+                        cur, school_id=norm_school, student_id=norm_sid
+                    )
+                eff_photo_id = row.photo_file_id
+                if eff_photo_id is None and row.admission_application_id and hasattr(self._file_repo, "list_by_owner"):
+                    adm_photos = self._file_repo.list_by_owner(
+                        cur,
+                        school_id=norm_school,
+                        owner_entity_type="ADMISSION",
+                        owner_entity_id=row.admission_application_id,
+                        category="PHOTO",
+                        limit=1,
+                    )
+                    if adm_photos:
+                        eff_photo_id = adm_photos[0].id
 
         minimal = role_upper in ("TEACHER", "CASHIER")
         out = serialize_student(row, minimal=minimal, list_view=False)
+        if not out.get("photo_file_id") and eff_photo_id:
+            out["photo_file_id"] = eff_photo_id
+        if out.get("photo_file_id"):
+            out["photo_download_url"] = f"/api/erp/files/{out['photo_file_id']}/download"
         out["current_enrollment"] = _serialize_enr_brief(current_enr)
         return out
 

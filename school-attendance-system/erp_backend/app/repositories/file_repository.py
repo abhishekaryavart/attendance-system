@@ -148,6 +148,67 @@ class FileRepository(BaseRepository):
         )
         return [self._to_row(r) for r in rows]
 
+    def list_active_photos_for_admissions(
+        self, cur, *, school_id: str, admission_ids: list[str]
+    ) -> dict[str, str]:
+        """Batch-fetch latest active PHOTO file ID for a list of admission application IDs."""
+        if not admission_ids:
+            return {}
+        rows = self.fetch_all(
+            cur,
+            """
+            SELECT DISTINCT ON (owner_entity_id) owner_entity_id::text, id::text
+            FROM files
+            WHERE school_id = %s
+              AND owner_entity_type = 'ADMISSION'
+              AND owner_entity_id = ANY(%s::uuid[])
+              AND category = 'PHOTO'
+              AND is_deleted = FALSE
+            ORDER BY owner_entity_id, created_at DESC;
+            """,
+            (school_id, admission_ids),
+        )
+        return {r[0]: r[1] for r in rows}
+
+    def list_student_and_admission_files(
+        self,
+        cur,
+        *,
+        school_id: str,
+        student_id: str,
+        admission_application_id: str | None = None,
+        category: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[FileRow]:
+        """List non-deleted files attached directly to a student plus preserved origin admission documents."""
+        if admission_application_id:
+            owner_clause = (
+                "((owner_entity_type = 'STUDENT' AND owner_entity_id = %s) "
+                "OR (owner_entity_type = 'ADMISSION' AND owner_entity_id = %s))"
+            )
+            params: list[object] = [school_id, student_id, admission_application_id]
+        else:
+            owner_clause = "(owner_entity_type = 'STUDENT' AND owner_entity_id = %s)"
+            params = [school_id, student_id]
+
+        clauses = ["school_id = %s", owner_clause, "is_deleted = FALSE"]
+        if category is not None:
+            clauses.append("category = %s")
+            params.append(category)
+        params.extend([limit, offset])
+        rows = self.fetch_all(
+            cur,
+            f"""
+            {self._SELECT}
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at DESC
+            LIMIT %s OFFSET %s;
+            """,
+            tuple(params),
+        )
+        return [self._to_row(r) for r in rows]
+
     def soft_delete(self, cur, *, school_id: str, file_id: str, deleted_by: str) -> FileRow | None:
         row = self.fetch_one(
             cur,

@@ -293,11 +293,13 @@ class FileStorageService:
                         )
                         old_photo = cur.fetchone()
                         if old_photo and old_photo[0]:
-                            deleted_old = self._repo.soft_delete(
-                                cur, school_id=norm_school, file_id=old_photo[0], deleted_by=norm_actor
-                            )
-                            if deleted_old is not None:
-                                superseded_storage_key = deleted_old.storage_key
+                            old_row = self._repo.get_by_id(cur, norm_school, old_photo[0])
+                            if old_row is not None and old_row.owner_entity_type == clean_type:
+                                deleted_old = self._repo.soft_delete(
+                                    cur, school_id=norm_school, file_id=old_photo[0], deleted_by=norm_actor
+                                )
+                                if deleted_old is not None:
+                                    superseded_storage_key = deleted_old.storage_key
 
                     abs_path.parent.mkdir(parents=True, exist_ok=True)
                     abs_path.write_bytes(processed_bytes)
@@ -467,6 +469,43 @@ class FileStorageService:
                     school_id=norm_school,
                     owner_entity_type=clean_type,
                     owner_entity_id=norm_owner,
+                    category=clean_cat,
+                    limit=limit,
+                    offset=offset,
+                )
+        return [serialize_file_metadata(r) for r in rows]
+
+    def list_student_documents_with_admission(
+        self,
+        *,
+        school_id: str,
+        student_id: str,
+        category: str | None = None,
+        include_admission: bool = True,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        norm_school = parse_uuid(school_id, "school_id")
+        norm_sid = parse_uuid(student_id, "student_id")
+        clean_cat = category.strip().upper() if category else None
+        if clean_cat and clean_cat not in ALLOWED_STUDENT_CATEGORIES:
+            raise ValidationError(f"Unsupported category filter '{clean_cat}'.")
+
+        with self._db.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT admission_application_id::text FROM students WHERE school_id = %s AND id = %s;",
+                    (norm_school, norm_sid),
+                )
+                stu_row = cur.fetchone()
+                if not stu_row:
+                    raise NotFoundError("Target student not found for this school.")
+                adm_id = stu_row[0] if include_admission else None
+                rows = self._repo.list_student_and_admission_files(
+                    cur,
+                    school_id=norm_school,
+                    student_id=norm_sid,
+                    admission_application_id=adm_id,
                     category=clean_cat,
                     limit=limit,
                     offset=offset,

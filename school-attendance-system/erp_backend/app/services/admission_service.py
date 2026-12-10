@@ -487,6 +487,8 @@ class AdmissionService:
         out = serialize_admission(row, list_view=False)
         out["converted_student_id"] = linked_student.id if linked_student else None
         out["converted_student_code"] = linked_student.student_code if linked_student else None
+        out["converted_admission_no"] = linked_student.admission_no if linked_student else None
+        out["converted_student_photo_file_id"] = linked_student.photo_file_id if linked_student else None
         return out
 
     def get_application_identifiers(

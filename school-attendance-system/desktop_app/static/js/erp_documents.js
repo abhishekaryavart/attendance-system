@@ -192,6 +192,83 @@
     }
 
     /**
+     * Compute centered square crop region preserving 1:1 aspect ratio without stretching.
+     */
+    function computeCenterSquareCrop(srcW, srcH, maxDim) {
+        const w = Math.max(0, Number(srcW) || 0);
+        const h = Math.max(0, Number(srcH) || 0);
+        const cap = Math.max(1, Number(maxDim) || 400);
+        if (!w || !h) {
+            return { sx: 0, sy: 0, sWidth: 0, sHeight: 0, width: cap, height: cap };
+        }
+        const side = Math.min(w, h);
+        const sx = Math.floor((w - side) / 2);
+        const sy = Math.floor((h - side) / 2);
+        const target = Math.min(cap, side);
+        return { sx, sy, sWidth: side, sHeight: side, width: target, height: target };
+    }
+
+    /**
+     * Crop center square (passport framing), resize <= 400x400 preserving aspect ratio, and compress JPEG ~30-80 KB.
+     */
+    async function cropAndCompressSquareCanvas(source, options) {
+        const opts = Object.assign({ maxSize: 400, targetMaxBytes: 80 * 1024, filename: 'student_photo.jpg' }, options || {});
+
+        let drawSource = source;
+        let srcW = 0;
+        let srcH = 0;
+        let objUrl = null;
+        let baseName = opts.filename || 'student_photo.jpg';
+
+        if (typeof File !== 'undefined' && source instanceof File) {
+            if (!source.type || !source.type.startsWith('image/')) return source;
+            baseName = (source.name || 'student_photo').replace(/\.[^.]+$/, '') + '.jpg';
+            const loaded = await new Promise((resolve, reject) => {
+                const img = new Image();
+                objUrl = URL.createObjectURL(source);
+                img.onload = () => resolve(img);
+                img.onerror = () => reject(new Error('Could not decode selected image file.'));
+                img.src = objUrl;
+            });
+            drawSource = loaded;
+            srcW = loaded.naturalWidth || loaded.width || 0;
+            srcH = loaded.naturalHeight || loaded.height || 0;
+        } else if (source) {
+            srcW = source.videoWidth || source.naturalWidth || source.width || 0;
+            srcH = source.videoHeight || source.naturalHeight || source.height || 0;
+        }
+
+        try {
+            if (!srcW || !srcH) {
+                throw new Error('Source image or camera frame has zero dimensions.');
+            }
+            const crop = computeCenterSquareCrop(srcW, srcH, opts.maxSize);
+            const canvas = document.createElement('canvas');
+            canvas.width = crop.width;
+            canvas.height = crop.height;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(drawSource, crop.sx, crop.sy, crop.sWidth, crop.sHeight, 0, 0, canvas.width, canvas.height);
+
+            let bestBlob = null;
+            for (const q of [0.82, 0.72, 0.60, 0.48, 0.36, 0.28]) {
+                const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', q));
+                if (blob) {
+                    bestBlob = blob;
+                    if (blob.size <= opts.targetMaxBytes) break;
+                }
+            }
+            if (!bestBlob) {
+                throw new Error('Failed to encode compressed JPEG photo.');
+            }
+            return new File([bestBlob], baseName, { type: 'image/jpeg' });
+        } finally {
+            if (objUrl) URL.revokeObjectURL(objUrl);
+        }
+    }
+
+    /**
      * Compress image client-side using HTML5 Canvas targeting targetMaxBytes (~30-80 KB for 400x400 student photo).
      */
     function compressImageCanvas(file, options) {
@@ -610,6 +687,8 @@
         exportAdmitCardPDF,
         exportReportCardPDF,
         exportTableXLSX,
+        computeCenterSquareCrop,
+        cropAndCompressSquareCanvas,
         compressImageCanvas,
         parseImportSpreadsheetLocal,
     };

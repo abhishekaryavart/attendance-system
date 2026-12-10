@@ -166,13 +166,33 @@ class EnrollmentRepository(BaseRepository):
         )
         return self._to_row(row) if row else None
 
-    def get_current_for_student(self, cur, *, school_id: str, student_id: str) -> EnrollmentRow | None:
+    def get_current_for_student(
+        self, cur, *, school_id: str, student_id: str, academic_year_id: str | None = None
+    ) -> EnrollmentRow | None:
+        if academic_year_id is not None:
+            row = self.fetch_one(
+                cur,
+                f"""
+                {self._SELECT}
+                WHERE se.school_id = %s AND se.student_id = %s AND se.academic_year_id = %s
+                ORDER BY (se.enrollment_status = 'ACTIVE') DESC, se.created_at DESC
+                LIMIT 1;
+                """,
+                (school_id, student_id, academic_year_id),
+            )
+            return self._to_row(row) if row else None
+
         row = self.fetch_one(
             cur,
             f"""
             {self._SELECT}
-            WHERE se.school_id = %s AND se.student_id = %s AND ay.is_current = TRUE
-            ORDER BY se.created_at DESC
+            WHERE se.school_id = %s AND se.student_id = %s
+            ORDER BY ay.is_current DESC,
+                     (ay.status = 'ACTIVE') DESC,
+                     (ay.status = 'UPCOMING') DESC,
+                     (se.enrollment_status = 'ACTIVE') DESC,
+                     ay.start_date DESC,
+                     se.created_at DESC
             LIMIT 1;
             """,
             (school_id, student_id),
@@ -180,26 +200,74 @@ class EnrollmentRepository(BaseRepository):
         return self._to_row(row) if row else None
 
     def list_current_by_student_ids(
-        self, cur, *, school_id: str, student_ids: list[str]
+        self, cur, *, school_id: str, student_ids: list[str], academic_year_id: str | None = None
     ) -> dict[str, EnrollmentRow]:
-        """Batch-fetch current academic session enrollment per student without N+1 queries."""
+        """Batch-fetch best matching academic session enrollment per student without N+1 queries."""
         if not student_ids:
             return {}
-        rows = self.fetch_all(
-            cur,
-            f"""
-            {self._SELECT}
-            WHERE se.school_id = %s
-              AND se.student_id = ANY(%s::uuid[])
-              AND ay.is_current = TRUE
-            ORDER BY se.created_at DESC;
-            """,
-            (school_id, student_ids),
-        )
+        if academic_year_id is not None:
+            rows = self.fetch_all(
+                cur,
+                f"""
+                SELECT DISTINCT ON (se.student_id)
+                       se.id::text, se.school_id::text,
+                       se.student_id::text, s.student_code, s.admission_no, s.full_name, s.status,
+                       se.academic_year_id::text, ay.year_code, ay.status, ay.start_date, ay.is_current,
+                       se.class_id::text, c.class_code, c.name, c.is_terminal, c.next_class_id::text,
+                       se.section_id::text, sec.name, sec.capacity,
+                       se.roll_no, se.enrollment_status, se.enrolled_date,
+                       se.promoted_from_enrollment_id::text,
+                       se.promotion_decision, se.promotion_remarks,
+                       se.promoted_by::text, se.promoted_at, se.decision_updated_at,
+                       se.created_at, se.updated_at
+                FROM student_enrollments se
+                JOIN students s ON s.school_id = se.school_id AND s.id = se.student_id
+                JOIN academic_years ay ON ay.school_id = se.school_id AND ay.id = se.academic_year_id
+                JOIN classes c ON c.school_id = se.school_id AND c.id = se.class_id
+                LEFT JOIN sections sec ON sec.school_id = se.school_id AND sec.id = se.section_id
+                WHERE se.school_id = %s
+                  AND se.student_id = ANY(%s::uuid[])
+                  AND se.academic_year_id = %s
+                ORDER BY se.student_id, (se.enrollment_status = 'ACTIVE') DESC, se.created_at DESC;
+                """,
+                (school_id, student_ids, academic_year_id),
+            )
+        else:
+            rows = self.fetch_all(
+                cur,
+                f"""
+                SELECT DISTINCT ON (se.student_id)
+                       se.id::text, se.school_id::text,
+                       se.student_id::text, s.student_code, s.admission_no, s.full_name, s.status,
+                       se.academic_year_id::text, ay.year_code, ay.status, ay.start_date, ay.is_current,
+                       se.class_id::text, c.class_code, c.name, c.is_terminal, c.next_class_id::text,
+                       se.section_id::text, sec.name, sec.capacity,
+                       se.roll_no, se.enrollment_status, se.enrolled_date,
+                       se.promoted_from_enrollment_id::text,
+                       se.promotion_decision, se.promotion_remarks,
+                       se.promoted_by::text, se.promoted_at, se.decision_updated_at,
+                       se.created_at, se.updated_at
+                FROM student_enrollments se
+                JOIN students s ON s.school_id = se.school_id AND s.id = se.student_id
+                JOIN academic_years ay ON ay.school_id = se.school_id AND ay.id = se.academic_year_id
+                JOIN classes c ON c.school_id = se.school_id AND c.id = se.class_id
+                LEFT JOIN sections sec ON sec.school_id = se.school_id AND sec.id = se.section_id
+                WHERE se.school_id = %s
+                  AND se.student_id = ANY(%s::uuid[])
+                ORDER BY se.student_id,
+                         ay.is_current DESC,
+                         (ay.status = 'ACTIVE') DESC,
+                         (ay.status = 'UPCOMING') DESC,
+                         (se.enrollment_status = 'ACTIVE') DESC,
+                         ay.start_date DESC,
+                         se.created_at DESC;
+                """,
+                (school_id, student_ids),
+            )
         mapping: dict[str, EnrollmentRow] = {}
         for r in rows:
             enr = self._to_row(r)
-            mapping.setdefault(enr.student_id, enr)
+            mapping[enr.student_id] = enr
         return mapping
 
     def list_for_student(self, cur, *, school_id: str, student_id: str, limit: int = 50, offset: int = 0) -> list[EnrollmentRow]:

@@ -69,6 +69,7 @@ def get_student(student_id: str):
         student_id=student_id,
         actor_id=ident.user_id,
         actor_role=ident.role,
+        academic_year_id=request.args.get("academic_year_id"),
     )
     return success_response(data=row, message="Student profile retrieved", status_code=200)
 
@@ -231,11 +232,12 @@ def list_student_siblings(student_id: str):
 def list_student_documents(student_id: str):
     limit, offset = parse_api_pagination()
     file_svc = current_app.extensions["file_storage_service"]
-    rows = file_svc.list_owner_files(
+    include_adm = str(request.args.get("include_admission", "true")).strip().lower() != "false"
+    rows = file_svc.list_student_documents_with_admission(
         school_id=g.erp_identity.school_id,
-        owner_entity_type="STUDENT",
-        owner_entity_id=student_id,
+        student_id=student_id,
         category=request.args.get("category"),
+        include_admission=include_adm,
         limit=limit,
         offset=offset,
     )

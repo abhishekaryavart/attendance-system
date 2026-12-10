@@ -35,6 +35,10 @@
         .photo-thumb { width: 42px; height: 42px; border-radius: 8px; object-fit: cover; border: 1px solid #cbd5e1; background: #f1f5f9; }
         .photo-initials { width: 42px; height: 42px; border-radius: 8px; background: #dbeafe; color: #1e40af; font-weight: 700; font-size: 0.85rem; display: inline-flex; align-items: center; justify-content: center; border: 1px solid #bfdbfe; }
         .photo-preview-lg { width: 96px; height: 96px; border-radius: 10px; object-fit: cover; border: 1px solid #cbd5e1; background: #f8fafc; }
+        .cam-stage { position: relative; width: 280px; height: 280px; margin: 0 auto; border-radius: 12px; overflow: hidden; border: 2px solid #cbd5e1; background: #0f172a; }
+        .cam-stage video, .cam-stage img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .cam-guide { position: absolute; inset: 0; pointer-events: none; display: flex; align-items: center; justify-content: center; }
+        .cam-guide svg { width: 100%; height: 100%; }
         .inline-err { border: 1px solid #fca5a5; background: #fef2f2; color: #991b1b; padding: 0.7rem 0.9rem; border-radius: 8px; font-size: 0.86rem; font-weight: 600; margin-bottom: 0.8rem; }
         .inline-warn { border: 1px solid #fcd34d; background: #fffbeb; color: #92400e; padding: 0.7rem 0.9rem; border-radius: 8px; font-size: 0.86rem; font-weight: 600; margin-bottom: 0.8rem; }
         .btn-xs { font-size: 0.75rem !important; padding: 0.24rem 0.52rem !important; }
@@ -178,12 +182,13 @@
                                 <div id="adm_photo_placeholder" class="photo-preview-lg" style="display:flex; align-items:center; justify-content:center; color:#64748b; font-size:0.78rem; text-align:center; padding:0.4rem;">No Photo<br>(Optional)</div>
                             </div>
                             <div class="fg" style="flex:1; min-width:220px;">
-                                <label>Student Photo (Auto-compressed to 400x400px, ~30–80 KB JPEG)</label>
+                                <label>Student Photo (Passport 1:1 crop, max 400×400 px, ~30–80 KB JPEG)</label>
                                 <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+                                    <button type="button" id="adm_open_cam_btn" class="btn btn-primary btn-xs" onclick="openStudentCamera('admission')">Open Camera</button>
                                     <input type="file" id="adm_photo_file" accept="image/jpeg,image/png,image/webp" onchange="previewAdmPhoto()">
                                     <button type="button" class="btn btn-secondary btn-xs" onclick="clearAdmPhoto()">Remove Photo</button>
                                 </div>
-                                <small id="adm_photo_status" style="color:#64748b;">Recommended before Direct Admission or upload later from profile.</small>
+                                <small id="adm_photo_status" style="color:#64748b;">Capture via webcam or upload photo before submitting; never stretched or saved until submit.</small>
                             </div>
                         </div>
 
@@ -531,6 +536,38 @@
     </div>
 </div>
 
+<!-- STUDENT PHOTO WEBCAM MODAL -->
+<div id="studentCameraModal" class="modal-bg" onclick="if(event.target===this) cancelStudentCamera()">
+    <div class="modal-box modal-box-sm">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:0.65rem; margin-bottom:0.85rem;">
+            <div>
+                <h2 style="margin:0; font-size:1.05rem; color:#1e3a8a;">Student Passport Photo Camera</h2>
+                <small style="color:#64748b;">Align face &amp; shoulders inside the guide (cropped 1:1, max 400×400 JPEG)</small>
+            </div>
+            <button type="button" class="btn btn-secondary btn-xs" onclick="cancelStudentCamera()">Close</button>
+        </div>
+        <div id="cam-err" class="inline-err" style="display:none;"></div>
+        <div class="cam-stage">
+            <video id="cam_video" autoplay playsinline muted></video>
+            <img id="cam_preview_img" alt="Captured Student Photo" style="display:none;">
+            <div id="cam_guide_overlay" class="cam-guide" aria-hidden="true">
+                <svg viewBox="0 0 280 280" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="14" y="14" width="252" height="252" rx="10" stroke="rgba(255,255,255,0.65)" stroke-width="2" stroke-dasharray="6 5"/>
+                    <ellipse cx="140" cy="112" rx="52" ry="66" stroke="rgba(96,165,250,0.9)" stroke-width="2.2" stroke-dasharray="5 4"/>
+                    <path d="M58 258 C66 208 98 192 140 192 C182 192 214 208 222 258" stroke="rgba(96,165,250,0.85)" stroke-width="2.2" stroke-dasharray="5 4"/>
+                </svg>
+            </div>
+        </div>
+        <div id="cam-meta" style="text-align:center; font-size:0.82rem; color:#475569; margin-top:0.65rem;">Initializing webcam preview...</div>
+        <div style="margin-top:0.95rem; display:flex; justify-content:center; gap:0.6rem; flex-wrap:wrap;">
+            <button type="button" id="cam_capture_btn" class="btn btn-primary" onclick="captureStudentCameraPhoto()">Capture Photo</button>
+            <button type="button" id="cam_retake_btn" class="btn btn-secondary" style="display:none;" onclick="retakeStudentCameraPhoto()">Retake</button>
+            <button type="button" id="cam_use_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="confirmStudentCameraPhoto()">Use Photo</button>
+            <button type="button" id="cam_cancel_btn" class="btn btn-secondary" onclick="cancelStudentCamera()">Cancel</button>
+        </div>
+    </div>
+</div>
+
 <!-- GUARDIAN CREATE / EDIT MODAL -->
 <div id="guardianModal" class="modal-bg" onclick="if(event.target===this) closeGuardianModal()">
     <div class="modal-box modal-box-sm">
@@ -594,6 +631,12 @@ const stuState = {
     admCompressedPhoto: null,
     admQueuedDocs: [],
     pendingFollowup: null,
+    eaStagedPhotoFile: null,
+    spStagedPhotoFile: null,
+    cameraTarget: null,
+    cameraStream: null,
+    cameraCapturedFile: null,
+    cameraPreviewUrl: null,
 };
 
 function esc(v) { return (window.ErpDocs && window.ErpDocs.escHtml) ? window.ErpDocs.escHtml(v) : String(v ?? ''); }
@@ -608,6 +651,14 @@ function extractErrMessage(errObj, fallback) {
         if (parts.length) msg += ` (${parts.join('; ')})`;
     }
     return msg;
+}
+
+async function safeOptionalApi(promise) {
+    try {
+        return { ok: true, data: await promise, error: null };
+    } catch (err) {
+        return { ok: false, data: null, error: (err && err.message) || 'Failed to load data.' };
+    }
 }
 
 async function apiJson(url, opts) {
@@ -641,6 +692,7 @@ function showAdmFormError(msg) {
 }
 
 function showStuTab(name) {
+    releaseStudentCamera();
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
     document.querySelectorAll('.tab-btn').forEach(b => {
         b.classList.remove('btn-primary'); b.classList.add('btn-secondary');
@@ -736,7 +788,7 @@ async function loadStudentDirectory() {
         tbody.innerHTML = stuState.students.map(stu => {
             const enr = stu.current_enrollment;
             const clsTxt = enr
-                ? `${enr.class_name || enr.class_code || ''}${enr.section_name ? ' - ' + enr.section_name : ''}${enr.roll_no ? ' (Roll ' + enr.roll_no + ')' : ''}`.trim()
+                ? `${enr.class_name || enr.class_code || ''}${enr.section_name ? ' - ' + enr.section_name : ''}${enr.roll_no ? ' (Roll ' + enr.roll_no + ')' : ''}${enr.academic_year_code ? ' [' + enr.academic_year_code + ']' : ''}`.trim()
                 : '—';
             const initials = (stu.full_name || 'ST').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || 'ST';
             const photoCell = stu.photo_file_id
@@ -819,9 +871,9 @@ async function previewAdmPhoto() {
         clearAdmPhoto();
         return;
     }
-    statusEl.textContent = 'Compressing photo cleanly (400x400 JPEG)...';
+    statusEl.textContent = 'Cropping & compressing photo (1:1 max 400×400 JPEG)...';
     try {
-        const compressed = await window.ErpDocs.compressImageCanvas(file, { maxWidth: 400, maxHeight: 400, targetMaxBytes: 80 * 1024 });
+        const compressed = await window.ErpDocs.cropAndCompressSquareCanvas(file, { maxSize: 400, targetMaxBytes: 80 * 1024 });
         if (compressed.size > 5 * 1024 * 1024) {
             showAdmFormError('Photo exceeds 5 MB server limit even after compression.');
             clearAdmPhoto();
@@ -1384,47 +1436,127 @@ async function submitConvertApplication(e) {
 /* ── Application Detail & Edit Modal ─────────────────────────────────────── */
 
 async function openApplicationModal(appId) {
+    stuState.eaStagedPhotoFile = null;
+    stuState.activeApp = null;
+    document.getElementById('appm-title').textContent = 'Admission Application';
+    document.getElementById('appm-sub').textContent = 'Loading persisted record...';
     document.getElementById('applicationModal').classList.add('open');
-    document.getElementById('appm-body').innerHTML = 'Loading application...';
+    document.getElementById('appm-body').innerHTML = '<div style="padding:1rem; color:#475569;">Loading application details, photo, and documents...</div>';
     try {
-        const calls = [apiJson(`/api/desktop/erp/admissions/applications/${encodeURIComponent(appId)}`)];
-        if (CAPS.documents_manage || CAPS.admissions_read) calls.push(apiJson(`/api/desktop/erp/admissions/applications/${encodeURIComponent(appId)}/documents`).catch(() => ({ documents: [] })));
-        if (CAPS.medical_read) calls.push(apiJson(`/api/desktop/erp/admissions/applications/${encodeURIComponent(appId)}/medical-profile`).catch(() => ({ medical_profile: null })));
-        const [appData, docsData, medData] = await Promise.all(calls);
-        const app = appData.application || {};
+        const appData = await apiJson(`/api/desktop/erp/admissions/applications/${encodeURIComponent(appId)}`);
+        const app = (appData && (appData.application || (appData.id ? appData : null))) || null;
+        if (!app || !app.id) {
+            throw new Error('Application record returned an invalid or empty payload.');
+        }
         stuState.activeApp = app;
-        const docs = (docsData && docsData.documents) || [];
-        const med = (medData && medData.medical_profile) || {};
-        const editable = CAPS.admissions_create && !CAPS.read_only && ['INQUIRY', 'APPLIED', 'DOCUMENTS_VERIFIED', 'APPROVED'].includes(String(app.admission_status || '').toUpperCase());
+
+        const secCalls = [];
+        const canDocs = CAPS.documents_manage || CAPS.admissions_read;
+        secCalls.push(canDocs ? safeOptionalApi(apiJson(`/api/desktop/erp/admissions/applications/${encodeURIComponent(appId)}/documents`)) : Promise.resolve({ ok: true, data: { documents: [] }, error: null }));
+        secCalls.push(CAPS.medical_read ? safeOptionalApi(apiJson(`/api/desktop/erp/admissions/applications/${encodeURIComponent(appId)}/medical-profile`)) : Promise.resolve({ ok: true, data: { medical_profile: null }, error: null }));
+        secCalls.push((app.converted_student_id && CAPS.documents_manage) ? safeOptionalApi(apiJson(`/api/desktop/erp/students/${encodeURIComponent(app.converted_student_id)}/documents`)) : Promise.resolve({ ok: true, data: { documents: [] }, error: null }));
+
+        const [appDocsRes, medRes, stuDocsRes] = await Promise.all(secCalls);
+        const rawDocs = [];
+        const seenDocIds = new Set();
+        for (const list of [(appDocsRes.data && appDocsRes.data.documents) || [], (stuDocsRes.data && stuDocsRes.data.documents) || []]) {
+            for (const d of list) {
+                if (d && d.id && !seenDocIds.has(d.id)) {
+                    seenDocIds.add(d.id);
+                    rawDocs.push(d);
+                }
+            }
+        }
+        const docsOk = appDocsRes.ok || (Boolean(app.converted_student_id) && stuDocsRes.ok);
+        const docsErrMsg = !docsOk ? (appDocsRes.error || stuDocsRes.error || 'Failed to retrieve files.') : null;
+        const med = (medRes.data && medRes.data.medical_profile) || {};
+        const editable = (CAPS.admissions_review || CAPS.admissions_create) && !CAPS.read_only && ['INQUIRY', 'APPLIED', 'DOCUMENTS_VERIFIED', 'APPROVED'].includes(String(app.admission_status || '').toUpperCase());
 
         document.getElementById('appm-title').textContent = `${app.student_name || 'Application'} — ${app.application_no || ''}`;
-        document.getElementById('appm-sub').textContent = `Status: ${app.admission_status} | Class: ${app.applied_class_name || ''} (${app.academic_year_code || ''}) | Type: ${app.admission_type || 'NEW'}`;
+        document.getElementById('appm-sub').textContent =
+            `Status: ${app.admission_status} | Class: ${app.applied_class_name || ''} (${app.academic_year_code || ''}) | Type: ${app.admission_type || 'NEW'}`
+            + (app.converted_student_code ? ` | Student ID: ${app.converted_student_code}` : '')
+            + (app.converted_admission_no ? ` | Adm No: ${app.converted_admission_no}` : '');
+
+        const admPhotoDoc = rawDocs.find(d => d.category === 'PHOTO')
+            || (app.converted_student_photo_file_id ? { id: app.converted_student_photo_file_id, original_filename: 'Student Photo' } : null)
+            || rawDocs.find(d => String(d.mime_type || '').startsWith('image/'));
+        const photoSrc = admPhotoDoc ? `/api/desktop/erp/files/${encodeURIComponent(admPhotoDoc.id)}/download?v=${Date.now()}` : '';
+
+        const ca = app.current_address || {};
+        const pa = app.permanent_address || {};
+
+        let docsHtml = '';
+        if (docsErrMsg) {
+            docsHtml = `<div class="inline-err" style="margin-bottom:0.5rem;">Could not load documents: ${esc(docsErrMsg)} <button type="button" class="btn btn-secondary btn-xs" style="margin-left:0.5rem;" onclick="openApplicationModal('${esc(app.id)}')">Retry</button></div>`;
+        } else if (rawDocs.length) {
+            docsHtml = rawDocs.map(d => `
+                <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding:0.32rem 0; font-size:0.83rem;">
+                    <span><strong>[${esc(d.category)}]</strong> ${esc(d.original_filename)} <small style="color:#64748b;">(${esc(d.owner_entity_type || 'ADMISSION')})</small></span>
+                    <a href="/api/desktop/erp/files/${encodeURIComponent(d.id)}/download" target="_blank" class="btn btn-secondary btn-xs">Download</a>
+                </div>
+            `).join('');
+        } else {
+            docsHtml = '<div style="color:#64748b; font-size:0.83rem; margin-bottom:0.5rem;">No admission files uploaded yet.</div>';
+        }
 
         document.getElementById('appm-body').innerHTML = `
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.85rem; margin-bottom:0.85rem;">
+            <div id="ea-inline-err" class="inline-err" style="display:none;"></div>
+            ${app.converted_student_id ? `<div style="background:#f0fdf4; border:1px solid #86efac; color:#166534; padding:0.55rem 0.85rem; border-radius:8px; margin-bottom:0.75rem; font-size:0.84rem; display:flex; justify-content:space-between; align-items:center;">
+                <span>Enrolled Student: <strong>${esc(app.converted_student_code || '')}</strong> ${app.converted_admission_no ? `(Admission No: ${esc(app.converted_admission_no)})` : ''}</span>
+                <button type="button" class="btn btn-primary btn-xs" onclick="closeApplicationModal(); openStudentProfile('${esc(app.converted_student_id)}')">Open Student Profile</button>
+            </div>` : ''}
+            <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:0.85rem; margin-bottom:0.85rem;">
                 <div class="stu-sec-box" style="margin:0;">
                     <div class="stu-sec-title"><span>Application Details</span></div>
                     <form onsubmit="saveApplicationEdit(event)" class="form-grid" style="grid-template-columns:1fr 1fr;">
-                        <div class="fg"><label>Student Name</label><input id="ea_name" value="${esc(app.student_name || '')}" ${editable ? '' : 'disabled'} required></div>
-                        <div class="fg"><label>DOB</label><input type="date" id="ea_dob" value="${esc(app.date_of_birth || '')}" ${editable ? '' : 'disabled'}></div>
-                        <div class="fg"><label>Guardian Name</label><input id="ea_gname" value="${esc(app.guardian_name || '')}" ${editable ? '' : 'disabled'} required></div>
-                        <div class="fg"><label>Guardian Phone</label><input id="ea_gphone" value="${esc(app.guardian_phone || '')}" ${editable ? '' : 'disabled'} required></div>
-                        <div class="fg"><label>Admission Type</label><select id="ea_type" ${editable ? '' : 'disabled'}><option value="NEW" ${app.admission_type==='NEW'?'selected':''}>NEW</option><option value="TRANSFER" ${app.admission_type==='TRANSFER'?'selected':''}>TRANSFER</option></select></div>
+                        <div class="fg"><label>Student Name *</label><input id="ea_name" value="${esc(app.student_name || '')}" ${editable ? '' : 'disabled'} required maxlength="150"></div>
+                        <div class="fg"><label>Date of Birth</label><input type="date" id="ea_dob" value="${esc(app.date_of_birth || '')}" ${editable ? '' : 'disabled'}></div>
+                        <div class="fg"><label>Gender</label><select id="ea_gender" ${editable ? '' : 'disabled'}><option value="">--</option><option value="MALE" ${app.gender==='MALE'?'selected':''}>MALE</option><option value="FEMALE" ${app.gender==='FEMALE'?'selected':''}>FEMALE</option><option value="OTHER" ${app.gender==='OTHER'?'selected':''}>OTHER</option></select></div>
                         <div class="fg"><label>Blood Group</label><input id="ea_blood" value="${esc(app.blood_group || '')}" ${editable ? '' : 'disabled'} placeholder="e.g. O+"></div>
-                        <div class="fg" style="grid-column:span 2;"><label>Current Address Summary</label><div style="font-size:0.83rem; color:#334155;">${esc(fmtAddr(app.current_address, app.address))}</div></div>
-                        <div class="fg" style="grid-column:span 2;"><label>Remarks</label><input id="ea_remarks" value="${esc(app.remarks || '')}" ${editable ? '' : 'disabled'}></div>
+                        <div class="fg"><label>Nationality</label><input id="ea_nationality" value="${esc(app.nationality || '')}" ${editable ? '' : 'disabled'} maxlength="80"></div>
+                        <div class="fg"><label>Category</label><input id="ea_category" value="${esc(app.category || '')}" ${editable ? '' : 'disabled'} maxlength="30"></div>
+                        <div class="fg"><label>Religion</label><input id="ea_religion" value="${esc(app.religion || '')}" ${editable ? '' : 'disabled'} maxlength="40"></div>
+                        <div class="fg"><label>Identification Mark</label><input id="ea_id_mark" value="${esc(app.identification_mark || '')}" ${editable ? '' : 'disabled'} maxlength="200"></div>
+                        <div class="fg"><label>Student Mobile</label><input id="ea_smobile" value="${esc(app.student_mobile || '')}" ${editable ? '' : 'disabled'} maxlength="20"></div>
+                        <div class="fg"><label>Student Email</label><input type="email" id="ea_semail" value="${esc(app.student_email || '')}" ${editable ? '' : 'disabled'} maxlength="255"></div>
+                        <div class="fg"><label>Guardian Name *</label><input id="ea_gname" value="${esc(app.guardian_name || '')}" ${editable ? '' : 'disabled'} required maxlength="120"></div>
+                        <div class="fg"><label>Guardian Phone *</label><input id="ea_gphone" value="${esc(app.guardian_phone || '')}" ${editable ? '' : 'disabled'} required maxlength="20"></div>
+                        <div class="fg"><label>Guardian Email</label><input type="email" id="ea_gemail" value="${esc(app.guardian_email || '')}" ${editable ? '' : 'disabled'} maxlength="255"></div>
+                        <div class="fg"><label>Admission Type</label><select id="ea_type" ${editable ? '' : 'disabled'}><option value="NEW" ${app.admission_type==='NEW'?'selected':''}>NEW</option><option value="TRANSFER" ${app.admission_type==='TRANSFER'?'selected':''}>TRANSFER</option></select></div>
+                        <div class="fg"><label>Previous School</label><input id="ea_prev_school" value="${esc(app.previous_school || '')}" ${editable ? '' : 'disabled'} maxlength="200"></div>
+                        <div class="fg"><label>Previous School Addr</label><input id="ea_prev_saddr" value="${esc(app.previous_school_address || '')}" ${editable ? '' : 'disabled'} maxlength="300"></div>
+                        <div class="fg"><label>Previous Class</label><input id="ea_prev_cls" value="${esc(app.previous_class || '')}" ${editable ? '' : 'disabled'} maxlength="60"></div>
+                        <div class="fg"><label>Education Board</label><input id="ea_prev_board" value="${esc(app.previous_education_board || '')}" ${editable ? '' : 'disabled'} maxlength="100"></div>
+                        <div class="fg"><label>TC Number</label><input id="ea_tc_no" value="${esc(app.tc_number || '')}" ${editable ? '' : 'disabled'} maxlength="60"></div>
+                        <div class="fg"><label>TC Date</label><input type="date" id="ea_tc_date" value="${esc(app.tc_date || '')}" ${editable ? '' : 'disabled'}></div>
+                        <div class="fg"><label>Current Line 1</label><input id="ea_c_line1" value="${esc(ca.address_line_1 || app.address || '')}" ${editable ? '' : 'disabled'} maxlength="200"></div>
+                        <div class="fg"><label>Current City</label><input id="ea_c_city" value="${esc(ca.city || '')}" ${editable ? '' : 'disabled'} maxlength="80"></div>
+                        <div class="fg"><label>Current State</label><input id="ea_c_state" value="${esc(ca.state || '')}" ${editable ? '' : 'disabled'} maxlength="80"></div>
+                        <div class="fg"><label>Current Pincode</label><input id="ea_c_pin" value="${esc(ca.pincode || '')}" ${editable ? '' : 'disabled'} maxlength="20"></div>
+                        <div class="fg"><label>Permanent Line 1</label><input id="ea_p_line1" value="${esc(pa.address_line_1 || '')}" ${editable ? '' : 'disabled'} maxlength="200"></div>
+                        <div class="fg"><label>Permanent City</label><input id="ea_p_city" value="${esc(pa.city || '')}" ${editable ? '' : 'disabled'} maxlength="80"></div>
+                        <div style="grid-column:span 2; display:flex; gap:1rem; flex-wrap:wrap; font-size:0.82rem;">
+                            <label><input type="checkbox" id="ea_transport" ${app.transport_required ? 'checked' : ''} ${editable ? '' : 'disabled'}> Transport</label>
+                            <label><input type="checkbox" id="ea_hostel" ${app.hostel_required ? 'checked' : ''} ${editable ? '' : 'disabled'}> Hostel</label>
+                            <label><input type="checkbox" id="ea_same_addr" ${app.same_as_current_address ? 'checked' : ''} ${editable ? '' : 'disabled'}> Perm Same as Current</label>
+                        </div>
+                        <div class="fg" style="grid-column:span 2;"><label>Remarks</label><input id="ea_remarks" value="${esc(app.remarks || '')}" ${editable ? '' : 'disabled'} maxlength="500"></div>
                         ${editable ? '<div style="grid-column:span 2;"><button type="submit" id="ea_save_btn" class="btn btn-primary btn-xs">Save Application Changes</button></div>' : ''}
                     </form>
                 </div>
 
                 <div class="stu-sec-box" style="margin:0;">
                     <div class="stu-sec-title"><span>Admission Photo &amp; Documents</span></div>
-                    ${docs.map(d => `
-                        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding:0.3rem 0; font-size:0.83rem;">
-                            <span><strong>[${esc(d.category)}]</strong> ${esc(d.original_filename)}</span>
-                            <a href="/api/desktop/erp/files/${encodeURIComponent(d.id)}/download" target="_blank" class="btn btn-secondary btn-xs">Download</a>
+                    <div style="display:flex; gap:0.75rem; align-items:center; margin-bottom:0.55rem;">
+                        <img id="ea_photo_preview" class="photo-preview-lg" style="width:64px; height:64px; ${photoSrc ? '' : 'display:none;'}" src="${esc(photoSrc)}" onerror="this.style.display='none'; document.getElementById('ea_photo_placeholder').style.display='flex'; document.getElementById('ea_photo_status').textContent='Photo file failed to load (check FILES permission or storage).';" alt="Admission Photo">
+                        <div id="ea_photo_placeholder" class="photo-preview-lg" style="width:64px; height:64px; display:${photoSrc ? 'none' : 'flex'}; align-items:center; justify-content:center; color:#64748b; font-size:0.72rem; text-align:center;">No Photo</div>
+                        <div style="font-size:0.8rem; color:#475569;">
+                            <div id="ea_photo_status">${admPhotoDoc ? esc(admPhotoDoc.original_filename) : (docsErrMsg ? 'Photo unavailable (document API error).' : 'No admission photo attached yet.')}</div>
+                            ${CAPS.documents_manage && !CAPS.read_only ? `<button type="button" id="ea_open_cam_btn" class="btn btn-primary btn-xs" style="margin-top:0.35rem;" onclick="openStudentCamera('application_modal')">Open Camera</button>` : ''}
                         </div>
-                    `).join('') || '<div style="color:#64748b; font-size:0.83rem; margin-bottom:0.5rem;">No admission files uploaded yet.</div>'}
+                    </div>
+                    ${docsHtml}
                     ${CAPS.documents_manage && !CAPS.read_only ? `
                     <div style="margin-top:0.65rem; padding-top:0.65rem; border-top:1px dashed #cbd5e1; display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
                         <select id="ea_doc_cat" style="padding:0.3rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.8rem;">
@@ -1437,13 +1569,14 @@ async function openApplicationModal(appId) {
                             <option value="DOCUMENT">Document</option>
                         </select>
                         <input type="file" id="ea_doc_file" style="max-width:190px; font-size:0.8rem;">
-                        <button type="button" class="btn btn-primary btn-xs" onclick="uploadApplicationDoc()">Upload</button>
+                        <button type="button" id="ea_upload_doc_btn" class="btn btn-primary btn-xs" onclick="uploadApplicationDoc()">Upload / Save Photo</button>
                     </div>` : ''}
+                    ${(app.pen_number_masked || app.apaar_id_masked) ? `<div style="margin-top:0.75rem; font-size:0.8rem; color:#475569;"><strong>Identifiers:</strong> PEN ${esc(app.pen_number_masked || '—')} | APAAR ${esc(app.apaar_id_masked || '—')}</div>` : ''}
                 </div>
             </div>
             ${CAPS.medical_read ? `
             <div class="stu-sec-box" style="margin-top:0.6rem;">
-                <div class="stu-sec-title"><span>Medical &amp; Emergency Profile</span></div>
+                <div class="stu-sec-title"><span>Medical &amp; Emergency Profile</span>${!medRes.ok ? `<small style="color:#b91c1c;">(${esc(medRes.error)})</small>` : ''}</div>
                 <div style="font-size:0.83rem; color:#334155;">
                     Allergies: <strong>${esc(med.allergies || 'None')}</strong> |
                     Conditions: <strong>${esc(med.existing_medical_conditions || 'None')}</strong> |
@@ -1452,104 +1585,211 @@ async function openApplicationModal(appId) {
             </div>` : ''}
         `;
     } catch (err) {
-        document.getElementById('appm-body').innerHTML = `<div class="inline-err">${esc(err.message)}</div>`;
+        stuState.activeApp = null;
+        document.getElementById('appm-sub').textContent = 'Retrieval failed';
+        document.getElementById('appm-body').innerHTML = `
+            <div class="inline-err">Failed to load admission application: ${esc(err.message)}</div>
+            <button type="button" class="btn btn-primary btn-xs" onclick="openApplicationModal('${esc(appId)}')">Retry Loading</button>
+        `;
     }
 }
 
-function closeApplicationModal() { document.getElementById('applicationModal').classList.remove('open'); }
+function closeApplicationModal() {
+    releaseStudentCamera();
+    stuState.eaStagedPhotoFile = null;
+    stuState.activeApp = null;
+    document.getElementById('applicationModal').classList.remove('open');
+}
+
+function _normOptVal(id) {
+    const el = document.getElementById(id);
+    if (!el) return undefined;
+    return (el.value || '').trim() || null;
+}
+
+function _buildAddrDiff(prefix, origObj) {
+    const orig = origObj || {};
+    const fields = [
+        ['line1', 'address_line_1'],
+        ['line2', 'address_line_2'],
+        ['village', 'village_or_locality'],
+        ['city', 'city'],
+        ['district', 'district'],
+        ['state', 'state'],
+        ['pin', 'pincode'],
+        ['country', 'country'],
+    ];
+    const diff = {};
+    let changed = false;
+    for (const [domKey, apiKey] of fields) {
+        const curVal = _normOptVal(prefix + domKey);
+        if (curVal === undefined) continue;
+        const oldVal = (orig[apiKey] || '').trim() || null;
+        if (curVal !== oldVal) {
+            diff[apiKey] = curVal;
+            changed = true;
+        }
+    }
+    return changed ? diff : null;
+}
 
 async function saveApplicationEdit(e) {
     e.preventDefault();
-    if (!stuState.activeApp) return;
+    const app = stuState.activeApp;
+    if (!app || !app.id) return;
     const btn = document.getElementById('ea_save_btn');
+    const errEl = document.getElementById('ea-inline-err');
+    if (errEl) errEl.style.display = 'none';
     btn.disabled = true;
     try {
-        await apiJson(`/api/desktop/erp/admissions/applications/${encodeURIComponent(stuState.activeApp.id)}`, {
-            method: 'PATCH',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                student_name: document.getElementById('ea_name').value.trim(),
-                date_of_birth: document.getElementById('ea_dob').value || null,
-                guardian_name: document.getElementById('ea_gname').value.trim(),
-                guardian_phone: document.getElementById('ea_gphone').value.trim(),
-                admission_type: document.getElementById('ea_type').value,
-                blood_group: document.getElementById('ea_blood').value.trim() || null,
-                remarks: document.getElementById('ea_remarks').value.trim() || null,
-            }),
-        });
-        showStuAlert('Admission application updated.', false);
+        const patch = {};
+        const cmp = [
+            ['student_name', _normOptVal('ea_name'), app.student_name],
+            ['date_of_birth', _normOptVal('ea_dob'), app.date_of_birth],
+            ['gender', _normOptVal('ea_gender'), app.gender],
+            ['blood_group', _normOptVal('ea_blood'), app.blood_group],
+            ['nationality', _normOptVal('ea_nationality'), app.nationality],
+            ['category', _normOptVal('ea_category'), app.category],
+            ['religion', _normOptVal('ea_religion'), app.religion],
+            ['identification_mark', _normOptVal('ea_id_mark'), app.identification_mark],
+            ['student_mobile', _normOptVal('ea_smobile'), app.student_mobile],
+            ['student_email', _normOptVal('ea_semail'), app.student_email],
+            ['guardian_name', _normOptVal('ea_gname'), app.guardian_name],
+            ['guardian_phone', _normOptVal('ea_gphone'), app.guardian_phone],
+            ['guardian_email', _normOptVal('ea_gemail'), app.guardian_email],
+            ['admission_type', _normOptVal('ea_type'), app.admission_type],
+            ['previous_school', _normOptVal('ea_prev_school'), app.previous_school],
+            ['previous_school_address', _normOptVal('ea_prev_saddr'), app.previous_school_address],
+            ['previous_class', _normOptVal('ea_prev_cls'), app.previous_class],
+            ['previous_education_board', _normOptVal('ea_prev_board'), app.previous_education_board],
+            ['tc_number', _normOptVal('ea_tc_no'), app.tc_number],
+            ['tc_date', _normOptVal('ea_tc_date'), app.tc_date],
+            ['remarks', _normOptVal('ea_remarks'), app.remarks],
+        ];
+        for (const [k, newV, oldV] of cmp) {
+            const normOld = typeof oldV === 'string' ? (oldV.trim() || null) : (oldV ?? null);
+            if (newV !== undefined && newV !== normOld) patch[k] = newV;
+        }
+        const tr = document.getElementById('ea_transport')?.checked;
+        if (tr !== undefined && tr !== Boolean(app.transport_required)) patch.transport_required = tr;
+        const hs = document.getElementById('ea_hostel')?.checked;
+        if (hs !== undefined && hs !== Boolean(app.hostel_required)) patch.hostel_required = hs;
+        const sm = document.getElementById('ea_same_addr')?.checked;
+        if (sm !== undefined && sm !== Boolean(app.same_as_current_address)) patch.same_as_current_address = sm;
+
+        const caDiff = _buildAddrDiff('ea_c_', app.current_address);
+        if (caDiff) patch.current_address = caDiff;
+        const paDiff = _buildAddrDiff('ea_p_', app.permanent_address);
+        if (paDiff) patch.permanent_address = paDiff;
+
+        if (Object.keys(patch).length > 0) {
+            await apiJson(`/api/desktop/erp/admissions/applications/${encodeURIComponent(app.id)}`, {
+                method: 'PATCH',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(patch),
+            });
+        }
+        if (stuState.eaStagedPhotoFile && CAPS.documents_manage) {
+            const fd = new FormData();
+            fd.append('file', stuState.eaStagedPhotoFile);
+            fd.append('category', 'PHOTO');
+            await apiJson(`/api/desktop/erp/admissions/applications/${encodeURIComponent(app.id)}/documents`, { method: 'POST', body: fd });
+            stuState.eaStagedPhotoFile = null;
+        }
+        showStuAlert('Admission application saved cleanly.', false);
         loadApplications();
-        openApplicationModal(stuState.activeApp.id);
-    } catch (err) { showStuAlert(err.message, true); }
-    finally { btn.disabled = false; }
+        openApplicationModal(app.id);
+    } catch (err) {
+        if (errEl) { errEl.textContent = err.message; errEl.style.display = 'block'; }
+        showStuAlert(err.message, true);
+    } finally { btn.disabled = false; }
 }
 
 async function uploadApplicationDoc() {
-    if (!stuState.activeApp) return;
+    if (!stuState.activeApp || !stuState.activeApp.id) return;
     const cat = document.getElementById('ea_doc_cat').value;
-    const f = document.getElementById('ea_doc_file').files[0];
-    if (!f) { showStuAlert('Choose a file first.', true); return; }
-    let uploadFile = f;
-    if (cat === 'PHOTO') {
-        uploadFile = await window.ErpDocs.compressImageCanvas(f, { maxWidth: 400, maxHeight: 400, targetMaxBytes: 80 * 1024 });
-    }
-    const fd = new FormData();
-    fd.append('file', uploadFile);
-    fd.append('category', cat);
+    const f = document.getElementById('ea_doc_file').files[0] || (cat === 'PHOTO' ? stuState.eaStagedPhotoFile : null);
+    if (!f) { showStuAlert('Choose or capture a file first.', true); return; }
+    const btn = document.getElementById('ea_upload_doc_btn');
+    if (btn) btn.disabled = true;
     try {
-        await apiJson(`/api/desktop/erp/admissions/applications/${encodeURIComponent(stuState.activeApp.id)}/documents`, { method: 'POST', body: fd });
+        let uploadFile = f;
+        if (cat === 'PHOTO' && f !== stuState.eaStagedPhotoFile) {
+            uploadFile = await window.ErpDocs.cropAndCompressSquareCanvas(f, { maxSize: 400, targetMaxBytes: 80 * 1024 });
+        }
+        const fd = new FormData();
+        fd.append('file', uploadFile);
+        fd.append('category', cat);
+        const targetUrl = (stuState.activeApp.converted_student_id && cat === 'PHOTO')
+            ? `/api/desktop/erp/students/${encodeURIComponent(stuState.activeApp.converted_student_id)}/photo`
+            : `/api/desktop/erp/admissions/applications/${encodeURIComponent(stuState.activeApp.id)}/documents`;
+        await apiJson(targetUrl, { method: 'POST', body: fd });
+        if (cat === 'PHOTO') stuState.eaStagedPhotoFile = null;
         showStuAlert(`Uploaded admission ${cat} document.`, false);
         openApplicationModal(stuState.activeApp.id);
     } catch (err) { showStuAlert(err.message, true); }
+    finally { if (btn) btn.disabled = false; }
 }
 
 /* ── 4. Student Profile Modal (View, Edit, Photo, Docs, Guardians, Exit) ─ */
 
 async function openStudentProfile(studentId) {
+    stuState.spStagedPhotoFile = null;
+    stuState.activeStudentBundle = null;
     document.getElementById('studentModal').classList.add('open');
-    document.getElementById('modal-stu-body').innerHTML = 'Loading student bundle...';
+    document.getElementById('modal-stu-name').textContent = 'Student Profile';
+    document.getElementById('modal-stu-sub').textContent = 'Loading persisted student record...';
+    document.getElementById('modal-stu-body').innerHTML = '<div style="padding:1rem; color:#475569;">Loading complete student profile, enrollment, guardians, and documents...</div>';
     const photoImg = document.getElementById('modal-stu-photo');
     const photoInit = document.getElementById('modal-stu-initials');
     photoImg.style.display = 'none';
+    photoInit.textContent = 'ST';
     photoInit.style.display = 'inline-flex';
     try {
-        const calls = [
-            apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}`),
-            apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/enrollments`),
-        ];
-        if (CAPS.guardians_read) {
-            calls.push(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/guardians`).catch(() => ({ guardians: [] })));
-            calls.push(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/siblings`).catch(() => ({ siblings: [] })));
-        } else { calls.push(Promise.resolve({ guardians: [] }), Promise.resolve({ siblings: [] })); }
-        if (CAPS.medical_read) calls.push(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/medical-profile`).catch(() => ({ medical_profile: null })));
-        else calls.push(Promise.resolve({ medical_profile: null }));
-        if (CAPS.documents_manage) calls.push(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/documents`).catch(() => ({ documents: [] })));
-        else calls.push(Promise.resolve({ documents: [] }));
-        if (CAPS.identifiers_read) calls.push(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/identifiers`).catch(() => ({ identifiers: null })));
-        else calls.push(Promise.resolve({ identifiers: null }));
+        const selectedAy = document.getElementById('dir_ay')?.value || '';
+        const stuUrl = `/api/desktop/erp/students/${encodeURIComponent(studentId)}${selectedAy ? '?academic_year_id=' + encodeURIComponent(selectedAy) : ''}`;
+        const stuD = await apiJson(stuUrl);
+        const stu = (stuD && (stuD.id ? stuD : stuD.student)) || null;
+        if (!stu || !stu.id) {
+            throw new Error('Student profile response did not contain a valid student record.');
+        }
 
-        const [stuD, enrD, gD, sibD, medD, docsD, idD] = await Promise.all(calls);
-        const stu = stuD.student || {};
-        const enrs = enrD.enrollments || [];
-        const gs = gD.guardians || [];
-        const sibs = sibD.siblings || [];
-        const med = medD.medical_profile || {};
-        const docs = docsD.documents || [];
-        const idents = (idD && idD.identifiers) || {};
+        const [enrRes, gRes, sibRes, medRes, docsRes, idRes] = await Promise.all([
+            safeOptionalApi(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/enrollments`)),
+            CAPS.guardians_read ? safeOptionalApi(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/guardians`)) : Promise.resolve({ ok: true, data: { guardians: [] }, error: null }),
+            CAPS.guardians_read ? safeOptionalApi(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/siblings`)) : Promise.resolve({ ok: true, data: { siblings: [] }, error: null }),
+            CAPS.medical_read ? safeOptionalApi(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/medical-profile`)) : Promise.resolve({ ok: true, data: { medical_profile: null }, error: null }),
+            CAPS.documents_manage ? safeOptionalApi(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/documents`)) : Promise.resolve({ ok: true, data: { documents: [] }, error: null }),
+            CAPS.identifiers_read ? safeOptionalApi(apiJson(`/api/desktop/erp/students/${encodeURIComponent(studentId)}/identifiers`)) : Promise.resolve({ ok: true, data: { identifiers: null }, error: null }),
+        ]);
+
+        const enrs = (enrRes.data && enrRes.data.enrollments) || [];
+        const gs = (gRes.data && gRes.data.guardians) || [];
+        const sibs = (sibRes.data && sibRes.data.siblings) || [];
+        const med = (medRes.data && medRes.data.medical_profile) || {};
+        const docs = (docsRes.data && docsRes.data.documents) || [];
+        const idents = (idRes.data && idRes.data.identifiers) || {};
         stuState.activeStudentBundle = { student: stu, enrollments: enrs, guardians: gs, medical_profile: med, documents: docs, identifiers: idents };
 
         const initials = (stu.full_name || 'ST').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || 'ST';
         photoInit.textContent = initials;
-        if (stu.photo_file_id) {
-            photoImg.src = `/api/desktop/erp/files/${encodeURIComponent(stu.photo_file_id)}/download?v=${Date.now()}`;
+        const resolvedPhotoId = stu.photo_file_id || ((docs.find(d => d.category === 'PHOTO') || {}).id) || null;
+        if (resolvedPhotoId) {
+            photoImg.src = `/api/desktop/erp/files/${encodeURIComponent(resolvedPhotoId)}/download?v=${Date.now()}`;
             photoImg.onload = () => { photoImg.style.display = 'block'; photoInit.style.display = 'none'; };
-            photoImg.onerror = () => { photoImg.style.display = 'none'; photoInit.style.display = 'inline-flex'; };
+            photoImg.onerror = () => {
+                photoImg.style.display = 'none';
+                photoInit.style.display = 'inline-flex';
+                const stEl = document.getElementById('sp_photo_status');
+                if (stEl) stEl.textContent = 'Photo exists but image preview failed to download (verify FILES access).';
+            };
         }
 
         document.getElementById('modal-stu-name').textContent = stu.full_name || 'Student';
-        const enrCur = stu.current_enrollment;
+        const enrCur = stu.current_enrollment || (enrs.find(e => e.enrollment_status === 'ACTIVE') || enrs[0] || null);
         document.getElementById('modal-stu-sub').textContent =
-            `Student ID: ${stu.student_code || '—'} | Admission No: ${stu.admission_no || 'Not Set'} | Status: ${stu.status || '—'}${enrCur ? ' | Class: ' + (enrCur.class_name || '') + ' ' + (enrCur.section_name || '') : ''}`;
+            `Student ID: ${stu.student_code || '—'} | Admission No: ${stu.admission_no || 'Not Set'} | Admitted: ${stu.admission_date || '—'} | Status: ${stu.status || '—'}`
+            + (enrCur ? ` | Class: ${enrCur.class_name || enrCur.class_code || ''} ${enrCur.section_name || ''} ${enrCur.roll_no ? '(Roll ' + enrCur.roll_no + ')' : ''} [${enrCur.academic_year_code || ''}]`.trim() : '');
 
         const canEdit = CAPS.students_update && !CAPS.read_only;
         const ca = stu.current_address || {};
@@ -1579,8 +1819,12 @@ async function openStudentProfile(studentId) {
                     <div class="fg"><label>Nationality</label><input id="sp_nat" value="${esc(stu.nationality || '')}" ${canEdit ? '' : 'disabled'} maxlength="80"></div>
                     <div class="fg"><label>Category</label><input id="sp_cat" value="${esc(stu.category || '')}" ${canEdit ? '' : 'disabled'} maxlength="30"></div>
                     <div class="fg"><label>Religion</label><input id="sp_rel" value="${esc(stu.religion || '')}" ${canEdit ? '' : 'disabled'} maxlength="40"></div>
+                    <div class="fg"><label>Identification Mark</label><input id="sp_id_mark" value="${esc(stu.identification_mark || '')}" ${canEdit ? '' : 'disabled'} maxlength="200"></div>
                     <div class="fg"><label>Admission Type</label><select id="sp_adm_type" ${canEdit ? '' : 'disabled'}><option value="NEW" ${stu.admission_type==='NEW'?'selected':''}>NEW</option><option value="TRANSFER" ${stu.admission_type==='TRANSFER'?'selected':''}>TRANSFER</option></select></div>
                     <div class="fg"><label>Previous School</label><input id="sp_prev_school" value="${esc(stu.previous_school || '')}" ${canEdit ? '' : 'disabled'} maxlength="200"></div>
+                    <div class="fg"><label>Previous School Addr</label><input id="sp_prev_saddr" value="${esc(stu.previous_school_address || '')}" ${canEdit ? '' : 'disabled'} maxlength="300"></div>
+                    <div class="fg"><label>Previous Class</label><input id="sp_prev_cls" value="${esc(stu.previous_class || '')}" ${canEdit ? '' : 'disabled'} maxlength="60"></div>
+                    <div class="fg"><label>Education Board</label><input id="sp_prev_board" value="${esc(stu.previous_education_board || '')}" ${canEdit ? '' : 'disabled'} maxlength="100"></div>
                     <div class="fg"><label>TC Number</label><input id="sp_tc_no" value="${esc(stu.tc_number || '')}" ${canEdit ? '' : 'disabled'} maxlength="60"></div>
                     <div class="fg"><label>TC Date</label><input type="date" id="sp_tc_date" value="${esc(stu.tc_date || '')}" ${canEdit ? '' : 'disabled'}></div>
                 </div>
@@ -1591,13 +1835,21 @@ async function openStudentProfile(studentId) {
                 </div>
                 <div class="form-grid" style="border-top:1px dashed #cbd5e1; padding-top:0.65rem;">
                     <div class="fg"><label>Current Line 1</label><input id="sp_c_line1" value="${esc(ca.address_line_1 || stu.address || '')}" ${canEdit?'':'disabled'}></div>
+                    <div class="fg"><label>Current Line 2</label><input id="sp_c_line2" value="${esc(ca.address_line_2 || '')}" ${canEdit?'':'disabled'}></div>
+                    <div class="fg"><label>Current Village</label><input id="sp_c_village" value="${esc(ca.village_or_locality || '')}" ${canEdit?'':'disabled'}></div>
                     <div class="fg"><label>Current City</label><input id="sp_c_city" value="${esc(ca.city || stu.city || '')}" ${canEdit?'':'disabled'}></div>
+                    <div class="fg"><label>Current District</label><input id="sp_c_district" value="${esc(ca.district || '')}" ${canEdit?'':'disabled'}></div>
                     <div class="fg"><label>Current State</label><input id="sp_c_state" value="${esc(ca.state || stu.state || '')}" ${canEdit?'':'disabled'}></div>
                     <div class="fg"><label>Current Pincode</label><input id="sp_c_pin" value="${esc(ca.pincode || stu.pincode || '')}" ${canEdit?'':'disabled'}></div>
+                    <div class="fg"><label>Current Country</label><input id="sp_c_country" value="${esc(ca.country || '')}" ${canEdit?'':'disabled'}></div>
                     <div class="fg"><label>Permanent Line 1</label><input id="sp_p_line1" value="${esc(pa.address_line_1 || '')}" ${canEdit?'':'disabled'}></div>
+                    <div class="fg"><label>Permanent Line 2</label><input id="sp_p_line2" value="${esc(pa.address_line_2 || '')}" ${canEdit?'':'disabled'}></div>
+                    <div class="fg"><label>Permanent Village</label><input id="sp_p_village" value="${esc(pa.village_or_locality || '')}" ${canEdit?'':'disabled'}></div>
                     <div class="fg"><label>Permanent City</label><input id="sp_p_city" value="${esc(pa.city || '')}" ${canEdit?'':'disabled'}></div>
+                    <div class="fg"><label>Permanent District</label><input id="sp_p_district" value="${esc(pa.district || '')}" ${canEdit?'':'disabled'}></div>
                     <div class="fg"><label>Permanent State</label><input id="sp_p_state" value="${esc(pa.state || '')}" ${canEdit?'':'disabled'}></div>
                     <div class="fg"><label>Permanent Pincode</label><input id="sp_p_pin" value="${esc(pa.pincode || '')}" ${canEdit?'':'disabled'}></div>
+                    <div class="fg"><label>Permanent Country</label><input id="sp_p_country" value="${esc(pa.country || '')}" ${canEdit?'':'disabled'}></div>
                 </div>
             </form>
         `;
@@ -1605,7 +1857,7 @@ async function openStudentProfile(studentId) {
         if (CAPS.identifiers_read) {
             html += `
             <div class="stu-sec-box">
-                <div class="stu-sec-title"><span>Restricted Gov Identifiers</span></div>
+                <div class="stu-sec-title"><span>Restricted Gov Identifiers</span>${!idRes.ok ? `<small style="color:#b91c1c;">(${esc(idRes.error)})</small>` : ''}</div>
                 <div class="form-grid">
                     <div class="fg"><label>Current Masked PEN / APAAR</label><div style="font-size:0.85rem; padding:0.45rem 0;">PEN: <strong>${esc(idents.pen_number_masked || stu.pen_number_masked || '—')}</strong> | APAAR: <strong>${esc(idents.apaar_id_masked || stu.apaar_id_masked || '—')}</strong></div></div>
                     ${CAPS.identifiers_manage && !CAPS.read_only ? `
@@ -1617,12 +1869,20 @@ async function openStudentProfile(studentId) {
             </div>`;
         }
 
+        const guardsHtml = !gRes.ok
+            ? `<div class="inline-err">Failed to load guardians: ${esc(gRes.error)}</div>`
+            : (gs.map(g => `<div style="border-bottom:1px solid #e2e8f0; padding:0.35rem 0; font-size:0.83rem;"><strong>${esc(g.full_name)}</strong> (${esc(g.relationship)}) — ${esc(g.mobile)} ${g.is_primary_contact ? '<span class="badge badge-info">Primary</span>' : ''}</div>`).join('') || '<div style="color:#64748b; font-size:0.83rem;">No linked guardians.</div>');
+
+        const enrsHtml = !enrRes.ok
+            ? `<div class="inline-err">Failed to load enrollments: ${esc(enrRes.error)}</div>`
+            : (enrs.map(e => `<div style="border-bottom:1px solid #e2e8f0; padding:0.35rem 0; font-size:0.83rem;"><strong>${esc(e.academic_year_code || '')}</strong> (${esc(e.academic_year_status || '')}): ${esc(e.class_name || '')} ${esc(e.section_name || '')} ${e.roll_no ? '(Roll ' + esc(e.roll_no) + ')' : ''} — ${statusBadgeHtml(e.enrollment_status)}</div>`).join('') || '<div style="color:#64748b; font-size:0.83rem;">No enrollments recorded.</div>');
+
         html += `
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.85rem; margin-top:0.85rem;">
                 <div class="stu-sec-box" style="margin:0;">
                     <div class="stu-sec-title"><span>Guardians &amp; Siblings</span></div>
-                    ${gs.map(g => `<div style="border-bottom:1px solid #e2e8f0; padding:0.35rem 0; font-size:0.83rem;"><strong>${esc(g.full_name)}</strong> (${esc(g.relationship)}) — ${esc(g.mobile)} ${g.is_primary_contact ? '<span class="badge badge-info">Primary</span>' : ''}</div>`).join('') || '<div style="color:#64748b; font-size:0.83rem;">No linked guardians.</div>'}
-                    ${sibs.length ? `<div style="margin-top:0.5rem; font-size:0.82rem;"><strong>Siblings:</strong> ${sibs.map(s => `${esc(s.full_name)} (${esc(s.student_code)})`).join(', ')}</div>` : ''}
+                    ${guardsHtml}
+                    ${sibRes.ok && sibs.length ? `<div style="margin-top:0.5rem; font-size:0.82rem;"><strong>Siblings:</strong> ${sibs.map(s => `${esc(s.full_name)} (${esc(s.student_code)})`).join(', ')}</div>` : ''}
                     ${CAPS.guardians_manage && !CAPS.read_only ? `
                     <div style="margin-top:0.65rem; padding-top:0.6rem; border-top:1px dashed #cbd5e1; display:flex; gap:0.35rem; flex-wrap:wrap; align-items:center;">
                         <select id="sp_link_gid" style="max-width:190px; padding:0.3rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.8rem;"><option value="">-- Select Guardian --</option></select>
@@ -1632,7 +1892,7 @@ async function openStudentProfile(studentId) {
                 </div>
                 <div class="stu-sec-box" style="margin:0;">
                     <div class="stu-sec-title"><span>Enrollment History</span></div>
-                    ${enrs.map(e => `<div style="border-bottom:1px solid #e2e8f0; padding:0.35rem 0; font-size:0.83rem;"><strong>${esc(e.academic_year_code || '')}</strong>: ${esc(e.class_name || '')} ${esc(e.section_name || '')} ${e.roll_no ? '(Roll ' + esc(e.roll_no) + ')' : ''} — ${statusBadgeHtml(e.enrollment_status)}</div>`).join('') || '<div style="color:#64748b; font-size:0.83rem;">No enrollments recorded.</div>'}
+                    ${enrsHtml}
                 </div>
             </div>`;
 
@@ -1640,7 +1900,7 @@ async function openStudentProfile(studentId) {
             const canMedEdit = CAPS.medical_manage && !CAPS.read_only;
             html += `
             <div class="stu-sec-box">
-                <div class="stu-sec-title"><span>Medical &amp; Emergency Profile</span>${canMedEdit ? '<button type="button" class="btn btn-secondary btn-xs" onclick="saveStudentMedical()">Save Medical Info</button>' : ''}</div>
+                <div class="stu-sec-title"><span>Medical &amp; Emergency Profile</span>${!medRes.ok ? `<small style="color:#b91c1c;">(${esc(medRes.error)})</small>` : (canMedEdit ? '<button type="button" class="btn btn-secondary btn-xs" onclick="saveStudentMedical()">Save Medical Info</button>' : '')}</div>
                 <div class="form-grid">
                     <div class="fg"><label>Allergies</label><input id="sm_allergies" value="${esc(med.allergies || '')}" ${canMedEdit?'':'disabled'}></div>
                     <div class="fg"><label>Conditions</label><input id="sm_conditions" value="${esc(med.existing_medical_conditions || '')}" ${canMedEdit?'':'disabled'}></div>
@@ -1652,15 +1912,28 @@ async function openStudentProfile(studentId) {
         }
 
         if (CAPS.documents_manage) {
+            const stuDocsListHtml = !docsRes.ok
+                ? `<div class="inline-err">Failed to load documents: ${esc(docsRes.error)} <button type="button" class="btn btn-secondary btn-xs" style="margin-left:0.5rem;" onclick="openStudentProfile('${esc(stu.id)}')">Retry</button></div>`
+                : (docs.map(d => `
+                    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding:0.3rem 0; font-size:0.83rem;">
+                        <span><strong>[${esc(d.category)}]</strong> ${esc(d.original_filename)} (${Math.max(1, Math.round((d.file_size_bytes || 0)/1024))} KB, ${esc(d.owner_entity_type || 'STUDENT')})</span>
+                        <a href="/api/desktop/erp/files/${encodeURIComponent(d.id)}/download" target="_blank" class="btn btn-secondary btn-xs">Download</a>
+                    </div>
+                `).join('') || '<div style="color:#64748b; font-size:0.83rem;">No documents uploaded.</div>');
+
             html += `
             <div class="stu-sec-box">
                 <div class="stu-sec-title"><span>Photo &amp; Supporting Documents</span></div>
                 ${!CAPS.read_only ? `
-                <div style="display:flex; gap:1rem; flex-wrap:wrap; align-items:center; margin-bottom:0.65rem;">
+                <div style="display:flex; gap:1rem; flex-wrap:wrap; align-items:flex-end; margin-bottom:0.65rem;">
                     <div>
-                        <label style="font-size:0.8rem; font-weight:600; color:#475569;">Replace Photo:</label>
-                        <input type="file" id="sp_photo_file" accept="image/jpeg,image/png,image/webp" style="max-width:200px; font-size:0.8rem;">
-                        <button type="button" class="btn btn-secondary btn-xs" onclick="uploadActiveStudentPhoto()">Upload Photo</button>
+                        <label style="font-size:0.8rem; font-weight:600; color:#475569; display:block; margin-bottom:0.25rem;">Replace Student Photo (Upload or Camera):</label>
+                        <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
+                            <button type="button" id="sp_open_cam_btn" class="btn btn-primary btn-xs" onclick="openStudentCamera('student_profile')">Open Camera</button>
+                            <input type="file" id="sp_photo_file" accept="image/jpeg,image/png,image/webp" onchange="previewStudentProfilePhotoFile()" style="max-width:190px; font-size:0.8rem;">
+                            <button type="button" id="sp_upload_photo_btn" class="btn btn-secondary btn-xs" onclick="uploadActiveStudentPhoto()">Save Photo</button>
+                        </div>
+                        <small id="sp_photo_status" style="color:#64748b; display:block; margin-top:0.2rem;">Preview updates immediately; click Save Photo or Save Profile Changes to persist.</small>
                     </div>
                     <div>
                         <select id="sp_doc_cat" style="padding:0.3rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.8rem;">
@@ -1668,15 +1941,10 @@ async function openStudentProfile(studentId) {
                             <option value="PREVIOUS_MARKSHEET">Marksheet</option><option value="ADDRESS_PROOF">Address Proof</option><option value="DOCUMENT">Document</option><option value="OTHER">Other</option>
                         </select>
                         <input type="file" id="sp_doc_file" accept=".pdf,image/*" style="max-width:200px; font-size:0.8rem;">
-                        <button type="button" class="btn btn-secondary btn-xs" onclick="uploadActiveStudentDoc()">Upload Doc</button>
+                        <button type="button" id="sp_upload_doc_btn" class="btn btn-secondary btn-xs" onclick="uploadActiveStudentDoc()">Upload Doc</button>
                     </div>
                 </div>` : ''}
-                ${docs.map(d => `
-                    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding:0.3rem 0; font-size:0.83rem;">
-                        <span><strong>[${esc(d.category)}]</strong> ${esc(d.original_filename)} (${Math.max(1, Math.round((d.file_size_bytes || 0)/1024))} KB)</span>
-                        <a href="/api/desktop/erp/files/${encodeURIComponent(d.id)}/download" target="_blank" class="btn btn-secondary btn-xs">Download</a>
-                    </div>
-                `).join('') || '<div style="color:#64748b; font-size:0.83rem;">No documents uploaded.</div>'}
+                ${stuDocsListHtml}
             </div>`;
         }
 
@@ -1700,67 +1968,92 @@ async function openStudentProfile(studentId) {
             }
         }
     } catch (err) {
-        document.getElementById('modal-stu-body').innerHTML = `<div class="inline-err">${esc(err.message)}</div>`;
+        stuState.activeStudentBundle = null;
+        document.getElementById('modal-stu-sub').textContent = 'Retrieval failed';
+        document.getElementById('modal-stu-body').innerHTML = `
+            <div class="inline-err">Failed to load student profile: ${esc(err.message)}</div>
+            <button type="button" class="btn btn-primary btn-xs" onclick="openStudentProfile('${esc(studentId)}')">Retry Loading</button>
+        `;
     }
 }
 
-function closeStudentModal() { document.getElementById('studentModal').classList.remove('open'); }
+function closeStudentModal() {
+    releaseStudentCamera();
+    stuState.spStagedPhotoFile = null;
+    stuState.activeStudentBundle = null;
+    document.getElementById('studentModal').classList.remove('open');
+}
 function printActiveStudentPDF() { if (stuState.activeStudentBundle) window.ErpDocs.exportStudentProfilePDF(stuState.activeStudentBundle); }
 
 async function saveStudentProfileEdit(e) {
     e.preventDefault();
     const stu = stuState.activeStudentBundle && stuState.activeStudentBundle.student;
-    if (!stu) return;
+    if (!stu || !stu.id) return;
     const btn = document.getElementById('sp_save_btn');
+    const errEl = document.getElementById('sp-inline-err');
+    if (errEl) errEl.style.display = 'none';
     btn.disabled = true;
     try {
-        const g = id => (document.getElementById(id)?.value || '').trim() || null;
-        const payload = {
-            first_name: document.getElementById('sp_first').value.trim(),
-            middle_name: g('sp_middle'),
-            last_name: g('sp_last'),
-            date_of_birth: g('sp_dob'),
-            gender: g('sp_gender'),
-            blood_group: g('sp_blood'),
-            mobile: g('sp_mobile'),
-            email: g('sp_email'),
-            nationality: g('sp_nat'),
-            category: g('sp_cat'),
-            religion: g('sp_rel'),
-            admission_type: document.getElementById('sp_adm_type').value,
-            previous_school: g('sp_prev_school'),
-            tc_number: g('sp_tc_no'),
-            tc_date: g('sp_tc_date'),
-            transport_required: document.getElementById('sp_transport').checked,
-            hostel_required: document.getElementById('sp_hostel').checked,
-            same_as_current_address: document.getElementById('sp_same_addr').checked,
-            current_address: {
-                address_line_1: g('sp_c_line1'),
-                city: g('sp_c_city'),
-                state: g('sp_c_state'),
-                pincode: g('sp_c_pin'),
-            },
-            permanent_address: {
-                address_line_1: g('sp_p_line1'),
-                city: g('sp_p_city'),
-                state: g('sp_p_state'),
-                pincode: g('sp_p_pin'),
-            },
-        };
-        if (!stu.admission_no) {
-            const newAdm = g('sp_adm_no');
-            if (newAdm) payload.admission_no = newAdm;
+        const patch = {};
+        const cmp = [
+            ['first_name', _normOptVal('sp_first'), stu.first_name],
+            ['middle_name', _normOptVal('sp_middle'), stu.middle_name],
+            ['last_name', _normOptVal('sp_last'), stu.last_name],
+            ['date_of_birth', _normOptVal('sp_dob'), stu.date_of_birth],
+            ['gender', _normOptVal('sp_gender'), stu.gender],
+            ['blood_group', _normOptVal('sp_blood'), stu.blood_group],
+            ['mobile', _normOptVal('sp_mobile'), stu.mobile],
+            ['email', _normOptVal('sp_email'), stu.email],
+            ['nationality', _normOptVal('sp_nat'), stu.nationality],
+            ['category', _normOptVal('sp_cat'), stu.category],
+            ['religion', _normOptVal('sp_rel'), stu.religion],
+            ['identification_mark', _normOptVal('sp_id_mark'), stu.identification_mark],
+            ['admission_type', _normOptVal('sp_adm_type'), stu.admission_type],
+            ['previous_school', _normOptVal('sp_prev_school'), stu.previous_school],
+            ['previous_school_address', _normOptVal('sp_prev_saddr'), stu.previous_school_address],
+            ['previous_class', _normOptVal('sp_prev_cls'), stu.previous_class],
+            ['previous_education_board', _normOptVal('sp_prev_board'), stu.previous_education_board],
+            ['tc_number', _normOptVal('sp_tc_no'), stu.tc_number],
+            ['tc_date', _normOptVal('sp_tc_date'), stu.tc_date],
+        ];
+        for (const [k, newV, oldV] of cmp) {
+            const normOld = typeof oldV === 'string' ? (oldV.trim() || null) : (oldV ?? null);
+            if (newV !== undefined && newV !== normOld) patch[k] = newV;
         }
-        await apiJson(`/api/desktop/erp/students/${encodeURIComponent(stu.id)}`, {
-            method: 'PATCH',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(payload),
-        });
+        const tr = document.getElementById('sp_transport')?.checked;
+        if (tr !== undefined && tr !== Boolean(stu.transport_required)) patch.transport_required = tr;
+        const hs = document.getElementById('sp_hostel')?.checked;
+        if (hs !== undefined && hs !== Boolean(stu.hostel_required)) patch.hostel_required = hs;
+        const sm = document.getElementById('sp_same_addr')?.checked;
+        if (sm !== undefined && sm !== Boolean(stu.same_as_current_address)) patch.same_as_current_address = sm;
+
+        const caDiff = _buildAddrDiff('sp_c_', stu.current_address);
+        if (caDiff) patch.current_address = caDiff;
+        const paDiff = _buildAddrDiff('sp_p_', stu.permanent_address);
+        if (paDiff) patch.permanent_address = paDiff;
+
+        if (!stu.admission_no) {
+            const newAdm = _normOptVal('sp_adm_no');
+            if (newAdm) patch.admission_no = newAdm;
+        }
+
+        if (Object.keys(patch).length > 0) {
+            await apiJson(`/api/desktop/erp/students/${encodeURIComponent(stu.id)}`, {
+                method: 'PATCH',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(patch),
+            });
+        }
+        if (stuState.spStagedPhotoFile && CAPS.documents_manage) {
+            const fd = new FormData();
+            fd.append('file', stuState.spStagedPhotoFile);
+            await apiJson(`/api/desktop/erp/students/${encodeURIComponent(stu.id)}/photo`, { method: 'POST', body: fd });
+            stuState.spStagedPhotoFile = null;
+        }
         showStuAlert('Student profile updated.', false);
         loadStudentDirectory();
         openStudentProfile(stu.id);
     } catch (err) {
-        const errEl = document.getElementById('sp-inline-err');
         if (errEl) { errEl.textContent = err.message; errEl.style.display = 'block'; }
         showStuAlert(err.message, true);
     } finally { btn.disabled = false; }
@@ -1822,19 +2115,49 @@ async function linkGuardianToActiveStudent() {
     } catch (err) { showStuAlert(err.message, true); }
 }
 
+async function previewStudentProfilePhotoFile() {
+    const inp = document.getElementById('sp_photo_file');
+    const raw = inp && inp.files && inp.files[0];
+    if (!raw) return;
+    const statusEl = document.getElementById('sp_photo_status');
+    try {
+        const compressed = await window.ErpDocs.cropAndCompressSquareCanvas(raw, { maxSize: 400, targetMaxBytes: 80 * 1024 });
+        stuState.spStagedPhotoFile = compressed;
+        const reader = new FileReader();
+        reader.onload = () => {
+            const photoImg = document.getElementById('modal-stu-photo');
+            const photoInit = document.getElementById('modal-stu-initials');
+            if (photoImg) { photoImg.src = reader.result; photoImg.style.display = 'block'; }
+            if (photoInit) photoInit.style.display = 'none';
+        };
+        reader.readAsDataURL(compressed);
+        const kb = Math.max(1, Math.round(compressed.size / 1024));
+        if (statusEl) statusEl.textContent = `Ready to save: ${compressed.name} (${kb} KB JPEG). Click Save Photo or Save Profile Changes.`;
+    } catch (err) {
+        showStuAlert('Could not process selected photo: ' + err.message, true);
+    }
+}
+
 async function uploadActiveStudentPhoto() {
     const stu = stuState.activeStudentBundle.student;
-    const raw = document.getElementById('sp_photo_file').files[0];
-    if (!raw) { showStuAlert('Select a photo file first.', true); return; }
+    let fileToUpload = stuState.spStagedPhotoFile;
+    if (!fileToUpload) {
+        const raw = document.getElementById('sp_photo_file')?.files[0];
+        if (!raw) { showStuAlert('Select or capture a photo first.', true); return; }
+        fileToUpload = await window.ErpDocs.cropAndCompressSquareCanvas(raw, { maxSize: 400, targetMaxBytes: 80 * 1024 });
+    }
+    const btn = document.getElementById('sp_upload_photo_btn');
+    if (btn) btn.disabled = true;
     try {
-        const compressed = await window.ErpDocs.compressImageCanvas(raw, { maxWidth: 400, maxHeight: 400, targetMaxBytes: 80 * 1024 });
         const fd = new FormData();
-        fd.append('file', compressed);
+        fd.append('file', fileToUpload);
         await apiJson(`/api/desktop/erp/students/${encodeURIComponent(stu.id)}/photo`, { method: 'POST', body: fd });
-        showStuAlert('Student photo compressed and uploaded.', false);
+        stuState.spStagedPhotoFile = null;
+        showStuAlert('Student photo compressed and saved.', false);
         loadStudentDirectory();
         openStudentProfile(stu.id);
     } catch (err) { showStuAlert(err.message, true); }
+    finally { if (btn) btn.disabled = false; }
 }
 
 async function uploadActiveStudentDoc() {
@@ -2060,6 +2383,221 @@ async function executePromotion() {
         loadStudentDirectory();
     } catch (err) { showStuAlert(err.message, true); }
 }
+
+/* ── 8. Student Webcam Capture & Release Lifecycle ───────────────────────── */
+
+function releaseStudentCamera() {
+    if (stuState.cameraStream && typeof stuState.cameraStream.getTracks === 'function') {
+        stuState.cameraStream.getTracks().forEach(track => {
+            try { track.stop(); } catch (_) {}
+        });
+    }
+    stuState.cameraStream = null;
+    const video = document.getElementById('cam_video');
+    if (video) {
+        try { video.pause(); } catch (_) {}
+        video.srcObject = null;
+    }
+    if (stuState.cameraPreviewUrl) {
+        try { URL.revokeObjectURL(stuState.cameraPreviewUrl); } catch (_) {}
+        stuState.cameraPreviewUrl = null;
+    }
+    stuState.cameraCapturedFile = null;
+}
+
+function showCameraError(msg) {
+    const el = document.getElementById('cam-err');
+    if (!el) return;
+    if (!msg) { el.style.display = 'none'; el.textContent = ''; return; }
+    el.style.display = 'block';
+    el.textContent = msg;
+}
+
+function friendlyCameraError(err) {
+    const name = String((err && err.name) || '');
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+        return 'Camera permission was denied. Allow webcam access in Windows / WebView settings or use Upload Photo instead.';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+        return 'No usable webcam was detected. Connect a camera or use Upload Photo instead.';
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+        return 'Camera is currently busy or locked by another screen (such as Staff Face Attendance). Close the other camera or use Upload Photo.';
+    }
+    return `Unable to start webcam (${(err && err.message) || 'Unknown error'}). You can use Upload Photo instead.`;
+}
+
+function setCameraUiState(mode) {
+    const video = document.getElementById('cam_video');
+    const previewImg = document.getElementById('cam_preview_img');
+    const guide = document.getElementById('cam_guide_overlay');
+    const capBtn = document.getElementById('cam_capture_btn');
+    const retakeBtn = document.getElementById('cam_retake_btn');
+    const useBtn = document.getElementById('cam_use_btn');
+    if (!video || !previewImg) return;
+    if (mode === 'captured') {
+        video.style.display = 'none';
+        if (guide) guide.style.display = 'none';
+        previewImg.style.display = 'block';
+        if (capBtn) capBtn.style.display = 'none';
+        if (retakeBtn) retakeBtn.style.display = 'inline-block';
+        if (useBtn) useBtn.style.display = 'inline-block';
+    } else {
+        video.style.display = 'block';
+        if (guide) guide.style.display = 'flex';
+        previewImg.style.display = 'none';
+        previewImg.src = '';
+        if (capBtn) { capBtn.style.display = 'inline-block'; capBtn.disabled = !stuState.cameraStream; }
+        if (retakeBtn) retakeBtn.style.display = 'none';
+        if (useBtn) useBtn.style.display = 'none';
+    }
+}
+
+async function openStudentCamera(target) {
+    releaseStudentCamera();
+    stuState.cameraTarget = target;
+    showCameraError(null);
+    setCameraUiState('live');
+    const metaEl = document.getElementById('cam-meta');
+    if (metaEl) metaEl.textContent = 'Requesting webcam access...';
+    document.getElementById('studentCameraModal').classList.add('open');
+
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+        showCameraError('Webcam capture is unavailable in this runtime. Please use Upload Photo instead.');
+        if (metaEl) metaEl.textContent = 'Camera API unavailable.';
+        return;
+    }
+
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+            audio: false,
+        });
+        if (!document.getElementById('studentCameraModal').classList.contains('open')) {
+            stream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+            return;
+        }
+        stuState.cameraStream = stream;
+        const video = document.getElementById('cam_video');
+        video.srcObject = stream;
+        video.onloadedmetadata = () => { try { video.play(); } catch (_) {} };
+        const capBtn = document.getElementById('cam_capture_btn');
+        if (capBtn) capBtn.disabled = false;
+        if (metaEl) metaEl.textContent = 'Webcam live — center student face inside guide and click Capture Photo.';
+    } catch (err) {
+        releaseStudentCamera();
+        const capBtn = document.getElementById('cam_capture_btn');
+        if (capBtn) capBtn.disabled = true;
+        showCameraError(friendlyCameraError(err));
+        if (metaEl) metaEl.textContent = 'Camera unavailable.';
+    }
+}
+
+async function captureStudentCameraPhoto() {
+    const video = document.getElementById('cam_video');
+    if (!stuState.cameraStream || !video || !video.videoWidth || !video.videoHeight) {
+        showCameraError('Webcam frame is not ready yet. Wait a moment and try again.');
+        return;
+    }
+    showCameraError(null);
+    try {
+        const file = await window.ErpDocs.cropAndCompressSquareCanvas(video, {
+            maxSize: 400,
+            targetMaxBytes: 80 * 1024,
+            filename: 'camera_photo.jpg',
+        });
+        if (stuState.cameraPreviewUrl) {
+            try { URL.revokeObjectURL(stuState.cameraPreviewUrl); } catch (_) {}
+        }
+        stuState.cameraCapturedFile = file;
+        stuState.cameraPreviewUrl = URL.createObjectURL(file);
+        document.getElementById('cam_preview_img').src = stuState.cameraPreviewUrl;
+        setCameraUiState('captured');
+        const kb = Math.max(1, Math.round(file.size / 1024));
+        const crop = window.ErpDocs.computeCenterSquareCrop(video.videoWidth, video.videoHeight, 400);
+        document.getElementById('cam-meta').textContent = `Captured & cropped (${crop.width}×${crop.height} px • ${kb} KB JPEG). Click Retake or Use Photo.`;
+    } catch (err) {
+        showCameraError('Capture failed: ' + err.message);
+    }
+}
+
+function retakeStudentCameraPhoto() {
+    if (stuState.cameraPreviewUrl) {
+        try { URL.revokeObjectURL(stuState.cameraPreviewUrl); } catch (_) {}
+        stuState.cameraPreviewUrl = null;
+    }
+    stuState.cameraCapturedFile = null;
+    showCameraError(null);
+    setCameraUiState('live');
+    document.getElementById('cam-meta').textContent = 'Webcam live — align student and click Capture Photo.';
+}
+
+function applyCapturedStudentPhoto(target, file) {
+    const kb = Math.max(1, Math.round(file.size / 1024));
+    const reader = new FileReader();
+    reader.onload = () => {
+        const dataUrl = reader.result;
+        if (target === 'admission') {
+            stuState.admCompressedPhoto = file;
+            const fInp = document.getElementById('adm_photo_file');
+            if (fInp) fInp.value = '';
+            const imgEl = document.getElementById('adm_photo_preview');
+            const phEl = document.getElementById('adm_photo_placeholder');
+            const stEl = document.getElementById('adm_photo_status');
+            if (imgEl) { imgEl.src = dataUrl; imgEl.style.display = 'block'; }
+            if (phEl) phEl.style.display = 'none';
+            if (stEl) stEl.textContent = `Ready (Webcam): ${file.name} (${kb} KB JPEG). Saved when admission is submitted.`;
+        } else if (target === 'student_profile') {
+            stuState.spStagedPhotoFile = file;
+            const fInp = document.getElementById('sp_photo_file');
+            if (fInp) fInp.value = '';
+            const photoImg = document.getElementById('modal-stu-photo');
+            const photoInit = document.getElementById('modal-stu-initials');
+            const stEl = document.getElementById('sp_photo_status');
+            if (photoImg) { photoImg.src = dataUrl; photoImg.style.display = 'block'; }
+            if (photoInit) photoInit.style.display = 'none';
+            if (stEl) stEl.textContent = `Ready to save (Webcam): ${file.name} (${kb} KB JPEG). Click Save Photo or Save Profile Changes.`;
+        } else if (target === 'application_modal') {
+            stuState.eaStagedPhotoFile = file;
+            const imgEl = document.getElementById('ea_photo_preview');
+            const phEl = document.getElementById('ea_photo_placeholder');
+            const stEl = document.getElementById('ea_photo_status');
+            const catEl = document.getElementById('ea_doc_cat');
+            if (imgEl) { imgEl.src = dataUrl; imgEl.style.display = 'block'; }
+            if (phEl) phEl.style.display = 'none';
+            if (catEl) catEl.value = 'PHOTO';
+            if (stEl) stEl.textContent = `Captured ${kb} KB JPEG — click Upload / Save Photo or Save Application Changes.`;
+        }
+    };
+    reader.readAsDataURL(file);
+}
+
+function confirmStudentCameraPhoto() {
+    const file = stuState.cameraCapturedFile;
+    const target = stuState.cameraTarget;
+    if (!file) { showCameraError('Capture a photo first.'); return; }
+    applyCapturedStudentPhoto(target, file);
+    releaseStudentCamera();
+    stuState.cameraTarget = null;
+    document.getElementById('studentCameraModal').classList.remove('open');
+}
+
+function cancelStudentCamera() {
+    releaseStudentCamera();
+    stuState.cameraTarget = null;
+    document.getElementById('studentCameraModal').classList.remove('open');
+}
+
+document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && document.getElementById('studentCameraModal')?.classList.contains('open')) {
+        cancelStudentCamera();
+    }
+});
+window.addEventListener('pagehide', releaseStudentCamera);
+window.addEventListener('beforeunload', releaseStudentCamera);
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden && stuState.cameraStream) cancelStudentCamera();
+});
 
 document.addEventListener('DOMContentLoaded', initStudentsPage);
 </script>
