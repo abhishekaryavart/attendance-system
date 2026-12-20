@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import weakref
 from pathlib import Path
 from typing import Any, Callable
 
@@ -19,8 +20,31 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from app import create_app  # noqa: E402
+from app.auth.rate_limiter import BoundedAuthRateLimiter  # noqa: E402
 from app.database.migrations import MigrationManager  # noqa: E402
 from app.database.pool import DatabaseManager  # noqa: E402
+
+
+_TEST_RATE_LIMITERS: weakref.WeakSet[BoundedAuthRateLimiter] = weakref.WeakSet()
+_ORIG_RATE_LIMITER_INIT = BoundedAuthRateLimiter.__init__
+
+
+def _tracked_rate_limiter_init(self: BoundedAuthRateLimiter, *args: Any, **kwargs: Any) -> None:
+    _ORIG_RATE_LIMITER_INIT(self, *args, **kwargs)
+    _TEST_RATE_LIMITERS.add(self)
+
+
+BoundedAuthRateLimiter.__init__ = _tracked_rate_limiter_init  # type: ignore[method-assign]
+
+
+@pytest.fixture(autouse=True)
+def _isolate_auth_rate_limiters_between_tests():
+    """Isolate process-local auth rate-limiter buckets between tests without weakening production limits."""
+    for limiter in list(_TEST_RATE_LIMITERS):
+        limiter.clear()
+    yield
+    for limiter in list(_TEST_RATE_LIMITERS):
+        limiter.clear()
 
 
 def _load_shared_db_helpers():

@@ -37,7 +37,7 @@ def test_health_ready_version_and_request_id(erp_app):
     assert ready_body["success"] is True
     assert ready_body["data"]["status"] == "ready"
     assert ready_body["data"]["database"] == "connected"
-    assert ready_body["data"]["applied_migrations"] == 19
+    assert ready_body["data"]["applied_migrations"] == 21
     assert ready_body["data"]["active_id_entity_types"] == 13
     assert ready_body["request_id"]
 
@@ -116,7 +116,6 @@ def test_json_404_405_no_duplicate_v1_or_business_endpoints(erp_app):
     for path in (
         "/api/erp/nonexistent",
         "/api/erp/id-generator",
-        "/api/erp/exams",
         "/api/erp/transport",
         "/api/v1/health",
     ):
@@ -126,6 +125,15 @@ def test_json_404_405_no_duplicate_v1_or_business_endpoints(erp_app):
         assert b404["success"] is False
         assert b404["error"]["code"] == "NOT_FOUND"
         assert b404["request_id"]
+
+    # Step 10/11 implemented endpoints reject unauthenticated requests fail-closed
+    for protected_path in ("/api/erp/exams", "/api/erp/transport/vehicles"):
+        r401 = client.get(protected_path)
+        assert r401.status_code == 401
+        b401 = r401.get_json()
+        assert b401["success"] is False
+        assert b401["error"]["code"] == "AUTHENTICATION_REQUIRED"
+        assert b401["request_id"]
 
     r405 = client.post("/api/erp/health")
     assert r405.status_code == 405

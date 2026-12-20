@@ -315,20 +315,19 @@ def test_offline_migration_discovery_proposals_and_numbering_gap_compatibility(t
     mgr = MigrationManager(db=None, erp_database_dir=erp_db_dir)  # type: ignore[arg-type]
     discovered = mgr._discover_migrations()
     versions = [item["version"] for item in discovered]
-    assert versions == [f"{idx:03d}" for idx in range(1, 20)]
+    assert versions == [f"{idx:03d}" for idx in range(1, 22)]
 
-    proposals_dir = erp_db_dir / "proposals"
-    m020 = proposals_dir / "020_school_branding_website_visibility.sql"
-    r020 = proposals_dir / "020_school_branding_website_visibility_rollback.sql"
-    m021 = proposals_dir / "021_mobile_attendance_devices_and_transport_sync.sql"
-    r021 = proposals_dir / "021_mobile_attendance_devices_and_transport_sync_rollback.sql"
+    m020 = erp_db_dir / "migrations" / "020_school_branding_website_visibility.sql"
+    r020 = erp_db_dir / "rollbacks" / "020_school_branding_website_visibility_rollback.sql"
+    m021 = erp_db_dir / "migrations" / "021_mobile_attendance_devices_and_transport_sync.sql"
+    r021 = erp_db_dir / "rollbacks" / "021_mobile_attendance_devices_and_transport_sync_rollback.sql"
     for sql_file in (m020, r020, m021, r021):
-        assert sql_file.is_file(), f"Missing staged proposal SQL: {sql_file}"
+        assert sql_file.is_file(), f"Missing promoted SQL: {sql_file}"
 
-    # Verify numbering-gap compatibility (e.g. if 021 is promoted alone without 020)
+    # Verify numbering-gap compatibility (e.g. if 021 is applied while 020 is absent)
     copied_dir = tmp_path / "erp_db_gap_test"
     shutil.copytree(erp_db_dir / "migrations", copied_dir / "migrations")
-    shutil.copy2(m021, copied_dir / "migrations" / m021.name)
+    (copied_dir / "migrations" / m020.name).unlink()
     gap_mgr = MigrationManager(db=None, erp_database_dir=copied_dir)  # type: ignore[arg-type]
     gap_versions = [item["version"] for item in gap_mgr._discover_migrations()]
     assert gap_versions[-2:] == ["019", "021"]

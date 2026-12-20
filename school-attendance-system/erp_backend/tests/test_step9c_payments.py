@@ -537,8 +537,10 @@ def test_student_outstanding_rbac_isolation_entitlements_and_subscriptions(step9
     finally:
         _restore_active_entitlements(app, client, toks["super_admin"], sch_a)
 
-    # Future Step 9F refund route is not registered yet
-    assert client.post("/api/erp/payments/refunds", headers=_h(toks["admin_a"]), json={}).status_code in (404, 405)
+    # Step 9F.2 refund route is registered: validates payload for TEACHER_ADMIN and enforces RBAC
+    assert client.post("/api/erp/payments/refunds", headers=_h(toks["admin_a"]), json={}).status_code == 400
+    assert client.post("/api/erp/payments/refunds", headers=_h(toks["teacher_a"]), json={}).status_code == 403
+    assert client.post(f"/api/erp/payments/refunds/{uuid.uuid4()}/approve", headers=_h(toks["cashier_a"]), json={}).status_code == 403
 
 
 # ===========================================================================

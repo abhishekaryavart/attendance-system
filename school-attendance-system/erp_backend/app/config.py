@@ -335,6 +335,7 @@ class ProductionConfig(BaseConfig):
     ENV_NAME = "production"
     DEBUG = False
     TESTING = False
+    DEFAULT_ERP_DB_POOL_MAX = 2
 
     def __init__(self, overrides: dict[str, Any] | None = None) -> None:
         super().__init__(overrides=overrides)
@@ -351,6 +352,8 @@ class ProductionConfig(BaseConfig):
         legacy_secret = os.environ.get("SECRET_KEY", "").strip()
         if legacy_secret and self.ERP_JWT_SECRET_KEY == legacy_secret:
             raise ConfigurationError("ERP_JWT_SECRET_KEY must not match legacy attendance SECRET_KEY.")
+        if self.ERP_SECRET_KEY == self.ERP_JWT_SECRET_KEY:
+            raise ConfigurationError("ERP_JWT_SECRET_KEY must be separate from ERP_SECRET_KEY in production.")
         if self.LEGACY_DB_READONLY_URL and self.LEGACY_DB_READONLY_URL == self.ERP_DATABASE_URL:
             raise ConfigurationError("LEGACY_DB_READONLY_URL must be separate from ERP_DATABASE_URL.")
 

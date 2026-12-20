@@ -82,6 +82,8 @@ EXPECTED_TABLES = {
     "transport_routes",
     "route_stops",
     "student_transport_assignments",
+    "mobile_attendance_devices",
+    "mobile_auth_nonces",
     "message_templates",
     "communication_messages",
     "communication_deliveries",
@@ -128,6 +130,8 @@ EXPECTED_FUNCTIONS = {
     "erp_guard_cheque_state",
     "erp_prevent_payment_reversal_refund_overlap",
     "erp_protect_cashier_daily_closing",
+    "erp_validate_mobile_device_transition",
+    "erp_validate_transport_billing_link",
 }
 
 

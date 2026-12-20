@@ -39,9 +39,13 @@ MIGRATION_FILES = [
     "017_billing_and_fee_extensions.sql",
     "018_school_settings_and_branding.sql",
     "019_payment_and_financial_extensions.sql",
+    "020_school_branding_website_visibility.sql",
+    "021_mobile_attendance_devices_and_transport_sync.sql",
 ]
 
 ROLLBACK_FILES = [
+    "021_mobile_attendance_devices_and_transport_sync_rollback.sql",
+    "020_school_branding_website_visibility_rollback.sql",
     "019_payment_and_financial_extensions_rollback.sql",
     "018_school_settings_and_branding_rollback.sql",
     "017_billing_and_fee_extensions_rollback.sql",

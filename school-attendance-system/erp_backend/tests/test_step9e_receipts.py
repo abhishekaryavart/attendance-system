@@ -1196,18 +1196,18 @@ def test_step9e3_document_data_rbac_pdf_receipt_entitlement_and_migration_020_of
         fake_ent.school_states[SCH_A] = st
         assert client.get(f"/api/erp/payments/receipts/{ids['rcp_ind']}/document-data", headers=_auth(toks[ADMIN_A])).status_code == 403
 
-    # Proposed Migration 020 SQL guard verification (offline)
+    # Promoted Migration 020 SQL guard verification (offline)
     import sys
     from pathlib import Path
 
-    prop_dir = Path(__file__).resolve().parents[2] / "erp_database" / "proposals"
-    sys.path.insert(0, str(prop_dir))
+    tests_dir = Path(__file__).resolve().parents[2] / "erp_database" / "tests"
+    sys.path.insert(0, str(tests_dir))
     try:
         from test_020_website_visibility import test_020_proposal_sql_guards_and_safety_offline
 
         test_020_proposal_sql_guards_and_safety_offline()
     finally:
-        sys.path.remove(str(prop_dir))
+        sys.path.remove(str(tests_dir))
 
 
 def test_step9e5_reprint_void_allowlists_sanitization_and_headers(offline_receipt_env):

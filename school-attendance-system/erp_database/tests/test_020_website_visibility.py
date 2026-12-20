@@ -5,9 +5,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-PROPOSALS_DIR = Path(__file__).resolve().parent
-MIGRATION_020_SQL = PROPOSALS_DIR / "020_school_branding_website_visibility.sql"
-ROLLBACK_020_SQL = PROPOSALS_DIR / "020_school_branding_website_visibility_rollback.sql"
+ERP_DB_DIR = Path(__file__).resolve().parent.parent
+MIGRATION_020_SQL = ERP_DB_DIR / "migrations" / "020_school_branding_website_visibility.sql"
+ROLLBACK_020_SQL = ERP_DB_DIR / "rollbacks" / "020_school_branding_website_visibility_rollback.sql"
 
 
 def test_020_proposal_sql_guards_and_safety_offline():

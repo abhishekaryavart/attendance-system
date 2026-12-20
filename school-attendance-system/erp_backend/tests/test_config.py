@@ -81,6 +81,19 @@ def test_production_debug_disabled_and_secret_validation(monkeypatch):
     )
     assert cfg.DEBUG is False
     assert cfg.TESTING is False
+    assert cfg.ERP_DB_POOL_MAX == 2
+
+    # Production must reject shared ERP_SECRET_KEY and ERP_JWT_SECRET_KEY
+    with pytest.raises(ConfigurationError, match="separate from ERP_SECRET_KEY"):
+        load_config(
+            config_name="production",
+            overrides={
+                "ERP_DATABASE_URL": "postgresql://postgres:secret@127.0.0.1:5432/erp_prod_db",
+                "ERP_SECRET_KEY": "P" * 48,
+                "ERP_JWT_SECRET_KEY": "P" * 48,
+            },
+            load_dotenv_file=False,
+        )
 
     # Missing ERP_SECRET_KEY or ERP_JWT_SECRET_KEY
     with pytest.raises(ConfigurationError, match="ERP_SECRET_KEY"):

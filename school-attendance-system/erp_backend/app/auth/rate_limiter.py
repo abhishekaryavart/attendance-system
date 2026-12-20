@@ -101,6 +101,11 @@ class BoundedAuthRateLimiter:
 
         return True, 0
 
+    def clear(self) -> None:
+        """Reset all in-memory buckets (for deterministic test isolation)."""
+        with self._lock:
+            self._buckets.clear()
+
     def tracked_bucket_count(self) -> int:
         with self._lock:
             return len(self._buckets)

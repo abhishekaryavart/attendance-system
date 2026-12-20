@@ -156,7 +156,7 @@ class MigrationManager:
         }
 
     def check_readiness(self) -> dict[str, Any]:
-        """Verify migration history, core ERP tables, and Migration 019 schema readiness."""
+        """Verify migration history, core ERP tables, and Migration 021 schema readiness."""
         verify_info = self.verify()
         if not verify_info["verified"]:
             return {
@@ -201,6 +201,8 @@ class MigrationManager:
             "student_advance_credits",
             "advance_credit_applications",
             "cashier_daily_closings",
+            "mobile_attendance_devices",
+            "mobile_auth_nonces",
             "files",
         )
         with self._db.connection() as conn:
@@ -348,6 +350,34 @@ class MigrationManager:
                     return {
                         "ready": False,
                         "reason": "MISSING_STEP9B_PAYMENT_COLUMNS",
+                    }
+                cur.execute(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'school_branding_settings'
+                          AND column_name = 'show_website'
+                    );
+                    """
+                )
+                if not cur.fetchone()[0]:
+                    return {
+                        "ready": False,
+                        "reason": "MISSING_MIGRATION_020_COLUMNS",
+                    }
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'student_transport_assignments'
+                      AND column_name IN ('fee_head_id', 'synced_fee_assignment_id');
+                    """
+                )
+                if int(cur.fetchone()[0]) < 2:
+                    return {
+                        "ready": False,
+                        "reason": "MISSING_MIGRATION_021_COLUMNS",
                     }
                 cur.execute("SELECT COUNT(*) FROM id_entity_types WHERE is_active = TRUE;")
                 active_entity_types = int(cur.fetchone()[0])

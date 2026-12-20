@@ -333,14 +333,14 @@ def _build_step11h_app():
 # ---------------------------------------------------------------------------
 
 def test_migration_021_proposal_sql_guards_and_rollback_locks_offline():
-    proposals_dir = default_erp_database_dir() / "proposals"
-    fwd_path = proposals_dir / "021_mobile_attendance_devices_and_transport_sync.sql"
-    rb_path = proposals_dir / "021_mobile_attendance_devices_and_transport_sync_rollback.sql"
+    erp_dir = default_erp_database_dir()
+    fwd_path = erp_dir / "migrations" / "021_mobile_attendance_devices_and_transport_sync.sql"
+    rb_path = erp_dir / "rollbacks" / "021_mobile_attendance_devices_and_transport_sync_rollback.sql"
 
     assert fwd_path.is_file() and rb_path.is_file()
-    # Active migrations directory still strictly has 001..019 (19 files)
-    active_sql = sorted((default_erp_database_dir() / "migrations").glob("*.sql"))
-    assert len(active_sql) == 19
+    # Promoted migrations directory has 001..021 (21 files)
+    active_sql = sorted((erp_dir / "migrations").glob("*.sql"))
+    assert len(active_sql) == 21
 
     fwd = fwd_path.read_text(encoding="utf-8")
     rb = rb_path.read_text(encoding="utf-8")
@@ -372,10 +372,9 @@ def test_migration_runner_numbering_gap_and_pending_020_compatibility(tmp_path: 
     erp_dir = default_erp_database_dir()
     staged_root = tmp_path / "erp_db_gap_test"
     shutil.copytree(erp_dir / "migrations", staged_root / "migrations")
-    shutil.copy2(
-        erp_dir / "proposals" / "021_mobile_attendance_devices_and_transport_sync.sql",
-        staged_root / "migrations" / "021_mobile_attendance_devices_and_transport_sync.sql",
-    )
+    m020_staged = staged_root / "migrations" / "020_school_branding_website_visibility.sql"
+    assert m020_staged.is_file()
+    m020_staged.unlink()
 
     applied_rows: dict[str, tuple[str, str, str, int, datetime]] = {}
     executed_versions: list[str] = []
@@ -442,8 +441,8 @@ def test_migration_runner_numbering_gap_and_pending_020_compatibility(tmp_path: 
 
     # Now promote 020 after 021 was already applied -> 020 detected as PENDING while 021 stays APPLIED
     shutil.copy2(
-        erp_dir / "proposals" / "020_school_branding_website_visibility.sql",
-        staged_root / "migrations" / "020_school_branding_website_visibility.sql",
+        erp_dir / "migrations" / "020_school_branding_website_visibility.sql",
+        m020_staged,
     )
     ver_info = mgr.verify()
     assert ver_info["verified"] is False
