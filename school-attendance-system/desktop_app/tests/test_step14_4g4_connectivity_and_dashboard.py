@@ -86,7 +86,7 @@ def test_erp_url_defaults_to_staging_tunnel_and_never_falls_back_to_public_5001(
 def test_erp_url_production_fails_closed_without_explicit_https(monkeypatch):
     monkeypatch.setenv("INDICPRO_DESKTOP_ENV", "production")
 
-    # No explicit ERP URL in production -> fail closed with ERP_URL_NOT_CONFIGURED
+    # No explicit ERP URL in unfrozen production -> fail closed with ERP_URL_NOT_CONFIGURED
     url, err = erp_client.resolve_erp_base_url()
     assert url is None
     assert err is not None
@@ -100,10 +100,23 @@ def test_erp_url_production_fails_closed_without_explicit_https(monkeypatch):
     assert err["error"]["code"] == "HTTPS_REQUIRED_IN_PRODUCTION"
 
     # Explicit HTTPS URL in production -> accepted
-    monkeypatch.setenv("INDICPRO_ERP_API_URL", "https://erp.indicpro.in")
+    monkeypatch.setenv("INDICPRO_ERP_API_URL", "https://erp.indicpro.com")
     url, err = erp_client.resolve_erp_base_url()
     assert err is None
-    assert url == "https://erp.indicpro.in"
+    assert url == "https://erp.indicpro.com"
+
+    # Frozen production release EXE defaults both ERP & Legacy URLs to https://erp.indicpro.com & blocks cleartext
+    monkeypatch.delenv("INDICPRO_ERP_API_URL", raising=False)
+    monkeypatch.delenv("INDICPRO_DESKTOP_ENV", raising=False)
+    import sys as _sys
+    monkeypatch.setattr(_sys, "frozen", True, raising=False)
+    assert DesktopConfig.get_desktop_env() == "production"
+    assert DesktopConfig.is_https_required() is True
+    assert DesktopConfig.get_erp_api_url() == "https://erp.indicpro.com"
+    assert DesktopConfig.get_legacy_api_url() == "https://erp.indicpro.com"
+    monkeypatch.setenv("INDICPRO_API_URL", "http://118.139.164.30:5000")
+    leg_url, leg_err = erp_client.resolve_legacy_base_url()
+    assert leg_url is None and leg_err is not None and leg_err["error"]["code"] == "HTTPS_REQUIRED_IN_PRODUCTION"
 
 
 # ---------------------------------------------------------------------------

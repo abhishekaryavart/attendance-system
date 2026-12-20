@@ -1773,6 +1773,7 @@ def build_erp_navigation_context() -> dict[str, Any]:
         "has_legacy_session": has_legacy_session,
         "has_school_erp_session": has_school_erp_session,
         "has_platform_erp_session": has_platform_erp_session,
+        "erp_platform_identity": scrub_sensitive_fields(session.get("erp_platform_identity")) if has_platform_erp_session else None,
         "erp_state": session.get("erp_state", "UNAVAILABLE"),
         "erp_subscription_valid": erp_subscription_valid,
         "erp_subscription": erp_sub,

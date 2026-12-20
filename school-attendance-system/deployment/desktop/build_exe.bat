@@ -1,6 +1,6 @@
 @echo off
-echo Building IndicPro AttendanceSystem Desktop Executable...
+echo Building IndicPro AttendanceSystem Production Desktop Executable (HTTPS: https://erp.indicpro.com)...
 cd /d "%~dp0..\.."
-python -m PyInstaller --noconfirm --clean desktop_app/build/AttendanceSystem.spec
+python -m PyInstaller --noconfirm --clean AttendanceSystem.spec
 echo Build complete. Executable generated at dist\AttendanceSystem.exe
 pause

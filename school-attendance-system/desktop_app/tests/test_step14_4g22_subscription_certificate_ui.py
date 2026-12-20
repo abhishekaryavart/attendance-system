@@ -492,3 +492,33 @@ def test_platform_school_onboarding_proxy_and_ui_button(client):
     assert "plat-onboard-prompt" in plat_html
     assert "onboardSelectedSchool()" in plat_html
     assert "Sync &amp; Onboard School to ERP" in plat_html
+    assert "SCHOOL_NOT_ONBOARDED" in plat_html
+    assert "SCHOOL_NOT_ON_BOARDED" in plat_html
+    assert "Verified ERP Admin:" in plat_html
+
+    # Platform console sidebar displays verified production ERP Super Admin name instead of legacy "(DEV)" label,
+    # while leaving legacy attendance routes untouched.
+    _login_session(client, role="SUPER_ADMIN")
+    with client.session_transaction() as sess:
+        sess["school_id"] = None
+        sess["admin_jwt"] = "legacy-jwt"
+        sess["erp_platform_jwt"] = "plat-jwt"
+        sess["erp_platform_exp"] = 9999999999
+        sess["erp_platform_identity"] = {
+            "user_id": "11111111-1111-4111-8111-111111111111",
+            "user_code": "prod_sa",
+            "full_name": "Production Super Admin",
+            "identity_type": "PLATFORM_SUPER_ADMIN",
+            "role": "SUPER_ADMIN",
+            "school_id": None,
+        }
+        sess["admin_user"] = {"username": "admin_dev", "full_name": "System Administrator (DEV)", "role": "SUPER_ADMIN"}
+
+    with patch.object(erp_client, "fetch_readiness", return_value={"reachable": True, "ready": True, "applied_migrations": 21}), \
+         patch.object(erp_client, "request", return_value={"ok": False, "status_code": 404, "data": None, "error": {"code": "NOT_FOUND", "message": "not found"}}):
+        plat_page = client.get("/erp/platform")
+        assert plat_page.status_code == 200
+        body = plat_page.get_data(as_text=True)
+        assert "Production Super Admin" in body
+        assert "PLATFORM SUPER ADMIN" in body
+        assert "System Administrator (DEV)" not in body

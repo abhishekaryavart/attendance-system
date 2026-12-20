@@ -135,8 +135,13 @@
 
     <div class="user-footer">
         <div class="user-info">
+            {% if is_super_admin and has_platform_erp_session and erp_platform_identity and erp_platform_identity.get('full_name') and (active_path.startswith('/erp/platform') or not has_legacy_session) %}
+            <span class="user-name">{{ erp_platform_identity.full_name }}</span>
+            <span class="user-role">PLATFORM SUPER ADMIN</span>
+            {% else %}
             <span class="user-name">{{ user.full_name if user and user.full_name else (user.username if user and user.username else 'Administrator') }}</span>
             <span class="user-role">{{ current_role or (user.role if user else 'ADMIN') }}</span>
+            {% endif %}
         </div>
         <a href="/logout" class="btn btn-secondary" title="Logout"
             style="padding: 0.4rem 0.75rem; font-size: 0.8rem; display: flex; align-items: center; justify-content: center;">

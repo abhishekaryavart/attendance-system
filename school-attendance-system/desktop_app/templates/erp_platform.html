@@ -17,7 +17,12 @@
                     <h1 class="page-title" style="color: #1e3a8a;">ERP Platform Super Admin Console</h1>
                     <p class="page-subtitle" style="color: #64748b;">Isolated platform control for non-test business metrics, school subscriptions, modules, and features</p>
                 </div>
-                <div style="display: flex; gap: 0.5rem;">
+                <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+                    {% if has_platform_token and platform_identity %}
+                    <span class="badge" style="background: #dcfce7; color: #166534; font-weight: 600;">
+                        Verified ERP Admin: {{ platform_identity.get('full_name') or platform_identity.get('user_code') }} ({{ platform_identity.get('user_code') }})
+                    </span>
+                    {% endif %}
                     {% if has_legacy_session %}
                     <a href="/schools" class="btn btn-secondary" style="font-size: 0.85rem;">Legacy School Approval</a>
                     {% endif %}
@@ -727,16 +732,18 @@
                 fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/subscriptions`, { cache: 'no-store' }),
                 fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/subscription-history`, { cache: 'no-store' }).catch(() => null),
             ]);
-            const accBody = await accRes.json();
-            const subBody = await subRes.json();
+            const accBody = await accRes.json().catch(() => ({}));
+            const subBody = await subRes.json().catch(() => ({}));
             let histBody = null;
             if (histRes && histRes.ok) {
                 try { histBody = await histRes.json(); } catch (_e) { histBody = null; }
             }
             if (!accRes.ok || !accBody.success) {
                 const errCode = accBody.error && accBody.error.code;
-                if (accRes.status === 404 || errCode === 'SCHOOL_NOT_ONBOARDED' || errCode === 'SCHOOL_NOT_FOUND') {
+                if (accRes.status === 404 || errCode === 'SCHOOL_NOT_ONBOARDED' || errCode === 'SCHOOL_NOT_ON_BOARDED' || errCode === 'SCHOOL_NOT_FOUND') {
                     document.getElementById('school-governance-panel').style.display = 'none';
+                    const subsEl = document.getElementById('plat-subs-list');
+                    if (subsEl) subsEl.innerHTML = '';
                     if (promptEl) {
                         promptEl.style.display = 'block';
                         const msgEl = document.getElementById('plat-onboard-msg');

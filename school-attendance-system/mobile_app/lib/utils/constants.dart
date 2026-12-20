@@ -2,24 +2,29 @@ class AppConstants {
   static const String appName = 'School Teacher Attendance';
   static const String appVersion = '1.0.0';
 
-  // Base URL for physical mobile testing
-  static const String baseUrl = 'http://118.139.164.30:5000';
+  static const bool isReleaseBuild = bool.fromEnvironment('dart.vm.product');
+  static const String productionOrigin = 'https://erp.indicpro.com';
 
-  // Centralized Flask API Base URL (Legacy Attendance Backend :5000)
+  // Development defaults preserved separately; release builds enforce HTTPS at https://erp.indicpro.com
+  static const String baseUrl =
+      isReleaseBuild ? productionOrigin : 'http://118.139.164.30:5000';
+
+  // Centralized Flask API Base URL (Legacy Attendance Backend /api/)
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
     defaultValue: '$baseUrl/api',
   );
 
-  // Separate Centralized ERP Backend Base URL (:5001)
-  static const String defaultErpOrigin = 'http://118.139.164.30:5001';
+  // Separate Centralized ERP Backend Base URL (/api/erp/)
+  static const String defaultErpOrigin =
+      isReleaseBuild ? productionOrigin : 'http://118.139.164.30:5001';
   static const String erpBaseUrl = String.fromEnvironment(
     'ERP_BASE_URL',
     defaultValue: '$defaultErpOrigin/api/erp',
   );
   static const bool erpRequireHttps = bool.fromEnvironment(
     'ERP_REQUIRE_HTTPS',
-    defaultValue: false,
+    defaultValue: isReleaseBuild,
   );
 
   // HTTP Configuration

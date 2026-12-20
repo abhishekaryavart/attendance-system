@@ -1,4 +1,4 @@
--- IndicPro ERP — Step 14.5C Production Database Hardening & Restricted Runtime Role (REFERENCE TEMPLATE ONLY)
+-- IndicPro ERP — Step 14.6I Production Database Hardening & Restricted Runtime Role (REFERENCE TEMPLATE ONLY)
 -- DO NOT EXECUTE AUTOMATICALLY.
 -- Run Step A against postgres (superuser), Step B against erp_db AFTER migrations 001–021 + seed.sql complete,
 -- and Step C as read-only verification checks.
@@ -42,11 +42,14 @@ COMMIT;
 -- ============================================================================
 -- Step B: Grant restricted runtime DML privileges ONLY inside erp_db
 -- (Connect to database: erp_db AFTER `python scripts/migrate.py apply` and `seed` complete!)
--- erp_runtime_user has zero DDL/DROP/ALTER/TRUNCATE rights and zero access to erp_test_db or attendance_db.
+-- erp_runtime_user has zero DDL/DROP/ALTER/TRUNCATE rights, zero write access to
+-- erp_schema_migrations, zero UPDATE/DELETE on append-only audit/ledger tables,
+-- and zero access to erp_test_db or attendance_db.
 -- ============================================================================
 BEGIN;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM erp_runtime_user;
 GRANT USAGE ON SCHEMA public TO erp_runtime_user;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM erp_runtime_user;
@@ -54,7 +57,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO erp_runti
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO erp_runtime_user;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO erp_runtime_user;
 
--- Ensure future migrations applied by erp_user automatically extend DML grants (excluding TRUNCATE)
+-- Protect migration ledger and append-only audit/financial ledger tables from runtime modification
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.erp_schema_migrations FROM erp_runtime_user;
+GRANT SELECT ON public.erp_schema_migrations TO erp_runtime_user;
+REVOKE UPDATE, DELETE, TRUNCATE ON public.erp_audit_logs, public.platform_audit_logs, public.student_fee_ledger FROM erp_runtime_user;
+
+-- Ensure future migrations applied by erp_user automatically extend DML grants (excluding TRUNCATE/DDL)
 ALTER DEFAULT PRIVILEGES FOR ROLE erp_user IN SCHEMA public
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO erp_runtime_user;
 ALTER DEFAULT PRIVILEGES FOR ROLE erp_user IN SCHEMA public
@@ -65,14 +73,21 @@ ALTER DEFAULT PRIVILEGES FOR ROLE erp_user IN SCHEMA public
 COMMIT;
 
 -- ============================================================================
--- Step C: Post-hardening read-only verification queries
+-- Step C: Post-hardening read-only verification queries (run manually)
 -- ============================================================================
--- Verify role isolation across databases (in postgres):
+-- 1. Verify database ACLs & role privileges (run in postgres):
 -- SELECT datname, pg_get_userbyid(datdba) AS owner, datacl FROM pg_database WHERE datname IN ('erp_db', 'erp_test_db', 'attendance_db');
--- SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls, rolconnlimit FROM pg_roles WHERE rolname IN ('erp_user', 'erp_runtime_user', 'erp_test_user', 'erp_legacy_reader');
+-- SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolconnlimit
+-- FROM pg_roles WHERE rolname IN ('erp_user', 'erp_runtime_user', 'erp_test_user', 'erp_legacy_reader');
 --
--- Verify zero table access for erp_user / erp_runtime_user in attendance_db:
+-- 2. Verify migration ledger protection & zero unnecessary TRUNCATE/TRIGGER/REFERENCES in erp_db (run in erp_db):
+-- SELECT table_name, privilege_type
+-- FROM information_schema.role_table_grants
+-- WHERE grantee = 'erp_runtime_user' AND table_schema = 'public'
+--   AND (table_name IN ('erp_schema_migrations', 'erp_audit_logs', 'platform_audit_logs', 'student_fee_ledger')
+--        OR privilege_type IN ('TRUNCATE', 'REFERENCES', 'TRIGGER'))
+-- ORDER BY table_name, privilege_type;
+--
+-- 3. Verify zero table access for erp_user / erp_runtime_user AND exact column-only grants for erp_legacy_reader (run in attendance_db):
 -- SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee IN ('erp_user', 'erp_runtime_user') AND table_schema = 'public';
---
--- Verify erp_legacy_reader column-only SELECT grants in attendance_db:
 -- SELECT table_name, column_name, privilege_type FROM information_schema.column_privileges WHERE grantee = 'erp_legacy_reader' ORDER BY table_name, column_name;

@@ -1,5 +1,6 @@
 import os
 import socket
+import sys
 from urllib.parse import urlparse
 
 _FORBIDDEN_DB_SCHEMES = frozenset(
@@ -56,46 +57,56 @@ def validate_service_base_url(
 class DesktopConfig:
     SECRET_KEY = os.getenv('DESKTOP_SECRET_KEY', 'desktop-admin-secret-key-4815162342')
 
+    PRODUCTION_BASE_URL = 'https://erp.indicpro.com'
+    DEFAULT_STAGING_ERP_API_URL = 'http://127.0.0.1:15001'
+    DEFAULT_DEV_LEGACY_API_URL = 'http://118.139.164.30:5000'
+
     DESKTOP_ENV = (
         os.getenv('INDICPRO_DESKTOP_ENV')
         or os.getenv('ERP_ENV')
-        or 'development'
+        or ('production' if getattr(sys, 'frozen', False) else 'development')
     ).strip().lower()
 
     REQUIRE_HTTPS = (
         os.getenv('INDICPRO_REQUIRE_HTTPS', '').strip().lower() in ('1', 'true', 'yes')
         or DESKTOP_ENV == 'production'
+        or bool(getattr(sys, 'frozen', False))
     )
 
     @classmethod
+    def _is_frozen_production(cls) -> bool:
+        return bool(getattr(sys, 'frozen', False)) and cls.get_desktop_env() == 'production'
+
+    @classmethod
     def _resolve_api_url(cls) -> str:
+        fallback = cls.PRODUCTION_BASE_URL if cls.get_desktop_env() == 'production' else cls.DEFAULT_DEV_LEGACY_API_URL
         return (
             os.getenv('INDICPRO_API_URL')
             or os.getenv('API_BASE_URL')
-            or 'http://118.139.164.30:5000'
+            or fallback
         ).strip().rstrip('/')
 
     @classmethod
     def get_legacy_api_url(cls) -> str:
-        raw = (
-            os.getenv('INDICPRO_API_URL')
-            or os.getenv('API_BASE_URL')
-            or cls.API_BASE_URL
-        )
+        env_raw = (os.getenv('INDICPRO_API_URL') or os.getenv('API_BASE_URL') or '').strip()
+        if env_raw:
+            raw = env_raw
+        elif cls.get_desktop_env() == 'production':
+            raw = cls.PRODUCTION_BASE_URL
+        else:
+            raw = cls.API_BASE_URL
         return validate_service_base_url(
             raw,
             require_https=cls.is_https_required(),
             label='LEGACY_API_BASE_URL',
         )
 
-    DEFAULT_STAGING_ERP_API_URL = 'https://erp.indicpro.com'
-
     @classmethod
     def get_desktop_env(cls) -> str:
         return (
             os.getenv('INDICPRO_DESKTOP_ENV')
             or os.getenv('ERP_ENV')
-            or cls.DESKTOP_ENV
+            or ('production' if getattr(sys, 'frozen', False) else cls.DESKTOP_ENV)
             or 'development'
         ).strip().lower()
 
@@ -111,11 +122,18 @@ class DesktopConfig:
         else:
             class_override = (cls.ERP_API_BASE_URL or '').strip()
             if cls.get_desktop_env() == 'production':
-                if not class_override or class_override == cls.DEFAULT_STAGING_ERP_API_URL:
+                if cls._is_frozen_production():
+                    raw = (
+                        class_override
+                        if class_override and class_override.startswith('https://') and class_override != cls.DEFAULT_STAGING_ERP_API_URL
+                        else cls.PRODUCTION_BASE_URL
+                    )
+                elif not class_override or class_override == cls.DEFAULT_STAGING_ERP_API_URL:
                     raise ValueError(
                         'ERP_API_BASE_URL must be explicitly configured with an https:// endpoint in production mode.'
                     )
-                raw = class_override
+                else:
+                    raw = class_override
             else:
                 raw = class_override or cls.DEFAULT_STAGING_ERP_API_URL
         return validate_service_base_url(
@@ -131,20 +149,20 @@ class DesktopConfig:
         if flag_val in ('1', 'true', 'yes'):
             return True
         if flag_val in ('0', 'false', 'no'):
-            return False
+            return False if not cls._is_frozen_production() else True
         return env_val == 'production' or bool(cls.REQUIRE_HTTPS)
 
     LEGACY_API_BASE_URL = (
         os.getenv('INDICPRO_API_URL')
         or os.getenv('API_BASE_URL')
-        or 'http://118.139.164.30:5000'
+        or (PRODUCTION_BASE_URL if DESKTOP_ENV == 'production' else DEFAULT_DEV_LEGACY_API_URL)
     ).strip().rstrip('/')
     API_BASE_URL = LEGACY_API_BASE_URL
 
     ERP_API_BASE_URL = (
         os.getenv('INDICPRO_ERP_API_URL')
         or os.getenv('ERP_API_BASE_URL')
-        or DEFAULT_STAGING_ERP_API_URL
+        or (PRODUCTION_BASE_URL if DESKTOP_ENV == 'production' else DEFAULT_STAGING_ERP_API_URL)
     ).strip().rstrip('/')
 
     ERP_CONNECT_TIMEOUT = 3.0
