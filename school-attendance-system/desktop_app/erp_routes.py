@@ -1149,6 +1149,28 @@ def proxy_revoke_mobile_device(device_id: str):
 # ==============================================================================
 
 
+def _fetch_legacy_schools_for_platform() -> tuple[list[dict[str, Any]], str | None]:
+    """Fetch authorized school registry entries using the existing legacy Super Admin JWT."""
+    if not session.get("admin_jwt"):
+        return [], None
+    legacy_base, url_err = erp_client.resolve_legacy_base_url()
+    if url_err or not legacy_base:
+        return [], (url_err or {}).get("error", {}).get("message") or "Attendance API URL unavailable."
+    try:
+        r = requests.get(
+            f"{legacy_base}/api/schools",
+            headers={"Authorization": f"Bearer {session['admin_jwt']}"},
+            timeout=(DesktopConfig.ERP_CONNECT_TIMEOUT, DesktopConfig.ERP_READ_TIMEOUT),
+        )
+        if r.status_code == 200:
+            payload = r.json() if hasattr(r, "json") else {}
+            schools = payload.get("schools", []) if isinstance(payload, dict) else []
+            return (schools if isinstance(schools, list) else []), None
+        return [], f"Unable to load school registry (HTTP {r.status_code})."
+    except Exception:
+        return [], "Unable to reach Attendance service to load school registry."
+
+
 @desktop_erp_bp.route("/erp/platform", methods=["GET"])
 def platform_console():
     if not (session.get("admin_jwt") or session.get("erp_platform_jwt")):
@@ -1165,23 +1187,8 @@ def platform_console():
     platform_summary = None
     catalog = None
     audit_logs: list[dict[str, Any]] = []
-    schools_list: list[dict[str, Any]] = []
+    schools_list, legacy_schools_error = _fetch_legacy_schools_for_platform()
     platform_error = None
-
-    # Populate school registry selector from existing authorized legacy Super Admin endpoint when available
-    if session.get("admin_jwt"):
-        legacy_base, url_err = erp_client.resolve_legacy_base_url()
-        if not url_err and legacy_base:
-            try:
-                r = requests.get(
-                    f"{legacy_base}/api/schools",
-                    headers={"Authorization": f"Bearer {session['admin_jwt']}"},
-                    timeout=(DesktopConfig.ERP_CONNECT_TIMEOUT, DesktopConfig.ERP_READ_TIMEOUT),
-                )
-                if r.status_code == 200:
-                    schools_list = r.json().get("schools", [])
-            except Exception:
-                pass
 
     if has_platform_token:
         sum_res = erp_client.request("GET", "/api/erp/platform/summary", scope="platform")
@@ -1217,6 +1224,8 @@ def platform_console():
             catalog=catalog,
             audit_logs=audit_logs,
             schools=schools_list,
+            legacy_schools_error=legacy_schools_error,
+            legacy_auth_error=None,
             selected_school_id=(request.args.get("school_id") or "").strip(),
             readiness=readiness,
             platform_error=platform_error,
@@ -1244,6 +1253,7 @@ def platform_console_auth():
         return redirect(url_for("desktop_erp.platform_console"))
 
     err_msg = (res.get("error") or {}).get("message") or "ERP Platform authentication failed."
+    schools_list, legacy_schools_error = _fetch_legacy_schools_for_platform()
     return _no_store_html(
         render_template(
             "erp_platform.html",
@@ -1253,12 +1263,127 @@ def platform_console_auth():
             platform_summary=None,
             catalog=None,
             audit_logs=[],
-            schools=[],
+            schools=schools_list,
+            legacy_schools_error=legacy_schools_error,
+            legacy_auth_error=None,
             selected_school_id="",
             readiness=erp_client.fetch_readiness(),
             platform_error={"code": "PLATFORM_AUTH_FAILED", "message": err_msg},
         ),
         status=401,
+    )
+
+
+@desktop_erp_bp.route("/erp/platform/logout", methods=["POST"])
+def platform_console_logout():
+    """Sign out ONLY from ERP Platform Super Admin while preserving Attendance Super Admin session."""
+    if not (session.get("admin_jwt") or session.get("erp_platform_jwt")):
+        return abort(401)
+    if str(session.get("role") or "").upper() != "SUPER_ADMIN" or session.get("school_id") is not None:
+        return abort(403)
+    if not _check_loopback_origin() or not _verify_desktop_csrf():
+        return abort(403)
+
+    has_legacy = bool(session.get("admin_jwt"))
+    erp_client.logout_platform_session()
+    if has_legacy:
+        return redirect(url_for("desktop_erp.platform_console"))
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@desktop_erp_bp.route("/erp/platform/legacy-auth", methods=["POST"])
+def platform_console_legacy_auth():
+    """Authenticate genuine Attendance Super Admin alongside an existing ERP Platform session."""
+    if not (session.get("admin_jwt") or session.get("erp_platform_jwt")):
+        return abort(401)
+    if str(session.get("role") or "").upper() != "SUPER_ADMIN" or session.get("school_id") is not None:
+        return abort(403)
+    if not _check_loopback_origin() or not _verify_desktop_csrf():
+        return abort(403)
+
+    username = (request.form.get("username") or "").strip()
+    password = (request.form.get("password") or "").strip()
+    legacy_base, url_err = erp_client.resolve_legacy_base_url()
+
+    err_status = 401
+    err_msg = "Invalid Attendance Super Admin credentials."
+    if url_err or not legacy_base:
+        err_status = 503
+        err_msg = (url_err or {}).get("error", {}).get("message") or "Attendance service is unavailable."
+    elif not username or not password:
+        err_status = 400
+        err_msg = "Attendance username and password are required."
+    else:
+        try:
+            resp = requests.post(
+                f"{legacy_base}/api/admin/login",
+                json={"username": username, "password": password},
+                timeout=30,
+            )
+            data = resp.json() if hasattr(resp, "json") else {}
+            if resp.status_code == 200 and isinstance(data, dict) and data.get("token"):
+                user_info = data.get("user") if isinstance(data.get("user"), dict) else {}
+                legacy_role = str(user_info.get("role") or "").upper()
+                if legacy_role != "SUPER_ADMIN" or user_info.get("school_id") is not None:
+                    err_status = 403
+                    err_msg = "Only a database-backed Attendance SUPER_ADMIN account can unlock Attendance Platform menus."
+                else:
+                    session["admin_jwt"] = data["token"]
+                    session["admin_user"] = user_info
+                    session["role"] = "SUPER_ADMIN"
+                    session["school_id"] = None
+                    session["auth_source"] = "DUAL_SUPER_ADMIN"
+                    return redirect(url_for("desktop_erp.platform_console"))
+            else:
+                err_status = 401 if resp.status_code in (400, 401) else 503
+                err_msg = (
+                    (data.get("message") or data.get("error"))
+                    if isinstance(data, dict)
+                    else None
+                ) or "Attendance Super Admin authentication failed."
+        except Exception:
+            err_status = 503
+            err_msg = "Unable to connect to Attendance authentication service."
+
+    readiness = erp_client.fetch_readiness()
+    has_platform_token = bool(session.get("erp_platform_jwt"))
+    platform_summary = None
+    catalog = None
+    audit_logs: list[dict[str, Any]] = []
+    if has_platform_token:
+        sum_res = erp_client.request("GET", "/api/erp/platform/summary", scope="platform")
+        if sum_res["ok"]:
+            platform_summary = sum_res["data"]
+        cat_res = erp_client.request("GET", "/api/erp/platform/catalog", scope="platform")
+        if cat_res["ok"]:
+            catalog = cat_res["data"]
+        aud_res = erp_client.request(
+            "GET",
+            "/api/erp/platform/audit-logs",
+            scope="platform",
+            params={"limit": 25, "offset": 0},
+        )
+        if aud_res["ok"] and isinstance(aud_res.get("data"), dict):
+            audit_logs = aud_res["data"].get("logs") or []
+
+    return _no_store_html(
+        render_template(
+            "erp_platform.html",
+            user=session.get("admin_user"),
+            has_platform_token=has_platform_token,
+            platform_identity=session.get("erp_platform_identity"),
+            platform_summary=platform_summary,
+            catalog=catalog,
+            audit_logs=audit_logs,
+            schools=[],
+            legacy_schools_error=None,
+            legacy_auth_error=err_msg,
+            selected_school_id="",
+            readiness=readiness,
+            platform_error=None,
+        ),
+        status=err_status,
     )
 
 

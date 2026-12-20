@@ -1334,6 +1334,15 @@ class ERPApiClient:
         ):
             session.pop(key, None)
 
+    def logout_platform_session(self) -> None:
+        """Best-effort revoke ONLY the ERP Platform Super Admin token, preserving Attendance session."""
+        base_url, url_err = self.resolve_erp_base_url()
+        if not url_err and base_url:
+            tok = session.get("erp_platform_jwt")
+            if isinstance(tok, str) and tok.strip():
+                self._revoke_raw_token_best_effort(base_url, tok.strip())
+        self.clear_platform_session()
+
     def logout_erp_sessions(self) -> None:
         """Best-effort revoke active school or platform ERP tokens on logout."""
         base_url, url_err = self.resolve_erp_base_url()

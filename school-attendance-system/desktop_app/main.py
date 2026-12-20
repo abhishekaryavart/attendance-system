@@ -153,7 +153,8 @@ def check_auth(allowed_roles=None):
             and session.get('erp_platform_jwt')
             and str(session.get('role', '')).upper() == 'SUPER_ADMIN'
         ):
-            return redirect(url_for('desktop_erp.platform_console'))
+            # Fail closed: ERP-only platform sessions never gain implicit Attendance privileges
+            return abort(403)
         return redirect(url_for('login'))
 
     role = str(session.get('role', '')).upper()

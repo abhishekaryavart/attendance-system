@@ -181,6 +181,9 @@
                         </div>
                     </div>
 
+                    {% if is_super_admin %}
+                    <a href="/erp/platform" class="btn btn-secondary" style="font-size: 0.85rem;">ERP Platform Console</a>
+                    {% endif %}
                     <a href="/qr" class="btn btn-primary" style="background-color: #2563eb; color: #ffffff;">Open
                         Dynamic QR Display</a>
                 </div>

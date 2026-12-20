@@ -24,7 +24,16 @@
                     </span>
                     {% endif %}
                     {% if has_legacy_session %}
+                    <a href="/" class="btn btn-secondary" style="font-size: 0.85rem;">Attendance Dashboard</a>
                     <a href="/schools" class="btn btn-secondary" style="font-size: 0.85rem;">Legacy School Approval</a>
+                    {% endif %}
+                    {% if has_platform_token %}
+                    <form action="/erp/platform/logout" method="POST" style="display: inline; margin: 0;">
+                        <input type="hidden" name="_csrf_token" value="{{ desktop_csrf_token }}">
+                        <button type="submit" class="btn btn-secondary" style="font-size: 0.85rem;">
+                            {{ 'Sign Out ERP Console' if has_legacy_session else 'Sign Out' }}
+                        </button>
+                    </form>
                     {% endif %}
                 </div>
             </div>
@@ -37,17 +46,45 @@
             </div>
             {% endif %}
 
+            {% if not has_legacy_session %}
+            <div id="legacy-unlock" class="stat-card" style="background: #fffbeb; border: 1px solid #fcd34d; margin-bottom: 1.25rem;">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap;">
+                    <div style="flex: 1; min-width: 260px;">
+                        <strong style="color: #92400e; font-size: 0.98rem;">Attendance Super Admin Session Not Active (ERP-Only Login)</strong>
+                        <p style="font-size: 0.84rem; color: #78350f; margin: 0.35rem 0 0;">
+                            You signed in with ERP Platform credentials only. Original Attendance Super Admin pages (Dashboard, School Management, QR, Teachers, Reports, Settings) and the School Registry dropdown require signing in with a database-backed Attendance <code>SUPER_ADMIN</code> account.
+                        </p>
+                        {% if legacy_auth_error %}
+                        <div style="margin-top: 0.5rem; color: #991b1b; font-size: 0.84rem; font-weight: 600;">{{ legacy_auth_error }}</div>
+                        {% endif %}
+                    </div>
+                    <form action="/erp/platform/legacy-auth" method="POST" style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: end;">
+                        <input type="hidden" name="_csrf_token" value="{{ desktop_csrf_token }}">
+                        <div>
+                            <label style="display: block; font-size: 0.74rem; font-weight: 600; color: #78350f; margin-bottom: 0.2rem;">Attendance Super Admin Username</label>
+                            <input type="text" name="username" required class="form-control" placeholder="Attendance username" style="padding: 0.4rem 0.6rem; font-size: 0.84rem;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.74rem; font-weight: 600; color: #78350f; margin-bottom: 0.2rem;">Password</label>
+                            <input type="password" name="password" required class="form-control" placeholder="Password" style="padding: 0.4rem 0.6rem; font-size: 0.84rem;">
+                        </div>
+                        <button type="submit" class="btn btn-primary" style="font-size: 0.84rem; white-space: nowrap;">Unlock Attendance Menus</button>
+                    </form>
+                </div>
+            </div>
+            {% endif %}
+
             {% if not has_platform_token %}
             <div class="stat-card" style="background: #ffffff; max-width: 480px; margin: 1.5rem auto;">
                 <h2 style="font-size: 1.1rem; font-weight: 700; color: #0f172a; margin-bottom: 0.5rem;">Authenticate ERP Platform Session</h2>
                 <p style="font-size: 0.86rem; color: #64748b; margin-bottom: 1rem;">
-                    ERP Platform governance uses an isolated 15-minute <code>PLATFORM_SUPER_ADMIN</code> credential separate from school-scoped tokens.
+                    ERP Platform governance uses an isolated 15-minute <code>PLATFORM_SUPER_ADMIN</code> credential separate from school-scoped tokens and preserves your Attendance Super Admin session.
                 </p>
                 <form action="/erp/platform/auth" method="POST" style="display: flex; flex-direction: column; gap: 0.85rem;">
                     <input type="hidden" name="_csrf_token" value="{{ desktop_csrf_token }}">
                     <div>
                         <label style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 0.25rem;">Platform Username</label>
-                        <input type="text" name="username" required class="form-control" value="{{ user.get('username') if user else '' }}">
+                        <input type="text" name="username" required class="form-control" value="" placeholder="Enter ERP Platform Super Admin username (e.g. erp_admin)">
                     </div>
                     <div>
                         <label style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 0.25rem;">Platform Password</label>
@@ -89,24 +126,33 @@
             <!-- 2. School Entitlement, Subscription, Module & Feature Governance -->
             <div class="stat-card" style="background: #ffffff; margin-bottom: 1.5rem;">
                 <h2 style="font-size: 1.05rem; font-weight: 700; color: #0f172a; margin-bottom: 0.85rem;">2. School Subscription, Module &amp; Feature Control</h2>
+                {% if legacy_schools_error %}
+                <div style="background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 0.65rem 0.9rem; border-radius: 6px; font-size: 0.84rem; margin-bottom: 0.85rem;">
+                    {{ legacy_schools_error }}
+                </div>
+                {% endif %}
                 <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: end; margin-bottom: 1.25rem;">
                     {% if schools %}
-                    <div style="flex: 1; min-width: 240px;">
+                    <div style="flex: 1; min-width: 280px;">
                         <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #475569; margin-bottom: 0.25rem;">Select School from Registry</label>
                         <select id="plat_school_select" onchange="onSelectRegistrySchool()" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px;">
-                            <option value="">-- Choose a school --</option>
+                            <option value="">-- Choose a school by name and code --</option>
                             {% for sch in schools %}
                             <option value="{{ sch.get('id') }}" {{ 'selected' if sch.get('id') == selected_school_id else '' }}>
                                 {{ sch.get('school_name') }} ({{ sch.get('school_code') }} · {{ sch.get('status') }})
                             </option>
                             {% endfor %}
                         </select>
+                        <input type="hidden" id="plat_school_id" value="{{ selected_school_id }}">
                     </div>
-                    {% endif %}
+                    {% else %}
                     <div style="flex: 1; min-width: 260px;">
-                        <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #475569; margin-bottom: 0.25rem;">Target School UUID</label>
+                        <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #475569; margin-bottom: 0.25rem;">
+                            Target School UUID {% if not has_legacy_session %}(unlock Attendance Super Admin above to use School Dropdown){% endif %}
+                        </label>
                         <input type="text" id="plat_school_id" value="{{ selected_school_id }}" placeholder="00000000-0000-0000-0000-000000000000" style="width: 100%; padding: 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px;">
                     </div>
+                    {% endif %}
                     <button type="button" class="btn btn-primary" onclick="loadSchoolGovernance()">Load School Entitlements</button>
                 </div>
 
