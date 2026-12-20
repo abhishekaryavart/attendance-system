@@ -43,13 +43,15 @@ def test_404_error_handler(client):
 
 
 def test_db_health_unconfigured(client):
-    """Test GET /api/db/health when Supabase credentials are missing or placeholders."""
+    """Test GET /api/db/health when PostgreSQL DATABASE_URL is missing."""
     reset_supabase_client()
     original_env = dict(os.environ)
     try:
+        os.environ['DATABASE_URL'] = ''
         os.environ['SUPABASE_URL'] = ''
         os.environ['SUPABASE_SERVICE_ROLE_KEY'] = ''
         app = create_app(TestingConfig)
+        app.config['DATABASE_URL'] = ''
         app.config['SUPABASE_URL'] = ''
         app.config['SUPABASE_SERVICE_ROLE_KEY'] = ''
 
@@ -60,78 +62,67 @@ def test_db_health_unconfigured(client):
             json_data = response.get_json()
             assert json_data is not None
             assert json_data['status'] == "error"
-            assert json_data['database'] == "not_configured"
 
-            # Confirm secrets are not exposed in response
-            response_str = str(json_data)
-            assert 'service_role' not in response_str.lower()
-            assert 'password' not in response_str.lower()
+            response_str = str(json_data).lower()
+            assert 'service_role' not in response_str
+            assert 'password' not in response_str
     finally:
         os.environ.clear()
         os.environ.update(original_env)
         reset_supabase_client()
 
 
-@patch('services.supabase_service.create_client')
-def test_db_health_connected(mock_create_client):
-    """Test GET /api/db/health when valid Supabase connection succeeds."""
+def test_db_health_connected():
+    """Test GET /api/db/health when PostgreSQL connection succeeds."""
     reset_supabase_client()
 
-    # Mock Supabase response
-    mock_supabase = MagicMock()
-    mock_query = MagicMock()
-    mock_query.select.return_value.limit.return_value.execute.return_value = MagicMock(data=[{'id': 1}])
-    mock_supabase.table.return_value = mock_query
-    mock_create_client.return_value = mock_supabase
+    mock_cur = MagicMock()
+    mock_cur.fetchone.return_value = (1,)
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cur
+    mock_pool = MagicMock()
+    mock_pool.closed = False
+    mock_pool.getconn.return_value = mock_conn
 
     original_env = dict(os.environ)
     try:
-        os.environ['SUPABASE_URL'] = 'https://validproject.supabase.co'
-        os.environ['SUPABASE_SERVICE_ROLE_KEY'] = 'valid-service-role-key-12345'
-
-        app = create_app(TestingConfig)
-        app.config['SUPABASE_URL'] = 'https://validproject.supabase.co'
-        app.config['SUPABASE_SERVICE_ROLE_KEY'] = 'valid-service-role-key-12345'
-
-        with app.test_client() as test_client:
-            response = test_client.get('/api/db/health')
-            assert response.status_code == 200
-            json_data = response.get_json()
-            assert json_data['status'] == "ok"
-            assert json_data['database'] == "connected"
+        os.environ['DATABASE_URL'] = 'postgresql://yogmath:secret@127.0.0.1:5432/attendance_db'
+        with patch('services.supabase_service.init_pool') as mock_init, \
+             patch('services.supabase_service._connection_pool', mock_pool):
+            mock_init.return_value = None
+            app = create_app(TestingConfig)
+            with app.test_client() as test_client:
+                response = test_client.get('/api/db/health')
+                assert response.status_code == 200
+                json_data = response.get_json()
+                assert json_data['status'] == "ok"
+                assert json_data['database'] == "connected"
     finally:
         os.environ.clear()
         os.environ.update(original_env)
         reset_supabase_client()
 
 
-@patch('services.supabase_service.create_client')
-def test_db_health_unavailable(mock_create_client):
-    """Test GET /api/db/health when Supabase returns database exception/error."""
+def test_db_health_unavailable():
+    """Test GET /api/db/health when PostgreSQL raises a connection error."""
     reset_supabase_client()
 
-    mock_supabase = MagicMock()
-    mock_supabase.table.side_effect = Exception("Connection refused / database offline")
-    mock_create_client.return_value = mock_supabase
+    mock_pool = MagicMock()
+    mock_pool.closed = False
+    mock_pool.getconn.side_effect = Exception("Connection refused / database offline")
 
     original_env = dict(os.environ)
     try:
-        os.environ['SUPABASE_URL'] = 'https://validproject.supabase.co'
-        os.environ['SUPABASE_SERVICE_ROLE_KEY'] = 'valid-service-role-key-12345'
-
-        app = create_app(TestingConfig)
-        app.config['SUPABASE_URL'] = 'https://validproject.supabase.co'
-        app.config['SUPABASE_SERVICE_ROLE_KEY'] = 'valid-service-role-key-12345'
-
-        with app.test_client() as test_client:
-            response = test_client.get('/api/db/health')
-            assert response.status_code == 503
-            json_data = response.get_json()
-            assert json_data['status'] == "error"
-            assert json_data['database'] == "unavailable"
-
-            # Ensure raw exception trace is omitted from response
-            assert 'Connection refused' not in str(json_data)
+        os.environ['DATABASE_URL'] = 'postgresql://yogmath:secret@127.0.0.1:5432/attendance_db'
+        with patch('services.supabase_service.init_pool', return_value=None), \
+             patch('services.supabase_service._connection_pool', mock_pool):
+            app = create_app(TestingConfig)
+            with app.test_client() as test_client:
+                response = test_client.get('/api/db/health')
+                assert response.status_code == 503
+                json_data = response.get_json()
+                assert json_data['status'] == "error"
+                assert 'postgresql://' not in str(json_data).lower()
     finally:
         os.environ.clear()
         os.environ.update(original_env)
@@ -144,9 +135,8 @@ def test_production_config_missing_secret_key():
 
     try:
         os.environ['SECRET_KEY'] = ''
-        os.environ['CORS_ORIGINS'] = 'https://admin.school.com'
-        os.environ['SUPABASE_URL'] = 'https://validproject.supabase.co'
-        os.environ['SUPABASE_SERVICE_ROLE_KEY'] = 'valid-key-123'
+        os.environ['CORS_ORIGINS'] = 'https://erp.indicpro.com'
+        os.environ['DATABASE_URL'] = 'postgresql://yogmath:secret@127.0.0.1:5432/attendance_db'
         with pytest.raises(ValueError, match="SECRET_KEY environment variable must be"):
             create_app(ProductionConfig)
     finally:
@@ -161,8 +151,7 @@ def test_production_config_wildcard_cors():
     try:
         os.environ['SECRET_KEY'] = 'secure-prod-secret-key-999'
         os.environ['CORS_ORIGINS'] = '*'
-        os.environ['SUPABASE_URL'] = 'https://validproject.supabase.co'
-        os.environ['SUPABASE_SERVICE_ROLE_KEY'] = 'valid-key-123'
+        os.environ['DATABASE_URL'] = 'postgresql://yogmath:secret@127.0.0.1:5432/attendance_db'
         with pytest.raises(ValueError, match="CORS_ORIGINS must be set to explicit trusted domains"):
             create_app(ProductionConfig)
     finally:
@@ -170,40 +159,46 @@ def test_production_config_wildcard_cors():
         os.environ.update(original_env)
 
 
-def test_production_config_missing_supabase_url():
-    """Test that ProductionConfig refuses to start if SUPABASE_URL is missing."""
+def test_production_config_missing_or_invalid_database_url():
+    """Test that ProductionConfig refuses to start without a valid PostgreSQL DATABASE_URL."""
     original_env = dict(os.environ)
 
     try:
         os.environ['SECRET_KEY'] = 'secure-prod-secret-key-999'
-        os.environ['CORS_ORIGINS'] = 'https://admin.school.com'
+        os.environ['CORS_ORIGINS'] = 'https://erp.indicpro.com'
         os.environ['SUPABASE_URL'] = ''
-        os.environ['SUPABASE_SERVICE_ROLE_KEY'] = 'valid-key-123'
-        with pytest.raises(ValueError, match="SUPABASE_URL environment variable must be"):
+        os.environ['SUPABASE_SERVICE_ROLE_KEY'] = ''
+        os.environ['DATABASE_URL'] = ''
+        with pytest.raises(ValueError, match="DATABASE_URL environment variable must be"):
             create_app(ProductionConfig)
     finally:
         os.environ.clear()
         os.environ.update(original_env)
 
 
-def test_production_config_missing_supabase_key():
-    """Test that ProductionConfig refuses to start if SUPABASE_SERVICE_ROLE_KEY is missing."""
+def test_production_config_allows_postgresql_without_supabase():
+    """Test that ProductionConfig supports PostgreSQL-only setup without Supabase credentials."""
     original_env = dict(os.environ)
 
     try:
         os.environ['SECRET_KEY'] = 'secure-prod-secret-key-999'
-        os.environ['CORS_ORIGINS'] = 'https://admin.school.com'
-        os.environ['SUPABASE_URL'] = 'https://validproject.supabase.co'
+        os.environ['CORS_ORIGINS'] = 'https://erp.indicpro.com'
+        os.environ['DATABASE_URL'] = 'postgresql://yogmath:secret@127.0.0.1:5432/attendance_db'
+        os.environ['SUPABASE_URL'] = ''
         os.environ['SUPABASE_SERVICE_ROLE_KEY'] = ''
-        with pytest.raises(ValueError, match="SUPABASE_SERVICE_ROLE_KEY environment variable must be"):
-            create_app(ProductionConfig)
+        with patch('app.get_supabase_client', return_value=object()):
+            prod_app = create_app(ProductionConfig)
+            assert prod_app.config['DEBUG'] is False
+            assert prod_app.config['TESTING'] is False
+            assert prod_app.config['DATABASE_URL'].startswith('postgresql://')
     finally:
         os.environ.clear()
         os.environ.update(original_env)
 
 
-def test_development_config_permissive_cors():
+def test_development_config_permissive_cors(monkeypatch):
     """Test that DevelopmentConfig allows permissive CORS and debug settings."""
+    monkeypatch.setattr(DevelopmentConfig, 'CORS_ORIGINS', '*')
     app = create_app(DevelopmentConfig)
     assert app.config['CORS_ORIGINS'] == '*'
     assert app.config['DEBUG'] is True

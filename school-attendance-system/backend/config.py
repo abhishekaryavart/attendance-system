@@ -1,4 +1,5 @@
 import os
+import urllib.parse
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -53,28 +54,48 @@ class ProductionConfig(Config):
 
     @classmethod
     def validate(cls):
-        """Refuse execution if critical security values or Supabase secrets are missing in Production."""
+        """Refuse execution if critical security settings or PostgreSQL DATABASE_URL are invalid in Production."""
         secret_key = os.getenv('SECRET_KEY', '').strip()
-        if not secret_key or 'change-in-production' in secret_key.lower() or 'dev-secret-key' in secret_key.lower():
-            raise ValueError("CRITICAL SECURITY ERROR: SECRET_KEY environment variable must be explicitly set to a secure production secret key.")
+        lowered_secret = secret_key.lower()
+        if (
+            not secret_key
+            or len(secret_key) < 16
+            or 'change-in-production' in lowered_secret
+            or 'dev-secret-key' in lowered_secret
+            or 'test-secret-key' in lowered_secret
+            or lowered_secret in {'changeme', 'secret', 'password'}
+        ):
+            raise ValueError(
+                "CRITICAL SECURITY ERROR: SECRET_KEY environment variable must be explicitly set to a secure production secret key."
+            )
 
         cors_origins = os.getenv('CORS_ORIGINS', '').strip()
         if not cors_origins or cors_origins == '*':
-            raise ValueError("CRITICAL SECURITY ERROR: CORS_ORIGINS must be set to explicit trusted domains (not wildcard '*') in Production mode.")
+            raise ValueError(
+                "CRITICAL SECURITY ERROR: CORS_ORIGINS must be set to explicit trusted domains (not wildcard '*') in Production mode."
+            )
 
-        supabase_url = os.getenv('SUPABASE_URL', '').strip()
-        if not supabase_url or 'your-project-id' in supabase_url or not supabase_url.startswith('https://'):
-            raise ValueError("CRITICAL SECURITY ERROR: SUPABASE_URL environment variable must be set to a valid Supabase project URL in Production mode.")
+        database_url = os.getenv('DATABASE_URL', '').strip()
+        parsed_db = urllib.parse.urlparse(database_url) if database_url else None
+        if (
+            not database_url
+            or parsed_db is None
+            or parsed_db.scheme not in ('postgresql', 'postgres')
+            or not parsed_db.hostname
+            or not parsed_db.path
+            or parsed_db.path == '/'
+        ):
+            raise ValueError(
+                "CRITICAL SECURITY ERROR: DATABASE_URL environment variable must be a valid PostgreSQL connection URL in Production mode."
+            )
 
-        supabase_key = os.getenv('SUPABASE_SERVICE_ROLE_KEY', '').strip()
-        if not supabase_key or 'placeholder' in supabase_key.lower() or 'your-' in supabase_key.lower():
-            raise ValueError("CRITICAL SECURITY ERROR: SUPABASE_SERVICE_ROLE_KEY environment variable must be explicitly set in Production mode.")
-
+        cls.DEBUG = False
+        cls.TESTING = False
         cls.SECRET_KEY = secret_key
         cls.CORS_ORIGINS = cors_origins
-        cls.SUPABASE_URL = supabase_url
-        cls.SUPABASE_SERVICE_ROLE_KEY = supabase_key
-        cls.DATABASE_URL = os.getenv('DATABASE_URL', '')
+        cls.DATABASE_URL = database_url
+        cls.SUPABASE_URL = os.getenv('SUPABASE_URL', '').strip()
+        cls.SUPABASE_SERVICE_ROLE_KEY = os.getenv('SUPABASE_SERVICE_ROLE_KEY', '').strip()
 
 
 config_by_name = {

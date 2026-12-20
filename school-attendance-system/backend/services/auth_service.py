@@ -6,10 +6,16 @@ from utils.security import verify_password, generate_jwt_token, hash_password
 logger = logging.getLogger('school_attendance')
 
 import os
+from flask import current_app, has_app_context
+
+
 def is_mock_allowed() -> bool:
     """Ensure mock fallback is never accidentally used in production."""
-    env = os.getenv('FLASK_ENV', 'development').lower()
-    return env != 'production'
+    if os.getenv('FLASK_ENV', 'development').lower() == 'production':
+        return False
+    if has_app_context() and not current_app.config.get('TESTING', False) and current_app.config.get('DEBUG', True) is False:
+        return False
+    return True
 
 # In-memory mock user stores for dev/testing when database client is offline
 _mock_admin_users_initial = [
@@ -163,8 +169,14 @@ def is_school_active(school_id: str) -> bool:
             if res.data and len(res.data) > 0:
                 status = str(res.data[0].get('status', 'ACTIVE')).upper()
                 return status == 'ACTIVE'
+            if not is_mock_allowed():
+                return False
         except Exception as e:
             logger.error(f"Error checking school active status: {str(e)}")
+            if not is_mock_allowed():
+                return False
+    elif not is_mock_allowed():
+        return False
 
     if is_mock_allowed():
         for s in _mock_schools:
@@ -197,6 +209,8 @@ def authenticate_teacher(teacher_code: str, password: str, ip_address: str = Non
                 teacher_record = res.data[0]
         except Exception as e:
             logger.error(f"Database query error during teacher login: {str(e)}")
+    elif not is_mock_allowed():
+        return 503, {"error": "database_unavailable", "message": "The system database is currently offline or unreachable."}
 
     if not teacher_record and is_mock_allowed():
         for t in _mock_teachers:
@@ -304,6 +318,8 @@ def authenticate_admin(username: str, password: str, ip_address: str = None) -> 
                 admin_record = res.data[0]
         except Exception as e:
             logger.error(f"Database query error during admin login: {str(e)}")
+    elif not is_mock_allowed():
+        return 503, {"error": "database_unavailable", "message": "The system database is currently offline or unreachable."}
 
     if not admin_record and is_mock_allowed():
         for a in _mock_admin_users:
@@ -406,8 +422,14 @@ def verify_active_user(user_id: str, user_type: str) -> bool:
             if res.data and len(res.data) > 0:
                 status = (res.data[0].get('status') or 'active').lower()
                 return status == 'active'
+            if not is_mock_allowed():
+                return False
         except Exception as e:
             logger.error(f"Error checking active user status: {str(e)}")
+            if not is_mock_allowed():
+                return False
+    elif not is_mock_allowed():
+        return False
 
     if is_mock_allowed():
         if user_type.upper() == "TEACHER":

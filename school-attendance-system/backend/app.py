@@ -73,14 +73,25 @@ def create_app(config_object=None):
     # Register Blueprint Routes
     register_routes(app)
 
-    # Log Supabase Connection Status
+    # Initialize PostgreSQL / Database Client (supports PostgreSQL DATABASE_URL without Supabase credentials)
     with app.app_context():
-        supabase_url = app.config.get('SUPABASE_URL', '')
-        if supabase_url and 'your-project-id' not in supabase_url:
-            logger.info("Supabase credentials configured. Initializing database client...")
-            get_supabase_client()
+        db_url = (app.config.get('DATABASE_URL') or '').strip()
+        supabase_url = (app.config.get('SUPABASE_URL') or '').strip()
+        is_production = not app.config.get('TESTING', False) and app.config.get('DEBUG', True) is False
+        if db_url:
+            logger.info("PostgreSQL DATABASE_URL configured. Initializing database connection pool...")
+            db_client = get_supabase_client()
+            if is_production and db_client is None:
+                raise RuntimeError("CRITICAL STARTUP ERROR: PostgreSQL database is unavailable in Production mode.")
+        elif supabase_url and 'your-project-id' not in supabase_url:
+            logger.info("Legacy Supabase configuration detected. Initializing database client...")
+            db_client = get_supabase_client()
+            if is_production and db_client is None:
+                raise RuntimeError("CRITICAL STARTUP ERROR: Database client is unavailable in Production mode.")
+        elif is_production:
+            raise RuntimeError("CRITICAL STARTUP ERROR: DATABASE_URL must be configured in Production mode.")
         else:
-            logger.info("Supabase credentials not configured in environment; running in local dev mode.")
+            logger.info("Database credentials not configured in environment; running in local dev mode.")
 
     return app
 
