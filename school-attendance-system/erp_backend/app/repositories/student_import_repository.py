@@ -96,14 +96,22 @@ class StudentImportRepository(BaseRepository):
         batch_id: str,
         rows: list[tuple[int, dict[str, Any], str, str | None]],
     ) -> None:
-        for row_number, payload, status, err in rows:
+        if not rows:
+            return
+        chunk_size = 50
+        for start in range(0, len(rows), chunk_size):
+            chunk = rows[start : start + chunk_size]
+            placeholders = ", ".join(["(%s, %s, %s, %s::jsonb, %s, %s)"] * len(chunk))
+            params: list[Any] = []
+            for row_number, payload, status, err in chunk:
+                params.extend((school_id, batch_id, row_number, json.dumps(payload), status, err))
             cur.execute(
-                """
+                f"""
                 INSERT INTO student_import_rows (
                     school_id, batch_id, row_number, raw_payload, status, error_message
-                ) VALUES (%s, %s, %s, %s::jsonb, %s, %s);
+                ) VALUES {placeholders};
                 """,
-                (school_id, batch_id, row_number, json.dumps(payload), status, err),
+                tuple(params),
             )
 
     def get_batch(self, cur, school_id: str, batch_id: str, *, for_update: bool = False) -> ImportBatchRow | None:

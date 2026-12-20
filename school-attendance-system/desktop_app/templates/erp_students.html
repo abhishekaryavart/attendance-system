@@ -433,14 +433,35 @@
         {% if stu_caps.import_execute %}
         <div id="tab-import" class="tab-pane">
             <div class="card">
-                <h2 style="font-size:1.05rem; color:#1e3a8a; margin-bottom:0.6rem;">Bulk Student Import (CSV / XLSX)</h2>
-                <p style="font-size:0.85rem; color:#475569; margin-bottom:0.8rem;">Download official template, preview spreadsheet cleanly on desktop first, validate via backend dry-run, then execute import.</p>
-                <div style="display:flex; gap:0.65rem; flex-wrap:wrap; align-items:end; margin-bottom:1rem;">
-                    <a href="/api/desktop/erp/students/import/template" class="btn btn-secondary">Download Official XLSX Template</a>
-                    <div class="fg"><label>Choose CSV / XLSX File</label><input type="file" id="imp_file" accept=".csv,.xlsx,.xls" onchange="previewSpreadsheetClient()"></div>
+                <h2 style="font-size:1.05rem; color:#1e3a8a; margin-bottom:0.45rem;">Bulk Student Admission Import (UTF-8 CSV / XLSX)</h2>
+                <p style="font-size:0.85rem; color:#475569; margin-bottom:0.75rem;">
+                    Download the official 49-column template, map school session/class defaults if needed, preview student records locally, validate on server, then confirm import.
+                </p>
+
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:0.75rem 0.9rem; margin-bottom:0.85rem;">
+                    <div style="font-size:0.8rem; font-weight:700; color:#1e3a8a; margin-bottom:0.4rem;">Class &amp; Academic Session Mapping (Existing School Records)</div>
+                    <div class="form-grid" style="margin-bottom:0.45rem;">
+                        <div class="fg">
+                            <label>Default Academic Session <small style="color:#64748b; font-weight:400;">(fallback when row column blank)</small></label>
+                            <select id="imp_default_ay_id" onchange="if(stuState.importFile) previewSpreadsheetClient()"><option value="">-- Require from File (academic_year_code) --</option></select>
+                        </div>
+                        <div class="fg">
+                            <label>Default Class <small style="color:#64748b; font-weight:400;">(fallback when row column blank)</small></label>
+                            <select id="imp_default_cls_id" onchange="if(stuState.importFile) previewSpreadsheetClient()"><option value="">-- Require from File (class_code) --</option></select>
+                        </div>
+                    </div>
+                    <div id="imp-school-ref" style="font-size:0.78rem; color:#475569;">Loading school sessions &amp; classes...</div>
+                </div>
+
+                <div style="display:flex; gap:0.65rem; flex-wrap:wrap; align-items:end; margin-bottom:0.9rem;">
+                    <a href="/api/desktop/erp/students/import/template?format=csv" class="btn btn-secondary">Download CSV Template (49 Cols)</a>
+                    <a href="/api/desktop/erp/students/import/template?format=xlsx" class="btn btn-secondary">Download XLSX Template (49 Cols)</a>
+                    <div class="fg"><label>Choose CSV / XLSX File</label><input type="file" id="imp_file" accept=".csv,.xlsx" onchange="previewSpreadsheetClient()"></div>
                     <button type="button" class="btn btn-primary" id="imp_validate_btn" onclick="submitImportPreview()" {% if erp_grace_read_only %}disabled{% endif %}>Validate on Server</button>
                     <button type="button" class="btn btn-primary" id="imp_exec_btn" onclick="executeStudentImport()" style="display:none; background:#16a34a;" {% if erp_grace_read_only %}disabled{% endif %}>Confirm &amp; Execute Import</button>
                 </div>
+
+                <div id="imp-progress-box" style="display:none; margin-bottom:0.85rem;"></div>
                 <div id="imp-preview-box" style="font-size:0.85rem; color:#334155;"></div>
             </div>
         </div>
@@ -844,6 +865,27 @@ async function initStudentsPage() {
         if (admCls) {
             admCls.innerHTML = clsHtml;
             refreshAdmissionSections();
+        }
+        const impAy = document.getElementById('imp_default_ay_id');
+        if (impAy) {
+            const openSessHtml = stuState.sessions
+                .filter(s => String(s.status || '').toUpperCase() !== 'CLOSED')
+                .map(s => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.year_code)}) — ${esc(s.status)}</option>`)
+                .join('');
+            impAy.innerHTML = '<option value="">-- Use File Column (academic_year_code) --</option>' + openSessHtml;
+        }
+        const impCls = document.getElementById('imp_default_cls_id');
+        if (impCls) {
+            impCls.innerHTML = '<option value="">-- Use File Column (class_code) --</option>' + clsHtml;
+        }
+        const impRef = document.getElementById('imp-school-ref');
+        if (impRef) {
+            const sessCodes = stuState.sessions.filter(s => String(s.status || '').toUpperCase() !== 'CLOSED').map(s => `${s.year_code} (${s.status})`);
+            const clsSummary = stuState.classes.filter(c => c.is_active !== false).map(c => {
+                const secs = (stuState.sections || []).filter(sec => String(sec.class_id) === String(c.id) && sec.is_active !== false).map(sec => sec.name);
+                return `${c.class_code}${c.name && c.name !== c.class_code ? ' / ' + c.name : ''}${secs.length ? ' [' + secs.join(', ') + ']' : ''}`;
+            });
+            impRef.innerHTML = `<strong>School Session Codes:</strong> ${esc(sessCodes.join(', ') || 'None configured')} &nbsp;|&nbsp; <strong>Active Class Codes [Sections]:</strong> ${esc(clsSummary.join(', ') || 'None configured')}`;
         }
         const admDateEl = document.getElementById('adm_date');
         if (admDateEl && !admDateEl.value) admDateEl.value = new Date().toISOString().slice(0, 10);
@@ -2744,54 +2786,314 @@ async function saveGuardianModal(e) {
 {% if stu_caps.import_execute %}
 /* ── 6. Bulk Import ──────────────────────────────────────────────────────── */
 
+function setImportProgress(visible, title, percent, detail) {
+    const el = document.getElementById('imp-progress-box');
+    if (!el) return;
+    if (!visible) {
+        el.style.display = 'none';
+        el.innerHTML = '';
+        return;
+    }
+    const pct = Math.max(0, Math.min(100, Number(percent || 0)));
+    el.style.display = 'block';
+    el.innerHTML = `
+        <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:0.7rem 0.9rem;">
+            <div style="display:flex; justify-content:space-between; font-size:0.82rem; font-weight:700; color:#1e3a8a; margin-bottom:0.35rem;">
+                <span>${esc(title || 'Processing...')}</span>
+                <span>${pct}%</span>
+            </div>
+            <div style="width:100%; height:8px; background:#dbeafe; border-radius:999px; overflow:hidden;">
+                <div style="width:${pct}%; height:100%; background:#2563eb; transition:width 0.25s ease;"></div>
+            </div>
+            ${detail ? `<div style="font-size:0.78rem; color:#475569; margin-top:0.3rem;">${esc(detail)}</div>` : ''}
+        </div>
+    `;
+}
+
 async function previewSpreadsheetClient() {
-    const f = document.getElementById('imp_file').files[0];
+    const fileEl = document.getElementById('imp_file');
+    const f = fileEl && fileEl.files[0];
     if (!f) return;
     stuState.importFile = f;
+    stuState.importLocalMeta = null;
     stuState.importToken = null;
-    document.getElementById('imp_exec_btn').style.display = 'none';
+    stuState.importHash = null;
+    stuState.importIdemKey = null;
+    stuState.importDryRun = null;
+    const execBtn = document.getElementById('imp_exec_btn');
+    if (execBtn) { execBtn.style.display = 'none'; execBtn.disabled = true; }
+    setImportProgress(false);
+
     const box = document.getElementById('imp-preview-box');
-    const local = await window.ErpDocs.parseImportSpreadsheetLocal(f, ['student_name', 'guardian_name', 'guardian_phone'], ['student_code', 'application_no', 'receipt_no', 'invoice_no']);
-    if (!local.ok) { box.innerHTML = `<div style="color:#b91c1c; font-weight:600;">${esc(local.error)}</div>`; return; }
-    box.innerHTML = `<div><strong>Local SheetJS Preview:</strong> ${local.rowCount} rows detected. Columns: ${local.headers.map(h => esc(h)).join(', ')}. Click <strong>Validate on Server</strong> next.</div>`;
+    const hasDefAy = Boolean((document.getElementById('imp_default_ay_id') || {}).value);
+    const hasDefCls = Boolean((document.getElementById('imp_default_cls_id') || {}).value);
+    const reqCols = ['admission_no', 'full_name', 'guardian_name', 'guardian_phone'];
+    if (!hasDefAy) reqCols.push('academic_year_code');
+    if (!hasDefCls) reqCols.push('class_code');
+
+    const local = await window.ErpDocs.parseImportSpreadsheetLocal(
+        f,
+        reqCols,
+        ['pen_number', 'apaar_id', 'student_code', 'application_no', 'receipt_no', 'invoice_no']
+    );
+    stuState.importLocalMeta = local;
+    if (!local.ok || !local.totalRows) {
+        box.innerHTML = `<div style="color:#991b1b; background:#fef2f2; border:1px solid #fca5a5; padding:0.75rem; border-radius:8px; font-weight:600;">${esc(local.error || 'Selected spreadsheet contains no valid student rows.')}</div>`;
+        return;
+    }
+
+    const previewRows = (local.previewObjects || []).slice(0, 10);
+    const previewHtml = previewRows.length ? `
+        <div style="overflow-x:auto; border:1px solid #e2e8f0; border-radius:8px; margin-top:0.65rem; background:#fff;">
+            <table style="width:100%; border-collapse:collapse; font-size:0.78rem;">
+                <thead>
+                    <tr style="background:#f8fafc; text-align:left;">
+                        <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #cbd5e1;">Row</th>
+                        <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #cbd5e1;">Admission No</th>
+                        <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #cbd5e1;">Full Name</th>
+                        <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #cbd5e1;">Session</th>
+                        <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #cbd5e1;">Class</th>
+                        <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #cbd5e1;">Section</th>
+                        <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #cbd5e1;">Roll</th>
+                        <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #cbd5e1;">Guardian</th>
+                        <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #cbd5e1;">Phone</th>
+                        <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #cbd5e1;">Address</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${previewRows.map(r => `
+                        <tr>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.row_number)}</td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0; font-family:monospace;">${esc(r.admission_no || '—')}</td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;"><strong>${esc(r.full_name || '—')}</strong></td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.academic_year_code || '(Default)')}</td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.class_code || '(Default)')}</td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.section_name || r.section_code || '—')}</td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.roll_no || '—')}</td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.guardian_name || '—')}</td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.guardian_phone || '—')}</td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0; max-width:200px; white-space:pre-line;">${esc(r.address || r.current_address_line_1 || '—')}</td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        </div>
+        ${local.totalRows > previewRows.length ? `<div style="font-size:0.76rem; color:#64748b; margin-top:0.3rem;">Showing first ${previewRows.length} of ${local.totalRows} parsed student records.</div>` : ''}
+    ` : '';
+
+    const clientIssuesHtml = (local.clientIssues && local.clientIssues.length)
+        ? `<div style="margin-top:0.5rem; background:#fffbeb; border:1px solid #fcd34d; color:#92400e; padding:0.55rem 0.75rem; border-radius:6px; font-size:0.8rem;">
+               <strong>Client Pre-Check Warnings (${local.clientIssues.length}):</strong>
+               ${local.clientIssues.slice(0, 5).map(i => `Row ${i.row} (${esc(i.field)}): ${esc(i.message)}`).join(' · ')}
+               ${local.clientIssues.length > 5 ? ` (+${local.clientIssues.length - 5} more)` : ''}
+           </div>`
+        : '';
+
+    box.innerHTML = `
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; padding:0.75rem 0.9rem; border-radius:8px;">
+            <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
+                <div><strong>File Selected:</strong> ${esc(local.filename)} &nbsp;|&nbsp; <strong>Total Parsed Records:</strong> <span style="color:#1e3a8a; font-weight:800;">${local.totalRows}</span> &nbsp;|&nbsp; <strong>Columns Detected:</strong> ${local.headers.length}</div>
+                <span style="font-size:0.78rem; color:#1d4ed8; font-weight:600;">Ready for Server Validation</span>
+            </div>
+            ${clientIssuesHtml}
+            ${previewHtml}
+        </div>
+    `;
+}
+
+function updateImportExecuteButtonState() {
+    const btn = document.getElementById('imp_exec_btn');
+    if (!btn) return;
+    const dr = stuState.importDryRun;
+    if (!dr || !stuState.importToken || !stuState.importHash || dr.validRows <= 0) {
+        btn.style.display = 'none';
+        btn.disabled = true;
+        return;
+    }
+    if (stuState.importExecutedBatchIds && stuState.importExecutedBatchIds[stuState.importToken]) {
+        btn.style.display = 'none';
+        btn.disabled = true;
+        return;
+    }
+    btn.style.display = 'inline-block';
+    const allowPartialEl = document.getElementById('imp_allow_partial');
+    const needsPartialConfirm = dr.failedRows > 0;
+    btn.disabled = needsPartialConfirm ? !(allowPartialEl && allowPartialEl.checked) : false;
+    btn.textContent = needsPartialConfirm
+        ? `Confirm & Import ${dr.validRows} Valid Student(s)`
+        : `Confirm & Import ${dr.validRows} Student(s)`;
 }
 
 async function submitImportPreview() {
-    if (!stuState.importFile) { showStuAlert('Choose a spreadsheet file first.', true); return; }
+    if (!stuState.importFile) { showStuAlert('Choose a CSV or XLSX spreadsheet file first.', true); return; }
+    if (!stuState.importLocalMeta || !stuState.importLocalMeta.ok || !stuState.importLocalMeta.totalRows) {
+        showStuAlert((stuState.importLocalMeta && stuState.importLocalMeta.error) || 'Please select a valid non-empty spreadsheet before validating on server.', true);
+        return;
+    }
     const fd = new FormData();
     fd.append('file', stuState.importFile);
+    const defAy = (document.getElementById('imp_default_ay_id') || {}).value || '';
+    const defCls = (document.getElementById('imp_default_cls_id') || {}).value || '';
+    if (defAy) fd.append('default_academic_year_id', defAy);
+    if (defCls) fd.append('default_class_id', defCls);
+
     const btn = document.getElementById('imp_validate_btn');
     btn.disabled = true;
+    setImportProgress(true, `Validating ${stuState.importLocalMeta.totalRows} student record(s) against school records...`, 45, 'Checking admission numbers, academic sessions, classes, sections, and duplicate entries.');
     try {
         const d = await apiJson('/api/desktop/erp/students/import/preview', { method: 'POST', body: fd });
         const b = d.batch || d;
-        stuState.importToken = b.id || b.batch_id;
-        const okRows = b.valid_rows ?? b.valid_count ?? 0;
-        const errRows = b.error_rows ?? b.error_count ?? 0;
+        const batchId = b.id || d.batch_id;
+        const pHash = d.preview_hash || b.preview_hash || '';
+        const totalRows = Number(d.total_rows ?? b.total_rows ?? 0);
+        const okRows = Number(d.valid_rows ?? Math.max(0, totalRows - Number(d.failed_rows ?? b.failed_rows ?? 0)));
+        const errRows = Number(d.failed_rows ?? b.failed_rows ?? 0);
+        const dupRows = Number(d.duplicate_rows ?? 0);
+        const invalidRows = Number(d.invalid_rows ?? Math.max(0, errRows - dupRows));
+        const rowErrors = Array.isArray(d.row_errors) ? d.row_errors : (Array.isArray(b.error_summary) ? b.error_summary : []);
+
+        if (!batchId || totalRows <= 0) {
+            throw new Error('Server validation returned an empty import batch. Import aborted.');
+        }
+
+        stuState.importToken = batchId;
+        stuState.importHash = pHash;
+        stuState.importIdemKey = `stu-imp-${batchId}`;
+        stuState.importDryRun = { totalRows, validRows: okRows, invalidRows, duplicateRows: dupRows, failedRows: errRows, rowErrors };
+
+        const errTableHtml = rowErrors.length ? `
+            <div style="margin-top:0.75rem;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.4rem;">
+                    <strong style="color:#991b1b;">Row-Wise Validation Errors (${errRows} total${rowErrors.length < errRows ? `, showing first ${rowErrors.length}` : ''})</strong>
+                    <a href="/api/desktop/erp/students/import/${encodeURIComponent(batchId)}/errors" class="btn btn-secondary btn-xs">Download Error Report (CSV)</a>
+                </div>
+                <div style="max-height:240px; overflow:auto; border:1px solid #fecaca; border-radius:6px; background:#fff;">
+                    <table style="width:100%; border-collapse:collapse; font-size:0.78rem;">
+                        <thead>
+                            <tr style="background:#fef2f2; text-align:left; position:sticky; top:0;">
+                                <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #fecaca;">Row</th>
+                                <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #fecaca;">Type</th>
+                                <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #fecaca;">Admission No</th>
+                                <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #fecaca;">Student</th>
+                                <th style="padding:0.4rem 0.55rem; border-bottom:1px solid #fecaca;">Error Detail</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${rowErrors.slice(0, 100).map(e => `
+                                <tr>
+                                    <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #fee2e2;">${esc(e.row_number)}</td>
+                                    <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #fee2e2;"><strong>${esc(e.error_type || 'VALIDATION')}</strong></td>
+                                    <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #fee2e2; font-family:monospace;">${esc(e.admission_no || '—')}</td>
+                                    <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #fee2e2;">${esc(e.full_name || '—')}</td>
+                                    <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #fee2e2; color:#991b1b;">${esc(e.error)}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        ` : '';
+
+        const partialConfirmHtml = (okRows > 0 && errRows > 0) ? `
+            <label style="display:flex; align-items:center; gap:0.45rem; margin-top:0.75rem; font-size:0.83rem; font-weight:600; color:#92400e; background:#fffbeb; border:1px solid #fcd34d; padding:0.55rem 0.75rem; border-radius:6px; cursor:pointer;">
+                <input type="checkbox" id="imp_allow_partial" onchange="updateImportExecuteButtonState()">
+                Skip ${errRows} error row(s) and confirm partial import of ${okRows} valid student(s).
+            </label>
+        ` : '';
+
+        const zeroValidWarn = okRows <= 0 ? `
+            <div style="margin-top:0.7rem; color:#991b1b; background:#fef2f2; border:1px solid #fca5a5; padding:0.65rem 0.8rem; border-radius:6px; font-weight:600;">
+                Zero valid records found. Fix the errors above (download the CSV error report) and re-validate before importing.
+            </div>
+        ` : '';
+
+        setImportProgress(false);
         document.getElementById('imp-preview-box').innerHTML = `
-            <div style="background:#f8fafc; border:1px solid #cbd5e1; padding:0.75rem; border-radius:8px;">
-                <strong>Server Dry-Run Result:</strong> Batch ${esc(b.batch_code || stuState.importToken)} | Valid Rows: <strong style="color:#166534;">${okRows}</strong> | Error Rows: <strong style="color:#b91c1c;">${errRows}</strong>
-                ${errRows > 0 && stuState.importToken ? `<div style="margin-top:0.5rem;"><a href="/api/desktop/erp/students/import/${encodeURIComponent(stuState.importToken)}/errors" class="btn btn-secondary btn-xs">Download Error Rows Sheet</a></div>` : ''}
+            <div style="background:#f8fafc; border:1px solid #cbd5e1; padding:0.9rem; border-radius:8px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
+                    <strong>Server Dry-Run Validation Complete</strong>
+                    <span style="font-size:0.76rem; color:#475569; font-family:monospace;">Batch: ${esc(batchId)}</span>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:0.6rem;">
+                    <div style="background:#fff; border:1px solid #e2e8f0; border-radius:6px; padding:0.5rem 0.65rem;"><div style="font-size:0.72rem; color:#64748b; font-weight:700;">TOTAL RECORDS</div><div style="font-size:1.2rem; font-weight:800; color:#0f172a;">${totalRows}</div></div>
+                    <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:6px; padding:0.5rem 0.65rem;"><div style="font-size:0.72rem; color:#166534; font-weight:700;">VALID ROWS</div><div style="font-size:1.2rem; font-weight:800; color:#15803d;">${okRows}</div></div>
+                    <div style="background:#fef2f2; border:1px solid #fca5a5; border-radius:6px; padding:0.5rem 0.65rem;"><div style="font-size:0.72rem; color:#991b1b; font-weight:700;">INVALID ROWS</div><div style="font-size:1.2rem; font-weight:800; color:#b91c1c;">${invalidRows}</div></div>
+                    <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; padding:0.5rem 0.65rem;"><div style="font-size:0.72rem; color:#92400e; font-weight:700;">DUPLICATE ROWS</div><div style="font-size:1.2rem; font-weight:800; color:#b45309;">${dupRows}</div></div>
+                </div>
+                ${zeroValidWarn}
+                ${partialConfirmHtml}
+                ${errTableHtml}
             </div>`;
-        document.getElementById('imp_exec_btn').style.display = okRows > 0 ? 'inline-block' : 'none';
-    } catch (err) { showStuAlert(err.message, true); }
-    finally { btn.disabled = false; }
+        updateImportExecuteButtonState();
+    } catch (err) {
+        setImportProgress(false);
+        showStuAlert(err.message, true);
+    } finally {
+        btn.disabled = false;
+    }
 }
 
 async function executeStudentImport() {
-    if (!stuState.importToken) return;
-    if (!confirm('Execute validated student import now?')) return;
+    if (!stuState.importToken || !stuState.importHash || !stuState.importDryRun) return;
+    if (stuState.importDryRun.validRows <= 0) {
+        showStuAlert('Zero valid rows to import.', true);
+        return;
+    }
+    if (stuState.importExecutedBatchIds && stuState.importExecutedBatchIds[stuState.importToken]) {
+        showStuAlert('This import batch has already been executed.', true);
+        return;
+    }
+    const allowPartialEl = document.getElementById('imp_allow_partial');
+    const allowPartial = Boolean(stuState.importDryRun.failedRows > 0 && allowPartialEl && allowPartialEl.checked);
+    if (stuState.importDryRun.failedRows > 0 && !allowPartial) {
+        showStuAlert('Please confirm skipping error rows or fix the errors before importing.', true);
+        return;
+    }
+    if (!confirm(`Confirm importing ${stuState.importDryRun.validRows} validated student record(s)?`)) return;
+
     const btn = document.getElementById('imp_exec_btn');
+    const valBtn = document.getElementById('imp_validate_btn');
     btn.disabled = true;
+    if (valBtn) valBtn.disabled = true;
+    setImportProgress(true, `Executing import for ${stuState.importDryRun.validRows} validated student(s)...`, 75, 'Assigning ERP Student IDs, preserving admission numbers, creating guardian links and active enrollments.');
+
     try {
         const d = await apiJson('/api/desktop/erp/students/import/execute', {
-            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ batch_id: stuState.importToken }),
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                batch_id: stuState.importToken,
+                preview_hash: stuState.importHash,
+                idempotency_key: stuState.importIdemKey || `stu-imp-${stuState.importToken}`,
+                allow_partial: allowPartial,
+            }),
         });
-        showStuAlert(`Import executed: ${d.imported_count || d.created_count || 0} students enrolled.`, false);
-        document.getElementById('imp_exec_btn').style.display = 'none';
+        const b = d.batch || d;
+        const importedCount = Number(b.success_rows ?? d.imported_count ?? d.created_count ?? 0);
+        const failCount = Number(b.failed_rows ?? 0);
+        const finalStatus = String(b.status || 'COMPLETED').toUpperCase();
+        stuState.importExecutedBatchIds = stuState.importExecutedBatchIds || {};
+        stuState.importExecutedBatchIds[stuState.importToken] = true;
+
+        setImportProgress(true, `Import ${finalStatus}`, 100, `Successfully imported ${importedCount} student(s).`);
+        document.getElementById('imp-preview-box').innerHTML = `
+            <div style="background:#f0fdf4; border:1px solid #86efac; padding:0.9rem; border-radius:8px; color:#166534;">
+                <strong>Bulk Student Import ${esc(finalStatus)}</strong>
+                <div style="margin-top:0.35rem; font-size:0.86rem;">
+                    Imported Students: <strong>${importedCount}</strong> &nbsp;|&nbsp; Skipped/Failed Rows: <strong>${failCount}</strong> &nbsp;|&nbsp; Batch: <code>${esc(b.id || stuState.importToken)}</code>
+                </div>
+                ${failCount > 0 ? `<div style="margin-top:0.5rem;"><a href="/api/desktop/erp/students/import/${encodeURIComponent(b.id || stuState.importToken)}/errors" class="btn btn-secondary btn-xs">Download Error Report (CSV)</a></div>` : ''}
+            </div>`;
+        showStuAlert(`Import completed: ${importedCount} student(s) created and enrolled.`, false);
+        btn.style.display = 'none';
         loadStudentDirectory();
-    } catch (err) { showStuAlert(err.message, true); }
-    finally { btn.disabled = false; }
+    } catch (err) {
+        setImportProgress(false);
+        showStuAlert(err.message, true);
+        btn.disabled = false;
+    } finally {
+        if (valBtn) valBtn.disabled = false;
+    }
 }
 {% endif %}
 

@@ -518,32 +518,125 @@
     }
 
     /**
-     * Client-side SheetJS preview before backend /import/preview submission.
+     * Parse RFC-4180 UTF-8 CSV supporting BOM, quoted commas, escaped quotes, and multiline values.
+     */
+    function parseCsvRowsRFC4180(csvText) {
+        let text = String(csvText || '');
+        if (text.charCodeAt(0) === 0xFEFF) {
+            text = text.slice(1);
+        }
+        const rows = [];
+        let row = [];
+        let field = '';
+        let inQuotes = false;
+
+        for (let i = 0; i < text.length; i += 1) {
+            const ch = text[i];
+            if (inQuotes) {
+                if (ch === '"') {
+                    if (text[i + 1] === '"') {
+                        field += '"';
+                        i += 1;
+                    } else {
+                        inQuotes = false;
+                    }
+                } else {
+                    field += ch;
+                }
+            } else if (ch === '"') {
+                inQuotes = true;
+            } else if (ch === ',') {
+                row.push(field);
+                field = '';
+            } else if (ch === '\r') {
+                if (text[i + 1] === '\n') i += 1;
+                row.push(field);
+                rows.push(row);
+                row = [];
+                field = '';
+            } else if (ch === '\n') {
+                row.push(field);
+                rows.push(row);
+                row = [];
+                field = '';
+            } else {
+                field += ch;
+            }
+        }
+        if (inQuotes) {
+            throw new Error('Malformed CSV: unclosed quote detected.');
+        }
+        if (field.length > 0 || row.length > 0) {
+            row.push(field);
+            rows.push(row);
+        }
+        return rows;
+    }
+
+    /**
+     * Client-side UTF-8 CSV / SheetJS XLSX preview before backend /import/preview submission.
      */
     async function parseImportSpreadsheetLocal(file, requiredCols, forbiddenCols) {
-        if (!window.XLSX) {
-            return { ok: false, error: 'SheetJS parser not loaded.' };
+        const filename = String((file && file.name) || 'import.csv');
+        const ext = filename.includes('.') ? filename.slice(filename.lastIndexOf('.')).toLowerCase() : '';
+        if (!['.csv', '.xlsx'].includes(ext)) {
+            return { ok: false, filename, error: 'Unsupported file type. Please choose a .csv or .xlsx spreadsheet.' };
         }
         const buf = await file.arrayBuffer();
-        const wb = window.XLSX.read(buf, { type: 'array' });
-        const firstSheet = wb.SheetNames[0];
-        if (!firstSheet) {
-            return { ok: false, error: 'Workbook contains no sheets.' };
+        if (!buf || buf.byteLength === 0) {
+            return { ok: false, filename, error: 'Selected spreadsheet file is empty.' };
         }
-        const rawRows = window.XLSX.utils.sheet_to_json(wb.Sheets[firstSheet], { header: 1, defval: '' });
+
+        let rawRows = [];
+        try {
+            if (ext === '.csv') {
+                const decoded = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(buf));
+                rawRows = parseCsvRowsRFC4180(decoded);
+            } else {
+                if (!window.XLSX) {
+                    return { ok: false, filename, error: 'SheetJS XLSX parser is not loaded.' };
+                }
+                const wb = window.XLSX.read(buf, { type: 'array', cellDates: true, raw: false });
+                const firstSheet = wb.SheetNames[0];
+                if (!firstSheet) {
+                    return { ok: false, filename, error: 'Workbook contains no sheets.' };
+                }
+                rawRows = window.XLSX.utils.sheet_to_json(wb.Sheets[firstSheet], { header: 1, defval: '', raw: false });
+            }
+        } catch (err) {
+            return { ok: false, filename, error: (err && err.message) ? err.message : 'Unable to parse spreadsheet file.' };
+        }
+
         if (!rawRows.length) {
-            return { ok: false, error: 'Selected spreadsheet is empty.' };
+            return { ok: false, filename, error: 'Selected spreadsheet is empty.' };
         }
         const headers = rawRows[0].map((h) => String(h || '').trim().toLowerCase());
+        while (headers.length > 0 && !headers[headers.length - 1]) {
+            headers.pop();
+        }
+        if (!headers.length) {
+            return { ok: false, filename, error: 'Spreadsheet header row is empty.' };
+        }
+
         const forbiddenFound = headers.filter((h) => (forbiddenCols || []).includes(h));
         const missingCols = (requiredCols || []).filter((c) => !headers.includes(c));
-        const dataRows = rawRows.slice(1).filter((r) => r.some((cell) => String(cell || '').trim() !== ''));
+        const dataRows = rawRows.slice(1).filter((r) => Array.isArray(r) && r.some((cell) => String(cell || '').trim() !== ''));
+        if (!dataRows.length) {
+            return { ok: false, filename, headers, totalRows: 0, error: 'Spreadsheet contains zero student data rows.' };
+        }
 
         const seenKeys = new Set();
         const clientIssues = [];
+        const previewObjects = [];
         const admIdx = headers.indexOf('admission_no');
         dataRows.forEach((r, idx) => {
             const rowNum = idx + 2;
+            const obj = { row_number: rowNum };
+            headers.forEach((h, cIdx) => {
+                if (h) obj[h] = String(r[cIdx] == null ? '' : r[cIdx]).trim();
+            });
+            if (idx < 15) previewObjects.push(obj);
+
             (requiredCols || []).forEach((col) => {
                 const cIdx = headers.indexOf(col);
                 if (cIdx >= 0 && !String(r[cIdx] || '').trim()) {
@@ -551,21 +644,32 @@
                 }
             });
             if (admIdx >= 0) {
-                const adm = String(r[admIdx] || '').trim().toUpperCase();
-                if (adm) {
-                    if (seenKeys.has(adm)) {
-                        clientIssues.push({ row: rowNum, field: 'admission_no', message: `Duplicate admission_no '${adm}' in file` });
+                const admRaw = String(r[admIdx] || '').trim();
+                const admKey = admRaw.toUpperCase();
+                if (admKey) {
+                    if (seenKeys.has(admKey)) {
+                        clientIssues.push({ row: rowNum, field: 'admission_no', message: `Duplicate admission_no '${admRaw}' in file` });
                     }
-                    seenKeys.add(adm);
+                    seenKeys.add(admKey);
                 }
             }
         });
 
+        let errorMsg = null;
+        if (forbiddenFound.length) {
+            errorMsg = `Restricted columns cannot be imported: ${forbiddenFound.join(', ')}`;
+        } else if (missingCols.length) {
+            errorMsg = `Missing required template columns: ${missingCols.join(', ')}`;
+        }
+
         return {
             ok: forbiddenFound.length === 0 && missingCols.length === 0,
+            error: errorMsg,
+            filename,
             headers,
             totalRows: dataRows.length,
             previewRows: dataRows.slice(0, 20),
+            previewObjects,
             forbiddenFound,
             missingCols,
             clientIssues,

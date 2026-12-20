@@ -2149,12 +2149,21 @@ def proxy_student_import_preview():
     if "file" not in request.files:
         return _json_proxy_response({"ok": False, "status_code": 400, "error": {"code": "VALIDATION_ERROR", "message": "Import CSV/XLSX file is required."}})
     uploaded = request.files["file"]
+    raw_bytes = uploaded.read()
+    if not raw_bytes:
+        return _json_proxy_response({"ok": False, "status_code": 400, "error": {"code": "EMPTY_FILE", "message": "Uploaded import file is empty."}})
+    form_data: dict[str, str] = {}
+    for key in ("default_academic_year_id", "default_class_id", "class_mapping_json", "session_mapping_json"):
+        val = (request.form.get(key) or "").strip()
+        if val:
+            form_data[key] = val
     return _json_proxy_response(
         erp_client.request(
             "POST",
             "/api/erp/students/import/preview",
             scope="school",
-            files={"file": (uploaded.filename or "students_import.xlsx", uploaded.read(), uploaded.mimetype or "application/octet-stream")},
+            data=form_data or None,
+            files={"file": (uploaded.filename or "students_import.xlsx", raw_bytes, uploaded.mimetype or "application/octet-stream")},
             bulk=True,
         )
     )

@@ -19,6 +19,7 @@ from app.auth.decorators import (
     require_permissions,
 )
 from app.auth.permissions import authorize_permissions, get_permissions_for_role
+from app.utils.exceptions import ValidationError
 from app.utils.responses import success_response
 from app.utils.validators import validate_json_body
 from app.version import API_PREFIX
@@ -510,12 +511,35 @@ def download_import_template():
 @require_permissions("students:import:preview", scope="school")
 @require_entitlement("STUDENTS", domain_scope="ERP")
 def preview_student_import():
+    import json as _json
+
     cfg = current_app.extensions["erp_config"]
     orig_name, raw_bytes = read_multipart_upload("file", max_bytes=cfg.ERP_IMPORT_MAX_BYTES)
+    default_ay = (request.form.get("default_academic_year_id") or "").strip() or None
+    default_cls = (request.form.get("default_class_id") or "").strip() or None
+    class_map = None
+    session_map = None
+    raw_cls_map = (request.form.get("class_mapping_json") or "").strip()
+    if raw_cls_map:
+        try:
+            class_map = _json.loads(raw_cls_map)
+        except Exception as exc:
+            raise ValidationError("class_mapping_json must be valid JSON.") from exc
+    raw_sess_map = (request.form.get("session_mapping_json") or "").strip()
+    if raw_sess_map:
+        try:
+            session_map = _json.loads(raw_sess_map)
+        except Exception as exc:
+            raise ValidationError("session_mapping_json must be valid JSON.") from exc
+
     svc = current_app.extensions["student_import_service"]
     result = svc.preview_import(
         filename=orig_name or "import.csv",
         raw_bytes=raw_bytes,
+        default_academic_year_id=default_ay,
+        default_class_id=default_cls,
+        class_mapping=class_map,
+        session_mapping=session_map,
         **actor_context_kwargs(),
     )
     return success_response(data=result, message="Student import preview generated", status_code=201)

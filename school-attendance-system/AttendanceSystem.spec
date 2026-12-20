@@ -200,7 +200,7 @@ a = Analysis(
     excludes=[
         'tests',
         'pytest',
-        'unittest',
+
         'tkinter',
         'matplotlib',
         'pandas',

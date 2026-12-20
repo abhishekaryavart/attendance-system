@@ -174,6 +174,14 @@ def _neutralize_csv_cell(val: Any) -> str:
 def _normalize_cell_str(val: Any, *, field_name: str) -> str:
     if val is None:
         return ""
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, int):
+        return str(val)
+    if isinstance(val, float):
+        if val.is_integer():
+            return str(int(val))
+        return str(val).strip()
     if isinstance(val, str):
         cleaned = val.strip()
         if cleaned.startswith("="):
@@ -193,6 +201,17 @@ def _normalize_cell_str(val: Any, *, field_name: str) -> str:
     if len(s) > MAX_CELL_LENGTH:
         raise ValidationError(f"Value in '{field_name}' exceeds max length {MAX_CELL_LENGTH}.")
     return s
+
+
+def _norm_lookup_key(raw: str | None) -> str:
+    return "".join(ch for ch in str(raw or "").strip().upper() if ch.isalnum())
+
+
+def _trim_trailing_empty_headers(raw_headers: list[str]) -> list[str]:
+    out = list(raw_headers)
+    while out and not out[-1]:
+        out.pop()
+    return out
 
 
 def serialize_batch(row: ImportBatchRow) -> dict[str, Any]:
@@ -250,10 +269,17 @@ class StudentImportService:
     def build_template(self, fmt: str = "csv") -> tuple[bytes, str, str]:
         clean = (fmt or "csv").strip().lower()
         if clean == "xlsx":
-            wb = openpyxl.Workbook(write_only=True)
-            ws = wb.create_sheet("students_import")
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "students_import"
             ws.append(list(TEMPLATE_COLUMNS))
             ws.append(TEMPLATE_SAMPLE_ROW)
+            # Mark text-sensitive identifier/date columns with explicit '@' text format to preserve leading zeros
+            text_cols = {"admission_no", "academic_year_code", "class_code", "roll_no", "date_of_birth", "guardian_phone", "mobile", "guardian_alternate_mobile", "current_pincode", "permanent_pincode", "tc_date"}
+            for idx, col_name in enumerate(TEMPLATE_COLUMNS, start=1):
+                if col_name in text_cols:
+                    cell = ws.cell(row=2, column=idx)
+                    cell.number_format = "@"
             buf = io.BytesIO()
             wb.save(buf)
             wb.close()
@@ -267,7 +293,7 @@ class StudentImportService:
             writer = csv.writer(buf)
             writer.writerow(TEMPLATE_COLUMNS)
             writer.writerow(TEMPLATE_SAMPLE_ROW)
-            return buf.getvalue().encode("utf-8"), "text/csv; charset=utf-8", "student_import_template.csv"
+            return buf.getvalue().encode("utf-8-sig"), "text/csv; charset=utf-8", "student_import_template.csv"
         raise ValidationError("Template format must be 'csv' or 'xlsx'.")
 
     def _parse_upload_rows(self, filename: str, raw_bytes: bytes) -> list[tuple[int, dict[str, str]]]:
@@ -288,11 +314,13 @@ class StudentImportService:
                 text = raw_bytes.decode("utf-8-sig")
             except UnicodeDecodeError as exc:
                 raise ValidationError("CSV file must be valid UTF-8 text.", error_code="INVALID_CSV") from exc
-            reader = csv.reader(io.StringIO(text))
+            reader = csv.reader(io.StringIO(text, newline=""))
             all_rows = list(reader)
             if not all_rows:
                 raise ValidationError("CSV import file contains no header row.")
-            headers = [_normalize_cell_str(h, field_name="header").lower() for h in all_rows[0]]
+            headers = _trim_trailing_empty_headers([_normalize_cell_str(h, field_name="header").lower() for h in all_rows[0]])
+            if not headers:
+                raise ValidationError("CSV import file contains no valid header columns.")
             if len(headers) > MAX_IMPORT_COLUMNS:
                 raise ValidationError("CSV exceeds maximum supported column count.")
             forbidden = sorted(h for h in headers if h in FORBIDDEN_RESTRICTED_IMPORT_COLUMNS)
@@ -320,7 +348,7 @@ class StudentImportService:
                 }
                 parsed.append((idx, row_dict))
             if not parsed:
-                raise ValidationError("Import file contains zero data rows.")
+                raise ValidationError("Import file contains zero data rows.", error_code="EMPTY_IMPORT_ROWS")
             return parsed
 
         if ext == ".xlsx":
@@ -350,7 +378,9 @@ class StudentImportService:
                     header_raw = next(rows_iter)
                 except StopIteration as exc:
                     raise ValidationError("XLSX sheet has no header row.") from exc
-                headers = [_normalize_cell_str(h, field_name="header").lower() for h in header_raw]
+                headers = _trim_trailing_empty_headers([_normalize_cell_str(h, field_name="header").lower() for h in header_raw])
+                if not headers:
+                    raise ValidationError("XLSX sheet contains no valid header columns.")
                 if len(headers) > MAX_IMPORT_COLUMNS:
                     raise ValidationError("XLSX exceeds maximum supported column count.")
                 forbidden = sorted(h for h in headers if h in FORBIDDEN_RESTRICTED_IMPORT_COLUMNS)
@@ -376,7 +406,7 @@ class StudentImportService:
                     }
                     parsed_x.append((idx, row_dict))
                 if not parsed_x:
-                    raise ValidationError("XLSX sheet contains zero data rows.")
+                    raise ValidationError("XLSX sheet contains zero data rows.", error_code="EMPTY_IMPORT_ROWS")
                 return parsed_x
             except ValidationError:
                 raise
@@ -394,18 +424,26 @@ class StudentImportService:
         data: dict[str, str],
         *,
         sessions_by_code: dict[str, Any],
+        sessions_by_norm: dict[str, Any],
         classes_by_code: dict[str, Any],
+        classes_by_norm: dict[str, Any],
         sections_by_key: dict[tuple[str, str], Any],
+        default_session: Any = None,
+        default_class: Any = None,
+        class_mapping: dict[str, Any] | None = None,
+        session_mapping: dict[str, Any] | None = None,
         existing_adm_nos: set[str],
         seen_adm_in_file: set[str],
         existing_rolls: set[tuple[str, str, str, str]],
         seen_rolls_in_file: set[tuple[str, str, str, str]],
-    ) -> tuple[dict[str, Any] | None, str | None]:
+    ) -> tuple[dict[str, Any] | None, str | None, str | None]:
         adm_raw = (data.get("admission_no") or "").strip()
         full_name = " ".join((data.get("full_name") or "").split())
-        year_code = (data.get("academic_year_code") or "").strip().upper()
-        cls_code = (data.get("class_code") or "").strip().upper()
-        sec_name = (data.get("section_name") or "").strip()
+        year_raw = (data.get("academic_year_code") or "").strip()
+        year_code = year_raw.upper()
+        cls_raw = (data.get("class_code") or "").strip()
+        cls_code = cls_raw.upper()
+        sec_name = (data.get("section_name") or data.get("section_code") or "").strip()
         roll_no = (data.get("roll_no") or "").strip() or None
         dob_raw = (data.get("date_of_birth") or "").strip() or None
         gender = (data.get("gender") or "").strip().upper() or None
@@ -414,36 +452,54 @@ class StudentImportService:
         g_rel = ((data.get("guardian_relationship") or "GUARDIAN").strip().upper())
 
         if not adm_raw:
-            return None, "Missing admission_no."
+            return None, "Missing admission_no.", "VALIDATION"
         adm_norm = " ".join(adm_raw.split())
         if adm_norm.upper() in existing_adm_nos:
-            return None, f"Duplicate admission_no '{adm_norm}' already exists in school."
+            return None, f"Duplicate admission_no '{adm_norm}' already exists in school.", "DUPLICATE"
         if adm_norm.upper() in seen_adm_in_file:
-            return None, f"Duplicate admission_no '{adm_norm}' repeated in import file."
+            return None, f"Duplicate admission_no '{adm_norm}' repeated in import file.", "DUPLICATE"
         if not full_name:
-            return None, "Missing full_name."
-        if not year_code or year_code not in sessions_by_code:
-            return None, f"Unknown academic_year_code '{year_code}'."
-        ay = sessions_by_code[year_code]
+            return None, "Missing full_name.", "VALIDATION"
+
+        ay = None
+        if session_mapping and year_code and year_code in session_mapping:
+            ay = session_mapping[year_code]
+        elif year_code and year_code in sessions_by_code:
+            ay = sessions_by_code[year_code]
+        elif year_code and _norm_lookup_key(year_raw) in sessions_by_norm:
+            ay = sessions_by_norm[_norm_lookup_key(year_raw)]
+        elif not year_code and default_session is not None:
+            ay = default_session
+        if ay is None:
+            return None, f"Unknown academic_year_code '{year_code}'.", "VALIDATION"
         if ay.status == "CLOSED":
-            return None, f"Academic year '{year_code}' is CLOSED."
-        if not cls_code or cls_code not in classes_by_code:
-            return None, f"Unknown class_code '{cls_code}'."
-        cls = classes_by_code[cls_code]
+            return None, f"Academic year '{ay.year_code}' is CLOSED.", "VALIDATION"
+
+        cls = None
+        if class_mapping and cls_code and cls_code in class_mapping:
+            cls = class_mapping[cls_code]
+        elif cls_code and cls_code in classes_by_code:
+            cls = classes_by_code[cls_code]
+        elif cls_code and _norm_lookup_key(cls_raw) in classes_by_norm:
+            cls = classes_by_norm[_norm_lookup_key(cls_raw)]
+        elif not cls_code and default_class is not None:
+            cls = default_class
+        if cls is None:
+            return None, f"Unknown class_code '{cls_code}'.", "VALIDATION"
         if not cls.is_active:
-            return None, f"Class '{cls_code}' is inactive."
+            return None, f"Class '{cls.class_code}' is inactive.", "VALIDATION"
 
         sec_id = None
         if sec_name:
             sec = sections_by_key.get((cls.id, sec_name.upper()))
             if sec is None or not sec.is_active:
-                return None, f"Active section '{sec_name}' not found under class '{cls_code}'."
+                return None, f"Active section '{sec_name}' not found under class '{cls.class_code}'.", "VALIDATION"
             sec_id = sec.id
 
         if roll_no is not None:
             rkey = (ay.id, cls.id, sec_id or "NONE", roll_no.strip().lower())
             if rkey in existing_rolls or rkey in seen_rolls_in_file:
-                return None, f"Duplicate roll_no '{roll_no}' for {cls_code}/{sec_name or '-'} in {year_code}."
+                return None, f"Duplicate roll_no '{roll_no}' for {cls.class_code}/{sec_name or '-'} in {ay.year_code}.", "DUPLICATE"
             seen_rolls_in_file.add(rkey)
 
         dob_val = None
@@ -451,13 +507,13 @@ class StudentImportService:
             try:
                 dob_val = parse_iso_date(dob_raw, "date_of_birth").isoformat()
             except ValidationError:
-                return None, f"Invalid date_of_birth '{dob_raw}' (expected YYYY-MM-DD)."
+                return None, f"Invalid date_of_birth '{dob_raw}' (expected YYYY-MM-DD).", "VALIDATION"
         if gender is not None and gender not in ("MALE", "FEMALE", "OTHER"):
-            return None, f"Invalid gender '{gender}'."
+            return None, f"Invalid gender '{gender}'.", "VALIDATION"
         if not g_name or not g_phone:
-            return None, "guardian_name and guardian_phone are required."
+            return None, "guardian_name and guardian_phone are required.", "VALIDATION"
         if g_rel not in ("FATHER", "MOTHER", "GUARDIAN", "OTHER"):
-            return None, f"Invalid guardian_relationship '{g_rel}'."
+            return None, f"Invalid guardian_relationship '{g_rel}'.", "VALIDATION"
 
         try:
             blood_group = normalize_blood_group(data.get("blood_group"))
@@ -490,7 +546,7 @@ class StudentImportService:
                 addr_payload["same_as_current_address"] = data.get("same_as_current_address")
             cur_addr, perm_addr, same_flag, flat_addr = resolve_addresses_payload(addr_payload)
         except ValidationError as exc:
-            return None, exc.message
+            return None, exc.message, "VALIDATION"
 
         seen_adm_in_file.add(adm_norm.upper())
         return {
@@ -498,9 +554,9 @@ class StudentImportService:
             "admission_no": adm_norm,
             "full_name": full_name,
             "academic_year_id": ay.id,
-            "academic_year_code": year_code,
+            "academic_year_code": ay.year_code,
             "class_id": cls.id,
-            "class_code": cls_code,
+            "class_code": cls.class_code,
             "section_id": sec_id,
             "section_name": sec_name or None,
             "roll_no": roll_no,
@@ -533,7 +589,7 @@ class StudentImportService:
             "admission_type": admission_type,
             "transport_required": transport_req,
             "hostel_required": hostel_req,
-        }, None
+        }, None, None
 
     def preview_import(
         self,
@@ -541,6 +597,10 @@ class StudentImportService:
         school_id: str,
         filename: str,
         raw_bytes: bytes,
+        default_academic_year_id: str | None = None,
+        default_class_id: str | None = None,
+        class_mapping: dict[str, str] | None = None,
+        session_mapping: dict[str, str] | None = None,
         actor_id: str,
         actor_role: str,
         actor_code: str | None = None,
@@ -550,13 +610,60 @@ class StudentImportService:
         """Parse and validate import without creating any student/guardian/enrollment rows."""
         norm_school = parse_uuid(school_id, "school_id")
         norm_actor = parse_uuid(actor_id, "actor_id")
+        norm_def_ay = parse_uuid(default_academic_year_id, "default_academic_year_id") if default_academic_year_id else None
+        norm_def_cls = parse_uuid(default_class_id, "default_class_id") if default_class_id else None
         parsed_rows = self._parse_upload_rows(filename, raw_bytes)
         file_sha = hashlib.sha256(raw_bytes).hexdigest()
 
         with self._db.transaction() as conn:
             with conn.cursor() as cur:
-                sessions = {s.year_code.upper(): s for s in self._session_repo.list_by_school(cur, norm_school, limit=100, offset=0)}
-                classes = {c.class_code.upper(): c for c in self._class_repo.list_all_for_school(cur, norm_school)}
+                all_sessions = self._session_repo.list_by_school(cur, norm_school, limit=100, offset=0)
+                sessions = {s.year_code.upper(): s for s in all_sessions}
+                sessions_by_id = {s.id: s for s in all_sessions}
+                # Unambiguous normalized session-name lookup
+                sess_name_hits: dict[str, list[Any]] = {}
+                for s in all_sessions:
+                    sess_name_hits.setdefault(_norm_lookup_key(getattr(s, "name", "") or s.year_code), []).append(s)
+                sessions_by_norm = {k: v[0] for k, v in sess_name_hits.items() if k and len(v) == 1}
+
+                all_classes = self._class_repo.list_all_for_school(cur, norm_school)
+                classes = {c.class_code.upper(): c for c in all_classes}
+                classes_by_id = {c.id: c for c in all_classes}
+                cls_name_hits: dict[str, list[Any]] = {}
+                for c in all_classes:
+                    cls_name_hits.setdefault(_norm_lookup_key(c.name), []).append(c)
+                classes_by_norm = {k: v[0] for k, v in cls_name_hits.items() if k and len(v) == 1}
+
+                default_session = None
+                if norm_def_ay:
+                    default_session = sessions_by_id.get(norm_def_ay)
+                    if default_session is None:
+                        raise ValidationError("Selected default academic session not found for this school.")
+                    if default_session.status == "CLOSED":
+                        raise ValidationError("Selected default academic session is CLOSED.")
+
+                default_class = None
+                if norm_def_cls:
+                    default_class = classes_by_id.get(norm_def_cls)
+                    if default_class is None or not default_class.is_active:
+                        raise ValidationError("Selected default class is inactive or not found for this school.")
+
+                resolved_cls_map: dict[str, Any] = {}
+                if isinstance(class_mapping, dict):
+                    for src_code, target_cid in class_mapping.items():
+                        src_u = str(src_code or "").strip().upper()
+                        tgt_obj = classes_by_id.get(str(target_cid or "").strip())
+                        if src_u and tgt_obj and tgt_obj.is_active:
+                            resolved_cls_map[src_u] = tgt_obj
+
+                resolved_sess_map: dict[str, Any] = {}
+                if isinstance(session_mapping, dict):
+                    for src_code, target_sid in session_mapping.items():
+                        src_u = str(src_code or "").strip().upper()
+                        tgt_obj = sessions_by_id.get(str(target_sid or "").strip())
+                        if src_u and tgt_obj and tgt_obj.status != "CLOSED":
+                            resolved_sess_map[src_u] = tgt_obj
+
                 secs = self._section_repo.list_by_school(cur, norm_school, limit=500, offset=0)
                 sections_by_key = {(s.class_id, s.name.upper()): s for s in secs}
 
@@ -581,28 +688,52 @@ class StudentImportService:
                 db_rows_payload: list[tuple[int, dict[str, Any], str, str | None]] = []
                 errors: list[dict[str, Any]] = []
                 valid_count = 0
+                invalid_count = 0
+                duplicate_count = 0
 
                 for r_num, r_data in parsed_rows:
-                    cleaned, err = self._validate_single_row(
+                    cleaned, err, err_kind = self._validate_single_row(
                         r_num,
                         r_data,
                         sessions_by_code=sessions,
+                        sessions_by_norm=sessions_by_norm,
                         classes_by_code=classes,
+                        classes_by_norm=classes_by_norm,
                         sections_by_key=sections_by_key,
+                        default_session=default_session,
+                        default_class=default_class,
+                        class_mapping=resolved_cls_map,
+                        session_mapping=resolved_sess_map,
                         existing_adm_nos=existing_adm_nos,
                         seen_adm_in_file=seen_adm,
                         existing_rolls=existing_rolls,
                         seen_rolls_in_file=seen_rolls,
                     )
                     if err:
-                        errors.append({"row_number": r_num, "error": err})
+                        kind = err_kind or "VALIDATION"
+                        if kind == "DUPLICATE":
+                            duplicate_count += 1
+                        else:
+                            invalid_count += 1
+                        errors.append(
+                            {
+                                "row_number": r_num,
+                                "error": err,
+                                "error_type": kind,
+                                "admission_no": (r_data.get("admission_no") or "").strip(),
+                                "full_name": (r_data.get("full_name") or "").strip(),
+                            }
+                        )
                         db_rows_payload.append((r_num, r_data, "FAILED", err))
                     else:
                         valid_count += 1
                         db_rows_payload.append((r_num, cleaned, "PENDING", None))
 
                 expires_at = datetime.now(timezone.utc) + timedelta(seconds=self._preview_ttl_seconds)
-                preview_hash = hashlib.sha256(f"{norm_school}:{file_sha}:{len(parsed_rows)}:{valid_count}".encode("utf-8")).hexdigest()
+                map_sig = f"{norm_def_ay or ''}:{norm_def_cls or ''}:{sorted(resolved_cls_map.keys())}"
+                preview_hash = hashlib.sha256(
+                    f"{norm_school}:{file_sha}:{len(parsed_rows)}:{valid_count}:{map_sig}".encode("utf-8")
+                ).hexdigest()
                 batch = self._repo.create_batch(
                     cur,
                     school_id=norm_school,
@@ -628,17 +759,36 @@ class StudentImportService:
                     entity_type="IMPORT_BATCH",
                     entity_id=batch.id,
                     entity_code=batch.filename,
-                    details={"total_rows": batch.total_rows, "valid_rows": valid_count, "failed_rows": len(errors)},
+                    details={
+                        "total_rows": batch.total_rows,
+                        "valid_rows": valid_count,
+                        "invalid_rows": invalid_count,
+                        "duplicate_rows": duplicate_count,
+                        "failed_rows": len(errors),
+                    },
                     ip_address=ip_address,
                     request_id=request_id,
                 )
         return {
             "batch": serialize_batch(batch),
+            "total_rows": batch.total_rows,
             "valid_rows": valid_count,
+            "invalid_rows": invalid_count,
+            "duplicate_rows": duplicate_count,
             "failed_rows": len(errors),
-            "row_errors": errors,
+            "preview_hash": preview_hash,
+            "row_errors": errors[:500],
             "guardian_linking_preview": [
-                {"row_number": p["row_number"], "student": p["full_name"], "guardian": p["guardian_name"], "phone": p["guardian_phone"]}
+                {
+                    "row_number": p["row_number"],
+                    "admission_no": p["admission_no"],
+                    "student": p["full_name"],
+                    "class_code": p["class_code"],
+                    "section_name": p.get("section_name"),
+                    "academic_year_code": p["academic_year_code"],
+                    "guardian": p["guardian_name"],
+                    "phone": p["guardian_phone"],
+                }
                 for _, p, st, _ in db_rows_payload
                 if st == "PENDING"
             ][:100],
@@ -691,6 +841,16 @@ class StudentImportService:
                     raise ConflictError("Import preview has expired; upload and preview again.", error_code="EXPIRED_IMPORT_PREVIEW")
 
                 items = self._repo.list_batch_rows(cur, norm_school, norm_bid)
+                if not items:
+                    raise ConflictError(
+                        "Import batch contains zero rows and cannot be executed.",
+                        error_code="EMPTY_IMPORT_BATCH",
+                    )
+                if not any(it.status == "PENDING" for it in items):
+                    raise ConflictError(
+                        "Import batch contains zero valid rows to import.",
+                        error_code="NO_VALID_IMPORT_ROWS",
+                    )
                 if not allow_partial and any(it.status == "FAILED" for it in items):
                     raise ConflictError(
                         "Import contains validation errors and partial import was not confirmed.",
