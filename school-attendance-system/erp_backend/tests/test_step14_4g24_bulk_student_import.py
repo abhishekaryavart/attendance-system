@@ -18,7 +18,7 @@ from app.api.students import students_bp
 from app.auth.token_service import ERPTokenService
 from app.middleware import register_error_handlers
 from app.repositories.student_import_repository import ImportBatchRow, ImportItemRow, StudentImportRepository
-from app.services.student_import_service import TEMPLATE_COLUMNS, StudentImportService
+from app.services.student_import_service import TEMPLATE_COLUMNS, StudentImportService, canonicalize_class_label
 from app.utils.exceptions import ConflictError, ValidationError
 
 
@@ -517,3 +517,97 @@ def test_class_name_and_default_session_mapping_plus_empty_batch_rejection():
     assert r_prev.status_code == 201
     p_data = r_prev.get_json()["data"]
     assert p_data["valid_rows"] == 3 and p_data["duplicate_rows"] == 1
+
+
+def test_smart_class_equivalence_nursery_lkg_ukg_roman_words_and_custom_mapping():
+    for variant in ("TWO", "2", "02", "2ND", "II", "Class 2", "CLS2", "CLS-2", "Std II", "Grade Two"):
+        assert canonicalize_class_label(variant) == "GRADE_2"
+    assert canonicalize_class_label("Nursery") == "PRE_NURSERY"
+    assert canonicalize_class_label("NUR") == "PRE_NURSERY"
+    assert canonicalize_class_label("LKG") == "PRE_LKG"
+    assert canonicalize_class_label("Lower KG") == "PRE_LKG"
+    assert canonicalize_class_label("UKG") == "PRE_UKG"
+    assert canonicalize_class_label("KG-2") == "PRE_UKG"
+    assert canonicalize_class_label("Montessori Alpha") == "CUSTOM_MONTESSORIALPHA"
+
+    # Build school having Class 2 (CLS-2) initially, missing Nursery / LKG / UKG / Montessori Alpha
+    school_id = str(uuid.uuid4())
+    actor_id = str(uuid.uuid4())
+    ay_id = str(uuid.uuid4())
+    cls2_id = str(uuid.uuid4())
+    store = _FakeImportStore(school_id=school_id, ay_id=ay_id, cls_id=cls2_id, sec_id="none")
+    ay_obj = SimpleNamespace(id=ay_id, year_code="2026-27", name="2026-27", status="ACTIVE")
+    cls_list = [SimpleNamespace(id=cls2_id, class_code="CLS-2", name="Class 2", is_active=True)]
+
+    def next_id(_cur, _sid, entity_type: str, **_kw):
+        store.seq += 1
+        return SimpleNamespace(business_id=f"ES5-1002-S-{store.seq:04d}")
+
+    svc = StudentImportService(
+        _FakeDB(store),
+        SimpleNamespace(next_id=next_id),
+        repo=_FakeBatchRepo(store),
+        student_repo=_FakeStudentRepo(store),
+        guardian_repo=_FakeGuardianRepo(store),
+        enrollment_repo=_FakeEnrollmentRepo(store),
+        session_repo=SimpleNamespace(list_by_school=lambda _c, _s, **_k: [ay_obj], get_by_id=lambda _c, _s, yid: ay_obj if yid == ay_id else None),
+        class_repo=SimpleNamespace(list_all_for_school=lambda _c, _s: list(cls_list)),
+        section_repo=SimpleNamespace(list_by_school=lambda _c, _s, **_k: [], get_by_id=lambda *a, **k: None),
+        audit_repo=SimpleNamespace(insert_erp_audit=lambda *a, **kw: None),
+    )
+
+    labels = ["TWO", "2", "II", "Class 2", "CLS2", "Nursery", "LKG", "UKG", "Montessori Alpha"]
+    rows = []
+    idx_map = {col: idx for idx, col in enumerate(TEMPLATE_COLUMNS)}
+    for i, lbl in enumerate(labels, start=1):
+        r = [""] * len(TEMPLATE_COLUMNS)
+        r[idx_map["admission_no"]] = f"00{i:03d}"
+        r[idx_map["full_name"]] = f"Smart Map Kid {i}"
+        r[idx_map["academic_year_code"]] = "2026-27"
+        r[idx_map["class_code"]] = lbl
+        r[idx_map["guardian_name"]] = f"Guardian {i}"
+        r[idx_map["guardian_phone"]] = f"98222000{i:02d}"
+        rows.append(r)
+    raw = _make_csv_bytes(rows, bom=True)
+
+    # First preview matches all 5 Class 2 variants cleanly, flags 4 missing classes
+    p1 = svc.preview_import(school_id=school_id, filename="mixed_classes.csv", raw_bytes=raw, actor_id=actor_id, actor_role="TEACHER_ADMIN")
+    assert p1["valid_rows"] == 5
+    assert p1["invalid_rows"] == 4
+    by_src = {a["source_class"]: a for a in p1["class_mapping_analysis"]}
+    for variant in ("TWO", "2", "II", "Class 2", "CLS2"):
+        assert by_src[variant]["status"] == "MATCHED"
+        assert by_src[variant]["target_class_id"] == cls2_id
+    for missing_lbl in ("Nursery", "LKG", "UKG", "Montessori Alpha"):
+        assert by_src[missing_lbl]["status"] == "MISSING"
+
+    # Now create the 4 missing classes & revalidate via explicit class_mapping -> every student keeps distinct class!
+    nur_id, lkg_id, ukg_id, mont_id = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    cls_list.extend([
+        SimpleNamespace(id=nur_id, class_code="NUR", name="Nursery", is_active=True),
+        SimpleNamespace(id=lkg_id, class_code="LKG", name="LKG", is_active=True),
+        SimpleNamespace(id=ukg_id, class_code="UKG", name="UKG", is_active=True),
+        SimpleNamespace(id=mont_id, class_code="MONT-A", name="Montessori Alpha", is_active=True),
+    ])
+    p2 = svc.preview_import(
+        school_id=school_id,
+        filename="mixed_classes.csv",
+        raw_bytes=raw,
+        class_mapping={"Montessori Alpha": mont_id},
+        actor_id=actor_id,
+        actor_role="TEACHER_ADMIN",
+    )
+    assert p2["valid_rows"] == 9
+    assert p2["failed_rows"] == 0
+    exe = svc.execute_import(
+        school_id=school_id,
+        batch_id=p2["batch"]["id"],
+        preview_hash=p2["batch"]["preview_hash"],
+        idempotency_key="smart-map-exec-1",
+        actor_id=actor_id,
+        actor_role="TEACHER_ADMIN",
+    )
+    assert exe["batch"]["success_rows"] == 9
+    # Verify distinct enrollments were NOT merged into one default class
+    enrolled_cls_ids = {e["class_id"] for e in store.enrollments}
+    assert enrolled_cls_ids == {cls2_id, nur_id, lkg_id, ukg_id, mont_id}

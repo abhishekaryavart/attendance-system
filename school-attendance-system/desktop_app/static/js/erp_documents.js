@@ -628,7 +628,11 @@
         const seenKeys = new Set();
         const clientIssues = [];
         const previewObjects = [];
+        const classCountsMap = Object.create(null);
+        const classOrder = [];
         const admIdx = headers.indexOf('admission_no');
+        const clsIdx = ['class_code', 'class_name', 'class'].map((k) => headers.indexOf(k)).find((i) => i >= 0);
+
         dataRows.forEach((r, idx) => {
             const rowNum = idx + 2;
             const obj = { row_number: rowNum };
@@ -636,6 +640,16 @@
                 if (h) obj[h] = String(r[cIdx] == null ? '' : r[cIdx]).trim();
             });
             if (idx < 15) previewObjects.push(obj);
+
+            if (clsIdx !== undefined && clsIdx >= 0) {
+                const rawCls = String(r[clsIdx] == null ? '' : r[clsIdx]).trim();
+                const normDisplay = rawCls || '';
+                if (!Object.prototype.hasOwnProperty.call(classCountsMap, normDisplay)) {
+                    classCountsMap[normDisplay] = 0;
+                    classOrder.push(normDisplay);
+                }
+                classCountsMap[normDisplay] += 1;
+            }
 
             (requiredCols || []).forEach((col) => {
                 const cIdx = headers.indexOf(col);
@@ -655,6 +669,8 @@
             }
         });
 
+        const classCounts = classOrder.map((src) => ({ sourceClass: src, count: classCountsMap[src] }));
+
         let errorMsg = null;
         if (forbiddenFound.length) {
             errorMsg = `Restricted columns cannot be imported: ${forbiddenFound.join(', ')}`;
@@ -670,10 +686,145 @@
             totalRows: dataRows.length,
             previewRows: dataRows.slice(0, 20),
             previewObjects,
+            classCounts,
             forbiddenFound,
             missingCols,
             clientIssues,
         };
+    }
+
+    const _JS_WORD_TO_GRADE = {
+        ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5,
+        SIX: 6, SEVEN: 7, EIGHT: 8, NINE: 9, TEN: 10,
+        ELEVEN: 11, TWELVE: 12,
+        FIRST: 1, SECOND: 2, THIRD: 3, FOURTH: 4, FIFTH: 5,
+        SIXTH: 6, SEVENTH: 7, EIGHTH: 8, NINTH: 9, TENTH: 10,
+        ELEVENTH: 11, TWELFTH: 12,
+    };
+    const _JS_ROMAN_TO_GRADE = {
+        I: 1, II: 2, III: 3, IV: 4, V: 5,
+        VI: 6, VII: 7, VIII: 8, IX: 9, X: 10,
+        XI: 11, XII: 12,
+    };
+
+    function _normAlnumUpper(raw) {
+        return String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    }
+
+    function canonicalizeClassLabel(rawLabel) {
+        const text = String(rawLabel || '').trim().toUpperCase();
+        if (!text) return '';
+        const compact = text.replace(/[\s._:/-]+/g, '');
+        if (['PLAYGROUP', 'PLAY', 'PG', 'PRENURSERY', 'PRENUR'].includes(compact)) return 'PRE_PLAY';
+        if (['NURSERY', 'NUR', 'NURS'].includes(compact)) return 'PRE_NURSERY';
+        if (['LKG', 'LOWERKG', 'KG1', 'JUNIORKG', 'JRKG'].includes(compact)) return 'PRE_LKG';
+        if (['UKG', 'UPPERKG', 'KG2', 'SENIORKG', 'SRKG'].includes(compact)) return 'PRE_UKG';
+        if (['KG', 'KINDERGARTEN', 'PREP'].includes(compact)) return 'PRE_KG';
+
+        const stripped = text.replace(/^(?:CLASSES|CLASS|CLS|STD|STANDARD|GRADE|GR|LEVEL|YEAR|YR)[\s._:-]*/, '').trim();
+        const strippedCompact = stripped.replace(/[\s._:/-]+/g, '');
+        if (!strippedCompact) return `CUSTOM_${compact}`;
+
+        const numMatch = strippedCompact.match(/^0*(\d{1,2})(?:ST|ND|RD|TH)?$/);
+        if (numMatch) {
+            const g = Number(numMatch[1]);
+            if (g >= 1 && g <= 12) return `GRADE_${g}`;
+        }
+        if (Object.prototype.hasOwnProperty.call(_JS_WORD_TO_GRADE, strippedCompact)) {
+            return `GRADE_${_JS_WORD_TO_GRADE[strippedCompact]}`;
+        }
+        if (Object.prototype.hasOwnProperty.call(_JS_ROMAN_TO_GRADE, strippedCompact)) {
+            return `GRADE_${_JS_ROMAN_TO_GRADE[strippedCompact]}`;
+        }
+        return `CUSTOM_${compact}`;
+    }
+
+    function suggestNewClassSpec(sourceLabel) {
+        const raw = String(sourceLabel || '').trim();
+        const canon = canonicalizeClassLabel(raw);
+        if (canon === 'PRE_PLAY') return { class_code: 'PLAY', name: 'Playgroup', numeric_order: -4 };
+        if (canon === 'PRE_NURSERY') return { class_code: 'NUR', name: 'Nursery', numeric_order: -3 };
+        if (canon === 'PRE_LKG') return { class_code: 'LKG', name: 'LKG', numeric_order: -2 };
+        if (canon === 'PRE_UKG') return { class_code: 'UKG', name: 'UKG', numeric_order: -1 };
+        if (canon === 'PRE_KG') return { class_code: 'KG', name: 'Kindergarten', numeric_order: -1 };
+        if (canon.startsWith('GRADE_')) {
+            const n = Number(canon.slice(6));
+            return { class_code: `CLS-${n}`, name: `Class ${n}`, numeric_order: n };
+        }
+        const safeCode = raw.toUpperCase().replace(/[^A-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'CLASS';
+        return { class_code: safeCode, name: raw.slice(0, 80) || safeCode, numeric_order: 1 };
+    }
+
+    function analyzeImportClassMappings(classCounts, existingClasses, previousUserMap) {
+        const activeClasses = (existingClasses || []).filter((c) => c && c.is_active !== false);
+        const byId = Object.create(null);
+        const byExactCode = Object.create(null);
+        const byNormName = Object.create(null);
+        const byCanon = Object.create(null);
+
+        activeClasses.forEach((c) => {
+            byId[c.id] = c;
+            const cCode = String(c.class_code || '').trim().toUpperCase();
+            if (cCode) byExactCode[cCode] = c;
+            const nName = _normAlnumUpper(c.name);
+            if (nName) {
+                if (!byNormName[nName]) byNormName[nName] = [];
+                byNormName[nName].push(c);
+            }
+            [c.class_code, c.name].forEach((lbl) => {
+                const ck = canonicalizeClassLabel(lbl);
+                if (ck) {
+                    if (!byCanon[ck]) byCanon[ck] = [];
+                    if (!byCanon[ck].some((x) => x.id === c.id)) byCanon[ck].push(c);
+                }
+            });
+        });
+
+        const userMap = previousUserMap || {};
+        return (classCounts || []).map((entry) => {
+            const src = String(entry.sourceClass || '').trim();
+            const srcUpper = src.toUpperCase();
+            const canon = canonicalizeClassLabel(src);
+            const spec = suggestNewClassSpec(src);
+
+            let targetClass = null;
+            let status = 'MISSING';
+            if (!src) {
+                status = 'BLANK';
+            } else if (userMap[srcUpper] && byId[userMap[srcUpper]]) {
+                targetClass = byId[userMap[srcUpper]];
+                status = 'MAPPED';
+            } else if (byExactCode[srcUpper]) {
+                targetClass = byExactCode[srcUpper];
+                status = 'MATCHED';
+            } else {
+                const normHits = byNormName[_normAlnumUpper(src)] || [];
+                const canonHits = byCanon[canon] || [];
+                if (normHits.length === 1) {
+                    targetClass = normHits[0];
+                    status = 'MATCHED';
+                } else if (canonHits.length === 1) {
+                    targetClass = canonHits[0];
+                    status = 'MATCHED';
+                } else if (canonHits.length > 1 || normHits.length > 1) {
+                    status = 'AMBIGUOUS';
+                }
+            }
+
+            return {
+                source_class: src,
+                source_key: srcUpper,
+                student_count: Number(entry.count || 0),
+                canonical_key: canon,
+                status,
+                target_class_id: targetClass ? targetClass.id : '',
+                target_class_code: targetClass ? targetClass.class_code : '',
+                target_class_name: targetClass ? targetClass.name : '',
+                suggested_code: spec.class_code,
+                suggested_name: spec.name,
+                numeric_order: spec.numeric_order,
+            };
+        });
     }
 
     function escHtml(val) {
@@ -2481,5 +2632,8 @@
         fetchAuthenticatedImageDetails,
         compressImageCanvas,
         parseImportSpreadsheetLocal,
+        canonicalizeClassLabel,
+        suggestNewClassSpec,
+        analyzeImportClassMappings,
     };
 })();

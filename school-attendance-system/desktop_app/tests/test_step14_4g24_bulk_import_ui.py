@@ -290,3 +290,128 @@ function makeFakeFile(name, hexStr) {{
     proc = subprocess.run([node_bin, "-"], input=script, capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
     assert "BULK_IMPORT_UI_OK" in proc.stdout
+
+
+def test_smart_class_mapping_equivalence_create_missing_classes_and_revalidation_js():
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("Node.js runtime unavailable")
+
+    stu_html = open(os.path.join(ROOT_DIR, "desktop_app", "templates", "erp_students.html"), encoding="utf-8").read()
+    js_start = stu_html.index("/* ── 6. Bulk Import")
+    js_end = stu_html.index("{% endif %}\n\n/* ── 7. Annual Promotion")
+    import_js = stu_html[js_start:js_end]
+
+    csv_buf = io.StringIO()
+    w = csv.writer(csv_buf)
+    w.writerow(["admission_no", "full_name", "academic_year_code", "class_code", "guardian_name", "guardian_phone"])
+    for idx, cls_val in enumerate(["TWO", "2", "II", "Class 2", "CLS2", "Nursery", "LKG", "UKG", "Montessori Alpha"], start=1):
+        w.writerow([f"00{idx:03d}", f"Kid {idx}", "2026-27", cls_val, f"Parent {idx}", f"98111000{idx:02d}"])
+    mixed_hex = csv_buf.getvalue().encode("utf-8-sig").hex()
+
+    cls2_id = "11111111-1111-1111-1111-111111111112"
+    script = f"""
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const xlsxSrc = fs.readFileSync(path.join({ROOT_DIR!r}, 'desktop_app/static/js/xlsx.full.min.js'), 'utf8');
+const docsSrc = fs.readFileSync(path.join({ROOT_DIR!r}, 'desktop_app/static/js/erp_documents.js'), 'utf8');
+
+const els = {{}};
+const makeEl = (id) => {{
+    if (!els[id]) els[id] = {{ id, value: '', disabled: false, checked: true, style: {{}}, files: [], textContent: '', innerHTML: '' }};
+    return els[id];
+}};
+
+const createdClasses = [];
+const sandbox = {{
+    window: {{}},
+    console,
+    Date, Intl, Math, Number, String, Array, Object, Set, RegExp, JSON, Error, Boolean,
+    Uint8Array, ArrayBuffer, TextEncoder, TextDecoder,
+    FormData: function() {{ this.entries = {{}}; this.append = (k, v) => {{ this.entries[k] = v; }}; }},
+    confirm: () => true,
+    CAPS: {{ classes_manage: true, read_only: false }},
+    stuState: {{
+        importExecutedBatchIds: {{}},
+        sessions: [{{ id: 'ay1', year_code: '2026-27', name: '2026-27', status: 'ACTIVE' }}],
+        classes: [{{ id: {cls2_id!r}, class_code: 'CLS-2', name: 'Class 2', is_active: true }}],
+    }},
+    esc: (v) => String(v == null ? '' : v),
+    showStuAlert: () => {{}},
+    loadStudentDirectory: () => {{}},
+    apiJson: async (url, opts) => {{
+        if (url === '/api/desktop/erp/academics/classes' && opts && opts.method === 'POST') {{
+            const body = JSON.parse(opts.body);
+            const newId = 'new-cls-' + (createdClasses.length + 1);
+            const rec = {{ id: newId, class_code: body.class_code, name: body.name, numeric_order: body.numeric_order, is_active: true }};
+            createdClasses.push(rec);
+            return {{ class: rec }};
+        }}
+        if (url.endsWith('/import/preview')) {{
+            sandbox.lastPreviewForm = opts.body.entries;
+            const cMap = opts.body.entries.class_mapping_json ? JSON.parse(opts.body.entries.class_mapping_json) : {{}};
+            const allMapped = ['TWO', '2', 'II', 'CLASS 2', 'CLS2', 'NURSERY', 'LKG', 'UKG', 'MONTESSORI ALPHA'].every(k => Boolean(cMap[k]));
+            return {{
+                batch: {{ id: {BATCH_ID!r}, total_rows: 9, success_rows: 0, failed_rows: allMapped ? 0 : 4, preview_hash: 'h-map', status: 'PENDING' }},
+                total_rows: 9, valid_rows: allMapped ? 9 : 5, invalid_rows: allMapped ? 0 : 4, duplicate_rows: 0,
+                failed_rows: allMapped ? 0 : 4, preview_hash: 'h-map', row_errors: [],
+            }};
+        }}
+        return {{}};
+    }},
+    document: {{ getElementById: (id) => makeEl(id) }},
+}};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+sandbox.self = sandbox;
+sandbox.window.showConfirmDialog = async () => true;
+vm.createContext(sandbox);
+vm.runInContext(xlsxSrc, sandbox);
+vm.runInContext(docsSrc, sandbox);
+vm.runInContext({import_js!r}, sandbox);
+
+(async () => {{
+    const u8 = Uint8Array.from(Buffer.from({mixed_hex!r}, 'hex'));
+    makeEl('imp_file').files = [{{ name: 'mixed.csv', arrayBuffer: async () => u8.buffer }}];
+    await sandbox.previewSpreadsheetClient(true);
+
+    const mapHtml = makeEl('imp-class-mapping-box').innerHTML;
+    if (!mapHtml.includes('Smart Class Mapping (9 Unique Classes)') || !mapHtml.includes('Matched/Mapped: <strong style="color:#166534;">5</strong> · Missing: <strong style="color:#b45309;">4</strong>')) {{
+        throw new Error('Unexpected mapping counts: ' + mapHtml.slice(0, 300));
+    }}
+    // Ensure TWO/2/II/Class 2/CLS2 are mapped cleanly to CLS-2 without creating duplicates
+    for (const variant of ['TWO', '2', 'II', 'CLASS 2', 'CLS2']) {{
+        if (sandbox.stuState.importClassMapping[variant] !== {cls2_id!r}) {{
+            throw new Error('Failed to equate ' + variant + ' to CLS-2');
+        }}
+    }}
+
+    // Allow admin edit of custom Montessori class code before Create Missing Classes
+    const montIdx = sandbox.stuState.importClassAnalysis.findIndex(r => r.source_class === 'Montessori Alpha');
+    if (montIdx < 0) throw new Error('Montessori Alpha missing from analysis');
+    makeEl('imp_mk_code_' + montIdx).value = 'MONT-A';
+    makeEl('imp_mk_name_' + montIdx).value = 'Montessori Alpha';
+
+    await sandbox.createMissingClassesForImport();
+    if (createdClasses.length !== 4) throw new Error('Expected 4 newly created classes, got ' + createdClasses.length);
+    if (!createdClasses.some(c => c.class_code === 'NUR') || !createdClasses.some(c => c.class_code === 'MONT-A')) {{
+        throw new Error('Missing expected created class codes');
+    }}
+    // Revalidation ran automatically with complete mapping -> 9 valid rows!
+    if (!makeEl('imp-preview-box').innerHTML.includes('VALID ROWS') || !makeEl('imp-preview-box').innerHTML.includes('>9<')) {{
+        throw new Error('Auto-revalidation did not reflect 9 valid rows after creating missing classes');
+    }}
+    if (makeEl('imp_exec_btn').style.display !== 'inline-block') {{
+        throw new Error('Execute button should be enabled after revalidation succeeds');
+    }}
+    console.log('SMART_CLASS_MAPPING_OK');
+}})().catch((e) => {{
+    console.error(e);
+    process.exit(1);
+}});
+"""
+    proc = subprocess.run([node_bin, "-"], input=script, capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    assert "SMART_CLASS_MAPPING_OK" in proc.stdout

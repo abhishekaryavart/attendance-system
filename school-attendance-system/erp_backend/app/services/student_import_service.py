@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import os
+import re
 import zipfile
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -212,6 +213,59 @@ def _trim_trailing_empty_headers(raw_headers: list[str]) -> list[str]:
     while out and not out[-1]:
         out.pop()
     return out
+
+
+_WORD_TO_GRADE: dict[str, int] = {
+    "ONE": 1, "TWO": 2, "THREE": 3, "FOUR": 4, "FIVE": 5,
+    "SIX": 6, "SEVEN": 7, "EIGHT": 8, "NINE": 9, "TEN": 10,
+    "ELEVEN": 11, "TWELVE": 12,
+    "FIRST": 1, "SECOND": 2, "THIRD": 3, "FOURTH": 4, "FIFTH": 5,
+    "SIXTH": 6, "SEVENTH": 7, "EIGHTH": 8, "NINTH": 9, "TENTH": 10,
+    "ELEVENTH": 11, "TWELFTH": 12,
+}
+_ROMAN_TO_GRADE: dict[str, int] = {
+    "I": 1, "II": 2, "III": 3, "IV": 4, "V": 5,
+    "VI": 6, "VII": 7, "VIII": 8, "IX": 9, "X": 10,
+    "XI": 11, "XII": 12,
+}
+_CLASS_PREFIX_RE = re.compile(r"^(?:CLASSES|CLASS|CLS|STD|STANDARD|GRADE|GR|LEVEL|YEAR|YR)[\s._:-]*")
+
+
+def canonicalize_class_label(raw_label: str | None) -> str:
+    """Normalize equivalent class labels (e.g. TWO, 2, II, Class 2, CLS2 -> GRADE_2; Nursery/LKG/UKG)."""
+    text = str(raw_label or "").strip().upper()
+    if not text:
+        return ""
+    compact = re.sub(r"[\s._:/-]+", "", text)
+    if compact in ("PLAYGROUP", "PLAY", "PG", "PRENURSERY", "PRENUR"):
+        return "PRE_PLAY"
+    if compact in ("NURSERY", "NUR", "NURS"):
+        return "PRE_NURSERY"
+    if compact in ("LKG", "LOWERKG", "KG1", "JUNIORKG", "JRKG"):
+        return "PRE_LKG"
+    if compact in ("UKG", "UPPERKG", "KG2", "SENIORKG", "SRKG"):
+        return "PRE_UKG"
+    if compact in ("KG", "KINDERGARTEN", "PREP"):
+        return "PRE_KG"
+
+    stripped = _CLASS_PREFIX_RE.sub("", text).strip()
+    stripped_compact = re.sub(r"[\s._:/-]+", "", stripped)
+    if not stripped_compact:
+        return f"CUSTOM_{compact}"
+
+    # Check numeric digits (e.g. 2, 02, 2ND)
+    m_num = re.fullmatch(r"0*(\d{1,2})(?:ST|ND|RD|TH)?", stripped_compact)
+    if m_num:
+        g = int(m_num.group(1))
+        if 1 <= g <= 12:
+            return f"GRADE_{g}"
+
+    if stripped_compact in _WORD_TO_GRADE:
+        return f"GRADE_{_WORD_TO_GRADE[stripped_compact]}"
+    if stripped_compact in _ROMAN_TO_GRADE:
+        return f"GRADE_{_ROMAN_TO_GRADE[stripped_compact]}"
+
+    return f"CUSTOM_{compact}"
 
 
 def serialize_batch(row: ImportBatchRow) -> dict[str, Any]:
@@ -427,6 +481,7 @@ class StudentImportService:
         sessions_by_norm: dict[str, Any],
         classes_by_code: dict[str, Any],
         classes_by_norm: dict[str, Any],
+        classes_by_canonical: dict[str, Any] | None = None,
         sections_by_key: dict[tuple[str, str], Any],
         default_session: Any = None,
         default_class: Any = None,
@@ -441,7 +496,7 @@ class StudentImportService:
         full_name = " ".join((data.get("full_name") or "").split())
         year_raw = (data.get("academic_year_code") or "").strip()
         year_code = year_raw.upper()
-        cls_raw = (data.get("class_code") or "").strip()
+        cls_raw = (data.get("class_code") or data.get("class_name") or data.get("class") or "").strip()
         cls_code = cls_raw.upper()
         sec_name = (data.get("section_name") or data.get("section_code") or "").strip()
         roll_no = (data.get("roll_no") or "").strip() or None
@@ -482,10 +537,12 @@ class StudentImportService:
             cls = classes_by_code[cls_code]
         elif cls_code and _norm_lookup_key(cls_raw) in classes_by_norm:
             cls = classes_by_norm[_norm_lookup_key(cls_raw)]
+        elif cls_code and classes_by_canonical and canonicalize_class_label(cls_raw) in classes_by_canonical:
+            cls = classes_by_canonical[canonicalize_class_label(cls_raw)]
         elif not cls_code and default_class is not None:
             cls = default_class
         if cls is None:
-            return None, f"Unknown class_code '{cls_code}'.", "VALIDATION"
+            return None, f"Unmapped or unknown class '{cls_raw}'. Map or create this class before importing.", "VALIDATION"
         if not cls.is_active:
             return None, f"Class '{cls.class_code}' is inactive.", "VALIDATION"
 
@@ -630,9 +687,17 @@ class StudentImportService:
                 classes = {c.class_code.upper(): c for c in all_classes}
                 classes_by_id = {c.id: c for c in all_classes}
                 cls_name_hits: dict[str, list[Any]] = {}
+                cls_canon_hits: dict[str, list[Any]] = {}
                 for c in all_classes:
+                    if not c.is_active:
+                        continue
                     cls_name_hits.setdefault(_norm_lookup_key(c.name), []).append(c)
+                    for cand_lbl in (c.class_code, c.name):
+                        ck = canonicalize_class_label(cand_lbl)
+                        if ck and not any(x.id == c.id for x in cls_canon_hits.get(ck, [])):
+                            cls_canon_hits.setdefault(ck, []).append(c)
                 classes_by_norm = {k: v[0] for k, v in cls_name_hits.items() if k and len(v) == 1}
+                classes_by_canonical = {k: v[0] for k, v in cls_canon_hits.items() if k and len(v) == 1}
 
                 default_session = None
                 if norm_def_ay:
@@ -691,7 +756,10 @@ class StudentImportService:
                 invalid_count = 0
                 duplicate_count = 0
 
+                source_class_counts: dict[str, int] = {}
                 for r_num, r_data in parsed_rows:
+                    raw_c = (r_data.get("class_code") or r_data.get("class_name") or r_data.get("class") or "").strip()
+                    source_class_counts[raw_c] = source_class_counts.get(raw_c, 0) + 1
                     cleaned, err, err_kind = self._validate_single_row(
                         r_num,
                         r_data,
@@ -699,6 +767,7 @@ class StudentImportService:
                         sessions_by_norm=sessions_by_norm,
                         classes_by_code=classes,
                         classes_by_norm=classes_by_norm,
+                        classes_by_canonical=classes_by_canonical,
                         sections_by_key=sections_by_key,
                         default_session=default_session,
                         default_class=default_class,
@@ -769,6 +838,44 @@ class StudentImportService:
                     ip_address=ip_address,
                     request_id=request_id,
                 )
+        class_mapping_analysis = []
+        for src_label, cnt in source_class_counts.items():
+            src_u = src_label.upper()
+            canon = canonicalize_class_label(src_label)
+            matched_cls = None
+            status = "MISSING"
+            if src_u and src_u in resolved_cls_map:
+                matched_cls = resolved_cls_map[src_u]
+                status = "MAPPED"
+            elif src_u and src_u in classes:
+                matched_cls = classes[src_u]
+                status = "MATCHED" if matched_cls.is_active else "INACTIVE"
+            elif src_u and _norm_lookup_key(src_label) in classes_by_norm:
+                matched_cls = classes_by_norm[_norm_lookup_key(src_label)]
+                status = "MATCHED"
+            elif src_u and canon in classes_by_canonical:
+                matched_cls = classes_by_canonical[canon]
+                status = "MATCHED"
+            elif src_u and len(cls_canon_hits.get(canon, [])) > 1:
+                status = "AMBIGUOUS"
+            elif not src_u:
+                if default_class is not None:
+                    matched_cls = default_class
+                    status = "MAPPED"
+                else:
+                    status = "BLANK"
+            class_mapping_analysis.append(
+                {
+                    "source_class": src_label,
+                    "student_count": cnt,
+                    "canonical_key": canon,
+                    "status": status,
+                    "target_class_id": matched_cls.id if matched_cls else None,
+                    "target_class_code": matched_cls.class_code if matched_cls else None,
+                    "target_class_name": matched_cls.name if matched_cls else None,
+                }
+            )
+
         return {
             "batch": serialize_batch(batch),
             "total_rows": batch.total_rows,
@@ -777,6 +884,7 @@ class StudentImportService:
             "duplicate_rows": duplicate_count,
             "failed_rows": len(errors),
             "preview_hash": preview_hash,
+            "class_mapping_analysis": class_mapping_analysis,
             "row_errors": errors[:500],
             "guardian_linking_preview": [
                 {

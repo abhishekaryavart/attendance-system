@@ -439,15 +439,11 @@
                 </p>
 
                 <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:0.75rem 0.9rem; margin-bottom:0.85rem;">
-                    <div style="font-size:0.8rem; font-weight:700; color:#1e3a8a; margin-bottom:0.4rem;">Class &amp; Academic Session Mapping (Existing School Records)</div>
+                    <div style="font-size:0.8rem; font-weight:700; color:#1e3a8a; margin-bottom:0.4rem;">Academic Session Fallback &amp; Existing School Reference</div>
                     <div class="form-grid" style="margin-bottom:0.45rem;">
                         <div class="fg">
-                            <label>Default Academic Session <small style="color:#64748b; font-weight:400;">(fallback when row column blank)</small></label>
-                            <select id="imp_default_ay_id" onchange="if(stuState.importFile) previewSpreadsheetClient()"><option value="">-- Require from File (academic_year_code) --</option></select>
-                        </div>
-                        <div class="fg">
-                            <label>Default Class <small style="color:#64748b; font-weight:400;">(fallback when row column blank)</small></label>
-                            <select id="imp_default_cls_id" onchange="if(stuState.importFile) previewSpreadsheetClient()"><option value="">-- Require from File (class_code) --</option></select>
+                            <label>Academic Session Fallback <small style="color:#64748b; font-weight:400;">(used only when row session cell is blank)</small></label>
+                            <select id="imp_default_ay_id" onchange="if(stuState.importFile) previewSpreadsheetClient()"><option value="">-- Use File Column (academic_year_code) --</option></select>
                         </div>
                     </div>
                     <div id="imp-school-ref" style="font-size:0.78rem; color:#475569;">Loading school sessions &amp; classes...</div>
@@ -456,11 +452,12 @@
                 <div style="display:flex; gap:0.65rem; flex-wrap:wrap; align-items:end; margin-bottom:0.9rem;">
                     <a href="/api/desktop/erp/students/import/template?format=csv" class="btn btn-secondary">Download CSV Template (49 Cols)</a>
                     <a href="/api/desktop/erp/students/import/template?format=xlsx" class="btn btn-secondary">Download XLSX Template (49 Cols)</a>
-                    <div class="fg"><label>Choose CSV / XLSX File</label><input type="file" id="imp_file" accept=".csv,.xlsx" onchange="previewSpreadsheetClient()"></div>
+                    <div class="fg"><label>Choose CSV / XLSX File</label><input type="file" id="imp_file" accept=".csv,.xlsx" onchange="previewSpreadsheetClient(true)"></div>
                     <button type="button" class="btn btn-primary" id="imp_validate_btn" onclick="submitImportPreview()" {% if erp_grace_read_only %}disabled{% endif %}>Validate on Server</button>
                     <button type="button" class="btn btn-primary" id="imp_exec_btn" onclick="executeStudentImport()" style="display:none; background:#16a34a;" {% if erp_grace_read_only %}disabled{% endif %}>Confirm &amp; Execute Import</button>
                 </div>
 
+                <div id="imp-class-mapping-box" style="display:none; margin-bottom:0.85rem;"></div>
                 <div id="imp-progress-box" style="display:none; margin-bottom:0.85rem;"></div>
                 <div id="imp-preview-box" style="font-size:0.85rem; color:#334155;"></div>
             </div>
@@ -873,10 +870,6 @@ async function initStudentsPage() {
                 .map(s => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.year_code)}) — ${esc(s.status)}</option>`)
                 .join('');
             impAy.innerHTML = '<option value="">-- Use File Column (academic_year_code) --</option>' + openSessHtml;
-        }
-        const impCls = document.getElementById('imp_default_cls_id');
-        if (impCls) {
-            impCls.innerHTML = '<option value="">-- Use File Column (class_code) --</option>' + clsHtml;
         }
         const impRef = document.getElementById('imp-school-ref');
         if (impRef) {
@@ -2810,7 +2803,211 @@ function setImportProgress(visible, title, percent, detail) {
     `;
 }
 
-async function previewSpreadsheetClient() {
+function renderImportClassMappingTable() {
+    const box = document.getElementById('imp-class-mapping-box');
+    if (!box) return;
+    const rows = stuState.importClassAnalysis || [];
+    if (!rows.length) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+    }
+
+    const activeClasses = (stuState.classes || []).filter(c => c && c.is_active !== false);
+    const canManageClasses = Boolean((typeof CAPS !== 'undefined' ? (CAPS.classes_manage && !CAPS.read_only) : true));
+    let matchedCount = 0;
+    let missingCount = 0;
+    let attentionCount = 0;
+
+    rows.forEach((r) => {
+        if (r.target_class_id) matchedCount += 1;
+        else if (r.status === 'MISSING') missingCount += 1;
+        else attentionCount += 1;
+    });
+
+    const badgeFor = (r) => {
+        if (r.status === 'CREATED') return '<span style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd;">CREATED &amp; MAPPED</span>';
+        if (r.status === 'MATCHED') return '<span style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:#dcfce7;color:#166534;border:1px solid #86efac;">MATCHED</span>';
+        if (r.status === 'MAPPED') return '<span style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;">MAPPED</span>';
+        if (r.status === 'AMBIGUOUS') return '<span style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:#fff7ed;color:#9a3412;border:1px solid #fdba74;">AMBIGUOUS</span>';
+        if (r.status === 'BLANK') return '<span style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:#fef2f2;color:#991b1b;border:1px solid #fca5a5;">BLANK CLASS</span>';
+        return '<span style="padding:2px 8px;border-radius:999px;font-size:0.72rem;font-weight:700;background:#fffbeb;color:#92400e;border:1px solid #fcd34d;">MISSING</span>';
+    };
+
+    const classOptsHtml = (selectedId) => {
+        return '<option value="">-- Select Target ERP Class --</option>' + activeClasses.map(c =>
+            `<option value="${esc(c.id)}" ${String(c.id) === String(selectedId || '') ? 'selected' : ''}>${esc(c.name)} (${esc(c.class_code)})</option>`
+        ).join('');
+    };
+
+    const hasCreatableMissing = rows.some(r => !r.target_class_id && r.status === 'MISSING');
+    box.style.display = 'block';
+    box.innerHTML = `
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:0.85rem 0.95rem;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6rem; margin-bottom:0.55rem;">
+                <div>
+                    <strong style="font-size:0.9rem; color:#1e3a8a;">Smart Class Mapping (${rows.length} Unique Class${rows.length === 1 ? '' : 'es'})</strong>
+                    <span style="font-size:0.78rem; color:#475569; margin-left:0.5rem;">Matched/Mapped: <strong style="color:#166534;">${matchedCount}</strong> · Missing: <strong style="color:#b45309;">${missingCount}</strong>${attentionCount ? ` · Needs Attention: <strong style="color:#991b1b;">${attentionCount}</strong>` : ''}</span>
+                </div>
+                ${hasCreatableMissing && canManageClasses ? `<button type="button" id="imp_create_missing_btn" class="btn btn-primary btn-xs" onclick="createMissingClassesForImport()" style="background:#0f766e;">Create Missing Classes (${missingCount})</button>` : ''}
+            </div>
+            <div style="overflow-x:auto; border:1px solid #e2e8f0; border-radius:6px;">
+                <table style="width:100%; border-collapse:collapse; font-size:0.78rem;">
+                    <thead>
+                        <tr style="background:#f8fafc; text-align:left;">
+                            <th style="padding:0.45rem 0.6rem; border-bottom:1px solid #cbd5e1;">Source Class (in File)</th>
+                            <th style="padding:0.45rem 0.6rem; border-bottom:1px solid #cbd5e1;">Students</th>
+                            <th style="padding:0.45rem 0.6rem; border-bottom:1px solid #cbd5e1;">Status</th>
+                            <th style="padding:0.45rem 0.6rem; border-bottom:1px solid #cbd5e1;">Target ERP Class</th>
+                            <th style="padding:0.45rem 0.6rem; border-bottom:1px solid #cbd5e1;">Create Missing Class (Code / Name)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rows.map((r, idx) => {
+                            const canCreateRow = !r.target_class_id && r.status === 'MISSING';
+                            return `
+                                <tr>
+                                    <td style="padding:0.45rem 0.6rem; border-bottom:1px solid #e2e8f0;"><strong>${esc(r.source_class || '(Blank)')}</strong></td>
+                                    <td style="padding:0.45rem 0.6rem; border-bottom:1px solid #e2e8f0;">${esc(r.student_count)}</td>
+                                    <td style="padding:0.45rem 0.6rem; border-bottom:1px solid #e2e8f0;">${badgeFor(r)}</td>
+                                    <td style="padding:0.45rem 0.6rem; border-bottom:1px solid #e2e8f0;">
+                                        ${r.status === 'BLANK'
+                                            ? '<span style="color:#991b1b;font-size:0.76rem;">Fix blank class cell in file</span>'
+                                            : `<select data-map-idx="${idx}" onchange="onImportClassMappingChange(${idx}, this.value)" style="width:100%; min-width:190px; padding:0.32rem 0.45rem; border:1px solid #cbd5e1; border-radius:4px;">${classOptsHtml(r.target_class_id)}</select>`
+                                        }
+                                    </td>
+                                    <td style="padding:0.45rem 0.6rem; border-bottom:1px solid #e2e8f0;">
+                                        ${canCreateRow && canManageClasses ? `
+                                            <div style="display:flex; gap:0.35rem; align-items:center; flex-wrap:wrap;">
+                                                <input type="checkbox" id="imp_mk_chk_${idx}" checked title="Include in Create Missing Classes">
+                                                <input type="text" id="imp_mk_code_${idx}" value="${esc(r.suggested_code)}" maxlength="30" placeholder="Code" style="width:90px; padding:0.28rem 0.4rem; border:1px solid #cbd5e1; border-radius:4px; text-transform:uppercase;">
+                                                <input type="text" id="imp_mk_name_${idx}" value="${esc(r.suggested_name)}" maxlength="80" placeholder="Class Name" style="width:130px; padding:0.28rem 0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                                            </div>
+                                        ` : '<span style="color:#64748b;">—</span>'}
+                                    </td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </tbody>
+                </table>
+            </div>
+            <div style="font-size:0.75rem; color:#64748b; margin-top:0.4rem;">
+                Each row maps independently to its own ERP class; students are never merged into one default class. Creating missing classes adds only class definitions (no automatic fee structures, sections, or promotion rules).
+            </div>
+        </div>
+    `;
+}
+
+function onImportClassMappingChange(idx, targetClassId) {
+    const rows = stuState.importClassAnalysis || [];
+    const row = rows[idx];
+    if (!row) return;
+    const key = String(row.source_class || '').trim().toUpperCase();
+    stuState.importClassMapping = stuState.importClassMapping || {};
+    if (targetClassId) {
+        const clsObj = (stuState.classes || []).find(c => String(c.id) === String(targetClassId));
+        stuState.importClassMapping[key] = targetClassId;
+        row.target_class_id = targetClassId;
+        row.target_class_code = clsObj ? clsObj.class_code : '';
+        row.target_class_name = clsObj ? clsObj.name : '';
+        row.status = 'MAPPED';
+    } else {
+        delete stuState.importClassMapping[key];
+        row.target_class_id = '';
+        row.status = 'MISSING';
+    }
+    stuState.importToken = null;
+    stuState.importHash = null;
+    stuState.importDryRun = null;
+    updateImportExecuteButtonState();
+    renderImportClassMappingTable();
+}
+
+async function createMissingClassesForImport() {
+    const rows = stuState.importClassAnalysis || [];
+    const toCreate = [];
+    rows.forEach((r, idx) => {
+        if (r.target_class_id || r.status !== 'MISSING') return;
+        const chk = document.getElementById(`imp_mk_chk_${idx}`);
+        if (chk && !chk.checked) return;
+        const codeEl = document.getElementById(`imp_mk_code_${idx}`);
+        const nameEl = document.getElementById(`imp_mk_name_${idx}`);
+        const code = String((codeEl && codeEl.value) || r.suggested_code || '').trim().toUpperCase();
+        const name = String((nameEl && nameEl.value) || r.suggested_name || '').trim();
+        if (code && name) {
+            toCreate.push({ idx, row: r, class_code: code, name, numeric_order: Number(r.numeric_order ?? 1) });
+        }
+    });
+    if (!toCreate.length) {
+        showStuAlert('Select at least one missing class with a valid code and name to create.', true);
+        return;
+    }
+
+    // Deduplicate identical requested new class codes within the mapping batch
+    const seenNewCodes = new Set();
+    for (const item of toCreate) {
+        if (seenNewCodes.has(item.class_code)) {
+            showStuAlert(`Duplicate new Class Code '${item.class_code}' in pending creation list. Please make each code unique.`, true);
+            return;
+        }
+        seenNewCodes.add(item.class_code);
+    }
+
+    const summaryLines = toCreate.map(x => `• ${x.name} (${x.class_code}) — ${x.row.student_count} student(s)`).join('\n');
+    const confirmMsg = `Create ${toCreate.length} missing school class(es)?\n\n${summaryLines}\n\nNote: Only class records will be created. No fee structures, sections, or promotion rules will be created automatically.`;
+    const confirmed = window.showConfirmDialog
+        ? await window.showConfirmDialog({ title: 'Create Missing School Classes', message: confirmMsg, confirmText: `Create ${toCreate.length} Class(es)` })
+        : confirm(confirmMsg);
+    if (!confirmed) return;
+
+    const btn = document.getElementById('imp_create_missing_btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Creating Classes...'; }
+    stuState.importClassMapping = stuState.importClassMapping || {};
+    let createdCount = 0;
+
+    try {
+        for (const item of toCreate) {
+            const existingMatch = (stuState.classes || []).find(c =>
+                c && c.is_active !== false && String(c.class_code || '').trim().toUpperCase() === item.class_code
+            );
+            let targetCls = existingMatch || null;
+            if (!targetCls) {
+                const res = await apiJson('/api/desktop/erp/academics/classes', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        class_code: item.class_code,
+                        name: item.name,
+                        numeric_order: item.numeric_order,
+                    }),
+                });
+                targetCls = res.class || res;
+                if (targetCls && targetCls.id) {
+                    stuState.classes = stuState.classes || [];
+                    stuState.classes.push(targetCls);
+                    createdCount += 1;
+                }
+            }
+            if (targetCls && targetCls.id) {
+                const srcKey = String(item.row.source_class || '').trim().toUpperCase();
+                stuState.importClassMapping[srcKey] = targetCls.id;
+                item.row.target_class_id = targetCls.id;
+                item.row.target_class_code = targetCls.class_code;
+                item.row.target_class_name = targetCls.name;
+                item.row.status = 'CREATED';
+            }
+        }
+        renderImportClassMappingTable();
+        showStuAlert(`Created & mapped ${createdCount} class(es). Revalidating import on server...`, false);
+        await submitImportPreview();
+    } catch (err) {
+        showStuAlert(err.message, true);
+    } finally {
+        if (btn) { btn.disabled = false; }
+    }
+}
+
+async function previewSpreadsheetClient(resetMapping) {
     const fileEl = document.getElementById('imp_file');
     const f = fileEl && fileEl.files[0];
     if (!f) return;
@@ -2820,26 +3017,48 @@ async function previewSpreadsheetClient() {
     stuState.importHash = null;
     stuState.importIdemKey = null;
     stuState.importDryRun = null;
+    if (resetMapping) {
+        stuState.importClassMapping = {};
+        stuState.importClassAnalysis = [];
+    }
     const execBtn = document.getElementById('imp_exec_btn');
     if (execBtn) { execBtn.style.display = 'none'; execBtn.disabled = true; }
     setImportProgress(false);
 
     const box = document.getElementById('imp-preview-box');
     const hasDefAy = Boolean((document.getElementById('imp_default_ay_id') || {}).value);
-    const hasDefCls = Boolean((document.getElementById('imp_default_cls_id') || {}).value);
     const reqCols = ['admission_no', 'full_name', 'guardian_name', 'guardian_phone'];
     if (!hasDefAy) reqCols.push('academic_year_code');
-    if (!hasDefCls) reqCols.push('class_code');
 
     const local = await window.ErpDocs.parseImportSpreadsheetLocal(
         f,
         reqCols,
         ['pen_number', 'apaar_id', 'student_code', 'application_no', 'receipt_no', 'invoice_no']
     );
+    const hasClassCol = Boolean(local && Array.isArray(local.headers) && ['class_code', 'class_name', 'class'].some(c => local.headers.includes(c)));
+    if (local && local.ok && !hasClassCol) {
+        local.ok = false;
+        local.error = 'Missing required class column (class_code, class_name, or class).';
+    }
     stuState.importLocalMeta = local;
     if (!local.ok || !local.totalRows) {
+        stuState.importClassAnalysis = [];
+        renderImportClassMappingTable();
         box.innerHTML = `<div style="color:#991b1b; background:#fef2f2; border:1px solid #fca5a5; padding:0.75rem; border-radius:8px; font-weight:600;">${esc(local.error || 'Selected spreadsheet contains no valid student rows.')}</div>`;
         return;
+    }
+
+    // Smart Class Mapping analysis across all rows in uploaded spreadsheet
+    if (window.ErpDocs && window.ErpDocs.analyzeImportClassMappings) {
+        const analysis = window.ErpDocs.analyzeImportClassMappings(local.classCounts || [], stuState.classes || [], stuState.importClassMapping || {});
+        stuState.importClassAnalysis = analysis;
+        stuState.importClassMapping = stuState.importClassMapping || {};
+        analysis.forEach((a) => {
+            if (a.target_class_id && a.source_key) {
+                stuState.importClassMapping[a.source_key] = a.target_class_id;
+            }
+        });
+        renderImportClassMappingTable();
     }
 
     const previewRows = (local.previewObjects || []).slice(0, 10);
@@ -2866,8 +3085,8 @@ async function previewSpreadsheetClient() {
                             <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.row_number)}</td>
                             <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0; font-family:monospace;">${esc(r.admission_no || '—')}</td>
                             <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;"><strong>${esc(r.full_name || '—')}</strong></td>
-                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.academic_year_code || '(Default)')}</td>
-                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.class_code || '(Default)')}</td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.academic_year_code || '(Fallback)')}</td>
+                            <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.class_code || r.class_name || r.class || '(Blank)')}</td>
                             <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.section_name || r.section_code || '—')}</td>
                             <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.roll_no || '—')}</td>
                             <td style="padding:0.35rem 0.55rem; border-bottom:1px solid #e2e8f0;">${esc(r.guardian_name || '—')}</td>
@@ -2933,9 +3152,11 @@ async function submitImportPreview() {
     const fd = new FormData();
     fd.append('file', stuState.importFile);
     const defAy = (document.getElementById('imp_default_ay_id') || {}).value || '';
-    const defCls = (document.getElementById('imp_default_cls_id') || {}).value || '';
     if (defAy) fd.append('default_academic_year_id', defAy);
-    if (defCls) fd.append('default_class_id', defCls);
+    const clsMap = stuState.importClassMapping || {};
+    if (Object.keys(clsMap).length > 0) {
+        fd.append('class_mapping_json', JSON.stringify(clsMap));
+    }
 
     const btn = document.getElementById('imp_validate_btn');
     btn.disabled = true;
