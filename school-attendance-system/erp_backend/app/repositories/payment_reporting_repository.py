@@ -110,6 +110,436 @@ class PaymentReportingRepository(BaseRepository):
             params.append(to_date)
         return " AND ".join(clauses), params
 
+    # -----------------------------------------------------------------------
+    # 5. Step 14.4G.19 Session-wise & Month-wise Fee Dashboard Aggregation
+    # -----------------------------------------------------------------------
+
+    def get_fee_dashboard_context(
+        self,
+        cur,
+        *,
+        school_id: str,
+        academic_year_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Return school timezone, active/available academic sessions & selected session row."""
+        tz_row = self.fetch_one(
+            cur,
+            "SELECT COALESCE(timezone, 'Asia/Kolkata') FROM school_settings WHERE school_id = %s LIMIT 1;",
+            (school_id,),
+        )
+        tz_name = str(tz_row[0]).strip() if tz_row and tz_row[0] else "Asia/Kolkata"
+
+        sess_rows = self.fetch_all(
+            cur,
+            """
+            SELECT id::text, year_code, name, start_date, end_date, status, is_current
+            FROM academic_years
+            WHERE school_id = %s
+            ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'UPCOMING' THEN 1 ELSE 2 END,
+                     start_date DESC, created_at DESC;
+            """,
+            (school_id,),
+        )
+        sessions = [
+            {
+                "id": r[0],
+                "year_code": r[1],
+                "name": r[2],
+                "start_date": r[3],
+                "end_date": r[4],
+                "status": r[5],
+                "is_current": bool(r[6]),
+            }
+            for r in sess_rows
+        ]
+        selected = None
+        if academic_year_id is not None:
+            selected = next((s for s in sessions if s["id"] == academic_year_id), None)
+            if selected is None:
+                return {"timezone": tz_name, "sessions": sessions, "selected_session": None, "session_not_found": True}
+        elif sessions:
+            selected = next((s for s in sessions if s["is_current"] or s["status"] == "ACTIVE"), sessions[0])
+        return {
+            "timezone": tz_name,
+            "sessions": sessions,
+            "selected_session": selected,
+            "session_not_found": False,
+        }
+
+    def query_fee_dashboard_data(
+        self,
+        cur,
+        *,
+        school_id: str,
+        tz_name: str,
+        academic_year_id: str | None,
+        cashier_actor_id: str | None,
+        tx_from_date: date | None,
+        tx_to_date: date | None,
+        trend_from_date: date | None,
+        trend_to_date: date | None,
+        period_month_code: str | None,
+        include_portfolio: bool,
+    ) -> dict[str, Any]:
+        """Execute bounded scoped SQL aggregations for the Fee Dashboard."""
+        tz_safe = tz_name or "Asia/Kolkata"
+        rec_date_sql = (
+            f"CASE WHEN p.payment_mode = 'CHEQUE' "
+            f"THEN COALESCE(p.cleared_date, (p.cleared_at AT TIME ZONE %s)::date) "
+            f"ELSE (p.paid_at AT TIME ZONE %s)::date END"
+        )
+        bnc_date_sql = f"COALESCE(p.bounced_date, (p.bounced_at AT TIME ZONE %s)::date)"
+
+        # 1. Valid non-void invoices for demand, outstanding classification & monthly demand/settled chart
+        invoice_rows: list[tuple[Any, ...]] = []
+        avail_adv_total = ZERO
+        if include_portfolio:
+            inv_clauses = ["fi.school_id = %s", "fi.status IN ('ISSUED', 'PARTIAL', 'OVERDUE', 'PAID')"]
+            inv_params: list[Any] = [school_id]
+            if academic_year_id is not None:
+                inv_clauses.append("fi.academic_year_id = %s")
+                inv_params.append(academic_year_id)
+            invoice_rows = self.fetch_all(
+                cur,
+                f"""
+                SELECT fi.id::text,
+                       fi.student_id::text,
+                       fi.academic_year_id::text,
+                       ay.start_date,
+                       ay.end_date,
+                       ay.status,
+                       fi.billing_period,
+                       COALESCE(bp.period_type, bp_code.period_type),
+                       COALESCE(bp.start_date, bp_code.start_date),
+                       COALESCE(bp.end_date, bp_code.end_date),
+                       fi.issue_date,
+                       fi.due_date,
+                       fi.subtotal_amount,
+                       fi.discount_amount,
+                       fi.fine_amount,
+                       fi.total_amount,
+                       fi.paid_amount,
+                       fi.adjusted_amount,
+                       fi.status
+                FROM fee_invoices fi
+                JOIN academic_years ay
+                  ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                WHERE {' AND '.join(inv_clauses)};
+                """,
+                tuple(inv_params),
+            )
+
+            adv_clauses = [
+                "sac.school_id = %s",
+                "sac.status = 'AVAILABLE'",
+                "(sac.original_amount - sac.utilized_amount - sac.refunded_amount - sac.reversed_amount) > 0",
+            ]
+            adv_params: list[Any] = [school_id]
+            if academic_year_id is not None:
+                adv_clauses.append("sac.academic_year_id = %s")
+                adv_params.append(academic_year_id)
+            adv_row = self.fetch_one(
+                cur,
+                f"""
+                SELECT COALESCE(SUM(sac.original_amount - sac.utilized_amount - sac.refunded_amount - sac.reversed_amount), 0.00)
+                FROM student_advance_credits sac
+                WHERE {' AND '.join(adv_clauses)};
+                """,
+                tuple(adv_params),
+            )
+            avail_adv_total = to_money(adv_row[0]) if adv_row and adv_row[0] is not None else ZERO
+
+        # 2. Payment collection slices (covers trend window; filtered in-service to tx_from..tx_to as well!)
+        pay_clauses = ["p.school_id = %s", _CONFIRMED_PAYMENT_FILTER_SQL]
+        pay_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            pay_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            pay_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            pay_clauses.append(f"{rec_date_sql} >= %s")
+            pay_params.extend([tz_safe, tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            pay_clauses.append(f"{rec_date_sql} <= %s")
+            pay_params.extend([tz_safe, tz_safe, trend_to_date])
+
+        slice_ay_clauses = ["1=1"]
+        slice_ay_params: list[Any] = []
+        if academic_year_id is not None:
+            slice_ay_clauses.append("sl.ay_id = %s")
+            slice_ay_params.append(academic_year_id)
+
+        collection_slice_rows = self.fetch_all(
+            cur,
+            f"""
+            WITH eligible_payments AS (
+                SELECT p.id, p.school_id, p.payment_mode, p.advance_amount, p.advance_student_id,
+                       p.academic_year_id,
+                       {rec_date_sql} AS op_date
+                FROM payments p
+                WHERE {' AND '.join(pay_clauses)}
+            ),
+            raw_slices AS (
+                SELECT ep.op_date, ep.id AS payment_id, r.id AS receipt_id, ep.payment_mode,
+                       fi.academic_year_id AS ay_id,
+                       COALESCE(TO_CHAR(COALESCE(bp.start_date, bp_code.start_date), 'YYYY-MM'), UPPER(fi.billing_period)) AS inv_period_ym,
+                       pa.allocated_amount AS alloc_amt,
+                       0.00::numeric(12,2) AS adv_amt
+                FROM eligible_payments ep
+                JOIN payment_allocations pa
+                  ON pa.school_id = ep.school_id AND pa.payment_id = ep.id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                LEFT JOIN receipts r
+                  ON r.school_id = ep.school_id AND r.payment_id = ep.id
+                UNION ALL
+                SELECT ep.op_date, ep.id AS payment_id, r.id AS receipt_id, ep.payment_mode,
+                       COALESCE(sac.academic_year_id, ep.academic_year_id) AS ay_id,
+                       NULL::text AS inv_period_ym,
+                       0.00::numeric(12,2) AS alloc_amt,
+                       ep.advance_amount AS adv_amt
+                FROM eligible_payments ep
+                LEFT JOIN student_advance_credits sac
+                  ON sac.school_id = ep.school_id AND sac.source_payment_id = ep.id
+                LEFT JOIN receipts r
+                  ON r.school_id = ep.school_id AND r.payment_id = ep.id
+                WHERE ep.advance_amount > 0
+            )
+            SELECT sl.op_date,
+                   sl.payment_id::text,
+                   sl.receipt_id::text,
+                   sl.payment_mode,
+                   sl.inv_period_ym,
+                   COALESCE(SUM(sl.alloc_amt), 0.00),
+                   COALESCE(SUM(sl.adv_amt), 0.00)
+            FROM raw_slices sl
+            WHERE {' AND '.join(slice_ay_clauses)}
+            GROUP BY 1, 2, 3, 4, 5
+            ORDER BY 1 ASC, 2 ASC;
+            """,
+            tuple([*pay_params, *slice_ay_params]),
+        )
+
+        # 2B. Separate check for all payments ever allocated to the selected billing month (even if paid in another month!)
+        allocated_to_period_total = ZERO
+        if period_month_code:
+            per_clauses = ["p.school_id = %s", _CONFIRMED_PAYMENT_FILTER_SQL]
+            per_params: list[Any] = [school_id]
+            if cashier_actor_id is not None:
+                per_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+                per_params.append(cashier_actor_id)
+            if academic_year_id is not None:
+                per_clauses.append("fi.academic_year_id = %s")
+                per_params.append(academic_year_id)
+            per_clauses.append(
+                "(COALESCE(TO_CHAR(COALESCE(bp.start_date, bp_code.start_date), 'YYYY-MM'), UPPER(fi.billing_period)) = UPPER(%s))"
+            )
+            per_params.append(period_month_code)
+            per_row = self.fetch_one(
+                cur,
+                f"""
+                SELECT COALESCE(SUM(pa.allocated_amount), 0.00)
+                FROM payment_allocations pa
+                JOIN payments p
+                  ON p.school_id = pa.school_id AND p.id = pa.payment_id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                WHERE {' AND '.join(per_clauses)};
+                """,
+                tuple(per_params),
+            )
+            allocated_to_period_total = to_money(per_row[0]) if per_row and per_row[0] is not None else ZERO
+
+        # 3. Refunds in trend window
+        rf_clauses = ["rf.school_id = %s", "rf.status = 'PROCESSED'"]
+        rf_params: list[Any] = [tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rf_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rf_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            rf_clauses.append(f"(rf.processed_at AT TIME ZONE %s)::date >= %s")
+            rf_params.extend([tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            rf_clauses.append(f"(rf.processed_at AT TIME ZONE %s)::date <= %s")
+            rf_params.extend([tz_safe, trend_to_date])
+        if academic_year_id is not None:
+            rf_clauses.append("COALESCE(fi.academic_year_id, sac.academic_year_id, p.academic_year_id) = %s")
+            rf_params.append(academic_year_id)
+
+        refund_rows = self.fetch_all(
+            cur,
+            f"""
+            SELECT (rf.processed_at AT TIME ZONE %s)::date AS op_date,
+                   p.payment_mode,
+                   COUNT(rf.id),
+                   COALESCE(SUM(rf.amount), 0.00)
+            FROM refunds rf
+            JOIN payments p
+              ON p.school_id = rf.school_id AND p.id = rf.payment_id
+            LEFT JOIN fee_invoices fi
+              ON fi.school_id = rf.school_id AND fi.id = rf.invoice_id
+            LEFT JOIN student_advance_credits sac
+              ON sac.school_id = p.school_id AND sac.source_payment_id = p.id AND rf.invoice_id IS NULL
+            WHERE {' AND '.join(rf_clauses)}
+            GROUP BY 1, 2
+            ORDER BY 1 ASC;
+            """,
+            tuple(rf_params),
+        )
+
+        # 4. Reversals & post-clearance bounces in trend window
+        rev_dt_sql = f"CASE WHEN p.status = 'REVERSED' THEN (p.reversed_at AT TIME ZONE %s)::date ELSE {bnc_date_sql} END"
+        rev_clauses = [
+            "p.school_id = %s",
+            "(p.status = 'REVERSED' OR (p.status = 'BOUNCED' AND (p.cleared_at IS NOT NULL OR p.cleared_date IS NOT NULL)))",
+        ]
+        rev_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rev_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rev_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            rev_clauses.append(f"{rev_dt_sql} >= %s")
+            rev_params.extend([tz_safe, tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            rev_clauses.append(f"{rev_dt_sql} <= %s")
+            rev_params.extend([tz_safe, tz_safe, trend_to_date])
+
+        rev_slice_clauses = ["1=1"]
+        rev_slice_params: list[Any] = []
+        if academic_year_id is not None:
+            rev_slice_clauses.append("sl.ay_id = %s")
+            rev_slice_params.append(academic_year_id)
+
+        reversal_rows = self.fetch_all(
+            cur,
+            f"""
+            WITH rev_payments AS (
+                SELECT p.id, p.school_id, p.status, p.payment_mode, p.advance_amount, p.academic_year_id,
+                       {rev_dt_sql} AS op_date
+                FROM payments p
+                WHERE {' AND '.join(rev_clauses)}
+            ),
+            raw_rev AS (
+                SELECT rp.op_date, rp.status, rp.payment_mode, fi.academic_year_id AS ay_id, pa.allocated_amount AS amt
+                FROM rev_payments rp
+                JOIN payment_allocations pa
+                  ON pa.school_id = rp.school_id AND pa.payment_id = rp.id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                UNION ALL
+                SELECT rp.op_date, rp.status, rp.payment_mode, COALESCE(sac.academic_year_id, rp.academic_year_id) AS ay_id, rp.advance_amount AS amt
+                FROM rev_payments rp
+                LEFT JOIN student_advance_credits sac
+                  ON sac.school_id = rp.school_id AND sac.source_payment_id = rp.id
+                WHERE rp.advance_amount > 0
+            )
+            SELECT sl.op_date, sl.status, sl.payment_mode, COALESCE(SUM(sl.amt), 0.00)
+            FROM raw_rev sl
+            WHERE {' AND '.join(rev_slice_clauses)}
+            GROUP BY 1, 2, 3
+            ORDER BY 1 ASC;
+            """,
+            tuple([*rev_params, *rev_slice_params]),
+        )
+
+        # 5. Pending cheques (current stock, excluding clearance)
+        pc_clauses = ["p.school_id = %s", "p.payment_mode = 'CHEQUE'", "p.status = 'PENDING'"]
+        pc_params: list[Any] = [school_id]
+        if cashier_actor_id is not None:
+            pc_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            pc_params.append(cashier_actor_id)
+        if academic_year_id is not None:
+            pc_clauses.append("p.academic_year_id = %s")
+            pc_params.append(academic_year_id)
+        pc_row = self.fetch_one(
+            cur,
+            f"SELECT COUNT(p.id), COALESCE(SUM(p.total_amount), 0.00) FROM payments p WHERE {' AND '.join(pc_clauses)};",
+            tuple(pc_params),
+        )
+        pending_cheque_count = int(pc_row[0]) if pc_row else 0
+        pending_cheque_amount = to_money(pc_row[1]) if pc_row and pc_row[1] is not None else ZERO
+
+        # 6. Recent collections matching selected transaction date & session scope
+        rec_clauses = ["p.school_id = %s"]
+        rec_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rec_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rec_params.append(cashier_actor_id)
+        if tx_from_date is not None:
+            rec_clauses.append(f"COALESCE({rec_date_sql}, (p.paid_at AT TIME ZONE %s)::date) >= %s")
+            rec_params.extend([tz_safe, tz_safe, tz_safe, tx_from_date])
+        if tx_to_date is not None:
+            rec_clauses.append(f"COALESCE({rec_date_sql}, (p.paid_at AT TIME ZONE %s)::date) <= %s")
+            rec_params.extend([tz_safe, tz_safe, tz_safe, tx_to_date])
+        if academic_year_id is not None:
+            rec_clauses.append(
+                "(p.academic_year_id = %s OR EXISTS (SELECT 1 FROM payment_allocations pa2 JOIN fee_invoices fi2 ON fi2.school_id = pa2.school_id AND fi2.id = pa2.invoice_id WHERE pa2.school_id = p.school_id AND pa2.payment_id = p.id AND fi2.academic_year_id = %s))"
+            )
+            rec_params.extend([academic_year_id, academic_year_id])
+
+        recent_rows = self.fetch_all(
+            cur,
+            f"""
+            SELECT p.id::text,
+                   r.id::text,
+                   r.receipt_no,
+                   p.payment_no,
+                   p.paid_at,
+                   {rec_date_sql} AS op_date,
+                   p.payer_name,
+                   p.primary_student_id::text,
+                   COALESCE(st.full_name, ast.full_name) AS student_name,
+                   p.payment_mode,
+                   p.total_amount,
+                   p.is_family_payment,
+                   (p.allocated_amount = 0 AND p.advance_amount > 0) AS is_advance_only,
+                   p.status
+            FROM payments p
+            LEFT JOIN receipts r
+              ON r.school_id = p.school_id AND r.payment_id = p.id
+            LEFT JOIN students st
+              ON st.school_id = p.school_id AND st.id = p.primary_student_id
+            LEFT JOIN students ast
+              ON ast.school_id = p.school_id AND ast.id = p.advance_student_id
+            WHERE {' AND '.join(rec_clauses)}
+            ORDER BY p.paid_at DESC, p.id DESC
+            LIMIT 10;
+            """,
+            tuple(rec_params),
+        )
+
+        return {
+            "invoice_rows": invoice_rows,
+            "available_advance_balance": avail_adv_total,
+            "collection_slice_rows": collection_slice_rows,
+            "allocated_to_period_total": allocated_to_period_total,
+            "refund_rows": refund_rows,
+            "reversal_rows": reversal_rows,
+            "pending_cheque_count": pending_cheque_count,
+            "pending_cheque_amount": pending_cheque_amount,
+            "recent_rows": recent_rows,
+        }
+
     @staticmethod
     def _build_refund_filters(
         *,
@@ -146,6 +576,436 @@ class PaymentReportingRepository(BaseRepository):
             clauses.append("rf.student_id = %s")
             params.append(student_id)
         return " AND ".join(clauses), params
+
+    # -----------------------------------------------------------------------
+    # 5. Step 14.4G.19 Session-wise & Month-wise Fee Dashboard Aggregation
+    # -----------------------------------------------------------------------
+
+    def get_fee_dashboard_context(
+        self,
+        cur,
+        *,
+        school_id: str,
+        academic_year_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Return school timezone, active/available academic sessions & selected session row."""
+        tz_row = self.fetch_one(
+            cur,
+            "SELECT COALESCE(timezone, 'Asia/Kolkata') FROM school_settings WHERE school_id = %s LIMIT 1;",
+            (school_id,),
+        )
+        tz_name = str(tz_row[0]).strip() if tz_row and tz_row[0] else "Asia/Kolkata"
+
+        sess_rows = self.fetch_all(
+            cur,
+            """
+            SELECT id::text, year_code, name, start_date, end_date, status, is_current
+            FROM academic_years
+            WHERE school_id = %s
+            ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'UPCOMING' THEN 1 ELSE 2 END,
+                     start_date DESC, created_at DESC;
+            """,
+            (school_id,),
+        )
+        sessions = [
+            {
+                "id": r[0],
+                "year_code": r[1],
+                "name": r[2],
+                "start_date": r[3],
+                "end_date": r[4],
+                "status": r[5],
+                "is_current": bool(r[6]),
+            }
+            for r in sess_rows
+        ]
+        selected = None
+        if academic_year_id is not None:
+            selected = next((s for s in sessions if s["id"] == academic_year_id), None)
+            if selected is None:
+                return {"timezone": tz_name, "sessions": sessions, "selected_session": None, "session_not_found": True}
+        elif sessions:
+            selected = next((s for s in sessions if s["is_current"] or s["status"] == "ACTIVE"), sessions[0])
+        return {
+            "timezone": tz_name,
+            "sessions": sessions,
+            "selected_session": selected,
+            "session_not_found": False,
+        }
+
+    def query_fee_dashboard_data(
+        self,
+        cur,
+        *,
+        school_id: str,
+        tz_name: str,
+        academic_year_id: str | None,
+        cashier_actor_id: str | None,
+        tx_from_date: date | None,
+        tx_to_date: date | None,
+        trend_from_date: date | None,
+        trend_to_date: date | None,
+        period_month_code: str | None,
+        include_portfolio: bool,
+    ) -> dict[str, Any]:
+        """Execute bounded scoped SQL aggregations for the Fee Dashboard."""
+        tz_safe = tz_name or "Asia/Kolkata"
+        rec_date_sql = (
+            f"CASE WHEN p.payment_mode = 'CHEQUE' "
+            f"THEN COALESCE(p.cleared_date, (p.cleared_at AT TIME ZONE %s)::date) "
+            f"ELSE (p.paid_at AT TIME ZONE %s)::date END"
+        )
+        bnc_date_sql = f"COALESCE(p.bounced_date, (p.bounced_at AT TIME ZONE %s)::date)"
+
+        # 1. Valid non-void invoices for demand, outstanding classification & monthly demand/settled chart
+        invoice_rows: list[tuple[Any, ...]] = []
+        avail_adv_total = ZERO
+        if include_portfolio:
+            inv_clauses = ["fi.school_id = %s", "fi.status IN ('ISSUED', 'PARTIAL', 'OVERDUE', 'PAID')"]
+            inv_params: list[Any] = [school_id]
+            if academic_year_id is not None:
+                inv_clauses.append("fi.academic_year_id = %s")
+                inv_params.append(academic_year_id)
+            invoice_rows = self.fetch_all(
+                cur,
+                f"""
+                SELECT fi.id::text,
+                       fi.student_id::text,
+                       fi.academic_year_id::text,
+                       ay.start_date,
+                       ay.end_date,
+                       ay.status,
+                       fi.billing_period,
+                       COALESCE(bp.period_type, bp_code.period_type),
+                       COALESCE(bp.start_date, bp_code.start_date),
+                       COALESCE(bp.end_date, bp_code.end_date),
+                       fi.issue_date,
+                       fi.due_date,
+                       fi.subtotal_amount,
+                       fi.discount_amount,
+                       fi.fine_amount,
+                       fi.total_amount,
+                       fi.paid_amount,
+                       fi.adjusted_amount,
+                       fi.status
+                FROM fee_invoices fi
+                JOIN academic_years ay
+                  ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                WHERE {' AND '.join(inv_clauses)};
+                """,
+                tuple(inv_params),
+            )
+
+            adv_clauses = [
+                "sac.school_id = %s",
+                "sac.status = 'AVAILABLE'",
+                "(sac.original_amount - sac.utilized_amount - sac.refunded_amount - sac.reversed_amount) > 0",
+            ]
+            adv_params: list[Any] = [school_id]
+            if academic_year_id is not None:
+                adv_clauses.append("sac.academic_year_id = %s")
+                adv_params.append(academic_year_id)
+            adv_row = self.fetch_one(
+                cur,
+                f"""
+                SELECT COALESCE(SUM(sac.original_amount - sac.utilized_amount - sac.refunded_amount - sac.reversed_amount), 0.00)
+                FROM student_advance_credits sac
+                WHERE {' AND '.join(adv_clauses)};
+                """,
+                tuple(adv_params),
+            )
+            avail_adv_total = to_money(adv_row[0]) if adv_row and adv_row[0] is not None else ZERO
+
+        # 2. Payment collection slices (covers trend window; filtered in-service to tx_from..tx_to as well!)
+        pay_clauses = ["p.school_id = %s", _CONFIRMED_PAYMENT_FILTER_SQL]
+        pay_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            pay_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            pay_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            pay_clauses.append(f"{rec_date_sql} >= %s")
+            pay_params.extend([tz_safe, tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            pay_clauses.append(f"{rec_date_sql} <= %s")
+            pay_params.extend([tz_safe, tz_safe, trend_to_date])
+
+        slice_ay_clauses = ["1=1"]
+        slice_ay_params: list[Any] = []
+        if academic_year_id is not None:
+            slice_ay_clauses.append("sl.ay_id = %s")
+            slice_ay_params.append(academic_year_id)
+
+        collection_slice_rows = self.fetch_all(
+            cur,
+            f"""
+            WITH eligible_payments AS (
+                SELECT p.id, p.school_id, p.payment_mode, p.advance_amount, p.advance_student_id,
+                       p.academic_year_id,
+                       {rec_date_sql} AS op_date
+                FROM payments p
+                WHERE {' AND '.join(pay_clauses)}
+            ),
+            raw_slices AS (
+                SELECT ep.op_date, ep.id AS payment_id, r.id AS receipt_id, ep.payment_mode,
+                       fi.academic_year_id AS ay_id,
+                       COALESCE(TO_CHAR(COALESCE(bp.start_date, bp_code.start_date), 'YYYY-MM'), UPPER(fi.billing_period)) AS inv_period_ym,
+                       pa.allocated_amount AS alloc_amt,
+                       0.00::numeric(12,2) AS adv_amt
+                FROM eligible_payments ep
+                JOIN payment_allocations pa
+                  ON pa.school_id = ep.school_id AND pa.payment_id = ep.id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                LEFT JOIN receipts r
+                  ON r.school_id = ep.school_id AND r.payment_id = ep.id
+                UNION ALL
+                SELECT ep.op_date, ep.id AS payment_id, r.id AS receipt_id, ep.payment_mode,
+                       COALESCE(sac.academic_year_id, ep.academic_year_id) AS ay_id,
+                       NULL::text AS inv_period_ym,
+                       0.00::numeric(12,2) AS alloc_amt,
+                       ep.advance_amount AS adv_amt
+                FROM eligible_payments ep
+                LEFT JOIN student_advance_credits sac
+                  ON sac.school_id = ep.school_id AND sac.source_payment_id = ep.id
+                LEFT JOIN receipts r
+                  ON r.school_id = ep.school_id AND r.payment_id = ep.id
+                WHERE ep.advance_amount > 0
+            )
+            SELECT sl.op_date,
+                   sl.payment_id::text,
+                   sl.receipt_id::text,
+                   sl.payment_mode,
+                   sl.inv_period_ym,
+                   COALESCE(SUM(sl.alloc_amt), 0.00),
+                   COALESCE(SUM(sl.adv_amt), 0.00)
+            FROM raw_slices sl
+            WHERE {' AND '.join(slice_ay_clauses)}
+            GROUP BY 1, 2, 3, 4, 5
+            ORDER BY 1 ASC, 2 ASC;
+            """,
+            tuple([*pay_params, *slice_ay_params]),
+        )
+
+        # 2B. Separate check for all payments ever allocated to the selected billing month (even if paid in another month!)
+        allocated_to_period_total = ZERO
+        if period_month_code:
+            per_clauses = ["p.school_id = %s", _CONFIRMED_PAYMENT_FILTER_SQL]
+            per_params: list[Any] = [school_id]
+            if cashier_actor_id is not None:
+                per_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+                per_params.append(cashier_actor_id)
+            if academic_year_id is not None:
+                per_clauses.append("fi.academic_year_id = %s")
+                per_params.append(academic_year_id)
+            per_clauses.append(
+                "(COALESCE(TO_CHAR(COALESCE(bp.start_date, bp_code.start_date), 'YYYY-MM'), UPPER(fi.billing_period)) = UPPER(%s))"
+            )
+            per_params.append(period_month_code)
+            per_row = self.fetch_one(
+                cur,
+                f"""
+                SELECT COALESCE(SUM(pa.allocated_amount), 0.00)
+                FROM payment_allocations pa
+                JOIN payments p
+                  ON p.school_id = pa.school_id AND p.id = pa.payment_id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                WHERE {' AND '.join(per_clauses)};
+                """,
+                tuple(per_params),
+            )
+            allocated_to_period_total = to_money(per_row[0]) if per_row and per_row[0] is not None else ZERO
+
+        # 3. Refunds in trend window
+        rf_clauses = ["rf.school_id = %s", "rf.status = 'PROCESSED'"]
+        rf_params: list[Any] = [tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rf_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rf_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            rf_clauses.append(f"(rf.processed_at AT TIME ZONE %s)::date >= %s")
+            rf_params.extend([tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            rf_clauses.append(f"(rf.processed_at AT TIME ZONE %s)::date <= %s")
+            rf_params.extend([tz_safe, trend_to_date])
+        if academic_year_id is not None:
+            rf_clauses.append("COALESCE(fi.academic_year_id, sac.academic_year_id, p.academic_year_id) = %s")
+            rf_params.append(academic_year_id)
+
+        refund_rows = self.fetch_all(
+            cur,
+            f"""
+            SELECT (rf.processed_at AT TIME ZONE %s)::date AS op_date,
+                   p.payment_mode,
+                   COUNT(rf.id),
+                   COALESCE(SUM(rf.amount), 0.00)
+            FROM refunds rf
+            JOIN payments p
+              ON p.school_id = rf.school_id AND p.id = rf.payment_id
+            LEFT JOIN fee_invoices fi
+              ON fi.school_id = rf.school_id AND fi.id = rf.invoice_id
+            LEFT JOIN student_advance_credits sac
+              ON sac.school_id = p.school_id AND sac.source_payment_id = p.id AND rf.invoice_id IS NULL
+            WHERE {' AND '.join(rf_clauses)}
+            GROUP BY 1, 2
+            ORDER BY 1 ASC;
+            """,
+            tuple(rf_params),
+        )
+
+        # 4. Reversals & post-clearance bounces in trend window
+        rev_dt_sql = f"CASE WHEN p.status = 'REVERSED' THEN (p.reversed_at AT TIME ZONE %s)::date ELSE {bnc_date_sql} END"
+        rev_clauses = [
+            "p.school_id = %s",
+            "(p.status = 'REVERSED' OR (p.status = 'BOUNCED' AND (p.cleared_at IS NOT NULL OR p.cleared_date IS NOT NULL)))",
+        ]
+        rev_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rev_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rev_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            rev_clauses.append(f"{rev_dt_sql} >= %s")
+            rev_params.extend([tz_safe, tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            rev_clauses.append(f"{rev_dt_sql} <= %s")
+            rev_params.extend([tz_safe, tz_safe, trend_to_date])
+
+        rev_slice_clauses = ["1=1"]
+        rev_slice_params: list[Any] = []
+        if academic_year_id is not None:
+            rev_slice_clauses.append("sl.ay_id = %s")
+            rev_slice_params.append(academic_year_id)
+
+        reversal_rows = self.fetch_all(
+            cur,
+            f"""
+            WITH rev_payments AS (
+                SELECT p.id, p.school_id, p.status, p.payment_mode, p.advance_amount, p.academic_year_id,
+                       {rev_dt_sql} AS op_date
+                FROM payments p
+                WHERE {' AND '.join(rev_clauses)}
+            ),
+            raw_rev AS (
+                SELECT rp.op_date, rp.status, rp.payment_mode, fi.academic_year_id AS ay_id, pa.allocated_amount AS amt
+                FROM rev_payments rp
+                JOIN payment_allocations pa
+                  ON pa.school_id = rp.school_id AND pa.payment_id = rp.id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                UNION ALL
+                SELECT rp.op_date, rp.status, rp.payment_mode, COALESCE(sac.academic_year_id, rp.academic_year_id) AS ay_id, rp.advance_amount AS amt
+                FROM rev_payments rp
+                LEFT JOIN student_advance_credits sac
+                  ON sac.school_id = rp.school_id AND sac.source_payment_id = rp.id
+                WHERE rp.advance_amount > 0
+            )
+            SELECT sl.op_date, sl.status, sl.payment_mode, COALESCE(SUM(sl.amt), 0.00)
+            FROM raw_rev sl
+            WHERE {' AND '.join(rev_slice_clauses)}
+            GROUP BY 1, 2, 3
+            ORDER BY 1 ASC;
+            """,
+            tuple([*rev_params, *rev_slice_params]),
+        )
+
+        # 5. Pending cheques (current stock, excluding clearance)
+        pc_clauses = ["p.school_id = %s", "p.payment_mode = 'CHEQUE'", "p.status = 'PENDING'"]
+        pc_params: list[Any] = [school_id]
+        if cashier_actor_id is not None:
+            pc_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            pc_params.append(cashier_actor_id)
+        if academic_year_id is not None:
+            pc_clauses.append("p.academic_year_id = %s")
+            pc_params.append(academic_year_id)
+        pc_row = self.fetch_one(
+            cur,
+            f"SELECT COUNT(p.id), COALESCE(SUM(p.total_amount), 0.00) FROM payments p WHERE {' AND '.join(pc_clauses)};",
+            tuple(pc_params),
+        )
+        pending_cheque_count = int(pc_row[0]) if pc_row else 0
+        pending_cheque_amount = to_money(pc_row[1]) if pc_row and pc_row[1] is not None else ZERO
+
+        # 6. Recent collections matching selected transaction date & session scope
+        rec_clauses = ["p.school_id = %s"]
+        rec_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rec_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rec_params.append(cashier_actor_id)
+        if tx_from_date is not None:
+            rec_clauses.append(f"COALESCE({rec_date_sql}, (p.paid_at AT TIME ZONE %s)::date) >= %s")
+            rec_params.extend([tz_safe, tz_safe, tz_safe, tx_from_date])
+        if tx_to_date is not None:
+            rec_clauses.append(f"COALESCE({rec_date_sql}, (p.paid_at AT TIME ZONE %s)::date) <= %s")
+            rec_params.extend([tz_safe, tz_safe, tz_safe, tx_to_date])
+        if academic_year_id is not None:
+            rec_clauses.append(
+                "(p.academic_year_id = %s OR EXISTS (SELECT 1 FROM payment_allocations pa2 JOIN fee_invoices fi2 ON fi2.school_id = pa2.school_id AND fi2.id = pa2.invoice_id WHERE pa2.school_id = p.school_id AND pa2.payment_id = p.id AND fi2.academic_year_id = %s))"
+            )
+            rec_params.extend([academic_year_id, academic_year_id])
+
+        recent_rows = self.fetch_all(
+            cur,
+            f"""
+            SELECT p.id::text,
+                   r.id::text,
+                   r.receipt_no,
+                   p.payment_no,
+                   p.paid_at,
+                   {rec_date_sql} AS op_date,
+                   p.payer_name,
+                   p.primary_student_id::text,
+                   COALESCE(st.full_name, ast.full_name) AS student_name,
+                   p.payment_mode,
+                   p.total_amount,
+                   p.is_family_payment,
+                   (p.allocated_amount = 0 AND p.advance_amount > 0) AS is_advance_only,
+                   p.status
+            FROM payments p
+            LEFT JOIN receipts r
+              ON r.school_id = p.school_id AND r.payment_id = p.id
+            LEFT JOIN students st
+              ON st.school_id = p.school_id AND st.id = p.primary_student_id
+            LEFT JOIN students ast
+              ON ast.school_id = p.school_id AND ast.id = p.advance_student_id
+            WHERE {' AND '.join(rec_clauses)}
+            ORDER BY p.paid_at DESC, p.id DESC
+            LIMIT 10;
+            """,
+            tuple(rec_params),
+        )
+
+        return {
+            "invoice_rows": invoice_rows,
+            "available_advance_balance": avail_adv_total,
+            "collection_slice_rows": collection_slice_rows,
+            "allocated_to_period_total": allocated_to_period_total,
+            "refund_rows": refund_rows,
+            "reversal_rows": reversal_rows,
+            "pending_cheque_count": pending_cheque_count,
+            "pending_cheque_amount": pending_cheque_amount,
+            "recent_rows": recent_rows,
+        }
 
     # -----------------------------------------------------------------------
     # 1. Daily / Date-Range, Cashier-Wise, Mode-Wise Reports
@@ -498,12 +1358,12 @@ class PaymentReportingRepository(BaseRepository):
         cur,
         *,
         school_id: str,
-        academic_year_id: str | None,
-        class_id: str | None,
-        student_id: str | None,
-        overdue_only: bool,
-        limit: int,
-        offset: int,
+        academic_year_id: str | None = None,
+        class_id: str | None = None,
+        student_id: str | None = None,
+        overdue_only: bool = False,
+        limit: int = 50,
+        offset: int = 0,
     ) -> dict[str, Any]:
         clauses = [
             "fi.school_id = %s",
@@ -1231,10 +2091,9 @@ class PaymentReportingRepository(BaseRepository):
                 approval_remarks = %s
             WHERE school_id = %s
               AND id = %s
-              AND status = 'SUBMITTED'
-              AND cashier_id <> %s;
+              AND status = 'SUBMITTED';
             """,
-            (approved_by, approved_at, approval_remarks, school_id, closing_id, approved_by),
+            (approved_by, approved_at, approval_remarks, school_id, closing_id),
         )
         return cur.rowcount == 1
 
@@ -1321,3 +2180,863 @@ class PaymentReportingRepository(BaseRepository):
             clauses.append("c.business_date <= %s")
             params.append(to_date)
         return " AND ".join(clauses), params
+
+    # -----------------------------------------------------------------------
+    # 5. Step 14.4G.19 Session-wise & Month-wise Fee Dashboard Aggregation
+    # -----------------------------------------------------------------------
+
+    def get_fee_dashboard_context(
+        self,
+        cur,
+        *,
+        school_id: str,
+        academic_year_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Return school timezone, active/available academic sessions & selected session row."""
+        tz_row = self.fetch_one(
+            cur,
+            "SELECT COALESCE(timezone, 'Asia/Kolkata') FROM school_settings WHERE school_id = %s LIMIT 1;",
+            (school_id,),
+        )
+        tz_name = str(tz_row[0]).strip() if tz_row and tz_row[0] else "Asia/Kolkata"
+
+        sess_rows = self.fetch_all(
+            cur,
+            """
+            SELECT id::text, year_code, name, start_date, end_date, status, is_current
+            FROM academic_years
+            WHERE school_id = %s
+            ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'UPCOMING' THEN 1 ELSE 2 END,
+                     start_date DESC, created_at DESC;
+            """,
+            (school_id,),
+        )
+        sessions = [
+            {
+                "id": r[0],
+                "year_code": r[1],
+                "name": r[2],
+                "start_date": r[3],
+                "end_date": r[4],
+                "status": r[5],
+                "is_current": bool(r[6]),
+            }
+            for r in sess_rows
+        ]
+        selected = None
+        if academic_year_id is not None:
+            selected = next((s for s in sessions if s["id"] == academic_year_id), None)
+            if selected is None:
+                return {"timezone": tz_name, "sessions": sessions, "selected_session": None, "session_not_found": True}
+        elif sessions:
+            selected = next((s for s in sessions if s["is_current"] or s["status"] == "ACTIVE"), sessions[0])
+        return {
+            "timezone": tz_name,
+            "sessions": sessions,
+            "selected_session": selected,
+            "session_not_found": False,
+        }
+
+    def query_fee_dashboard_data(
+        self,
+        cur,
+        *,
+        school_id: str,
+        tz_name: str,
+        academic_year_id: str | None,
+        cashier_actor_id: str | None,
+        tx_from_date: date | None,
+        tx_to_date: date | None,
+        trend_from_date: date | None,
+        trend_to_date: date | None,
+        period_month_code: str | None,
+        include_portfolio: bool,
+    ) -> dict[str, Any]:
+        """Execute bounded scoped SQL aggregations for the Fee Dashboard."""
+        tz_safe = tz_name or "Asia/Kolkata"
+        rec_date_sql = (
+            f"CASE WHEN p.payment_mode = 'CHEQUE' "
+            f"THEN COALESCE(p.cleared_date, (p.cleared_at AT TIME ZONE %s)::date) "
+            f"ELSE (p.paid_at AT TIME ZONE %s)::date END"
+        )
+        bnc_date_sql = f"COALESCE(p.bounced_date, (p.bounced_at AT TIME ZONE %s)::date)"
+
+        # 1. Valid non-void invoices for demand, outstanding classification & monthly demand/settled chart
+        invoice_rows: list[tuple[Any, ...]] = []
+        avail_adv_total = ZERO
+        if include_portfolio:
+            inv_clauses = ["fi.school_id = %s", "fi.status IN ('ISSUED', 'PARTIAL', 'OVERDUE', 'PAID')"]
+            inv_params: list[Any] = [school_id]
+            if academic_year_id is not None:
+                inv_clauses.append("fi.academic_year_id = %s")
+                inv_params.append(academic_year_id)
+            invoice_rows = self.fetch_all(
+                cur,
+                f"""
+                SELECT fi.id::text,
+                       fi.student_id::text,
+                       fi.academic_year_id::text,
+                       ay.start_date,
+                       ay.end_date,
+                       ay.status,
+                       fi.billing_period,
+                       COALESCE(bp.period_type, bp_code.period_type),
+                       COALESCE(bp.start_date, bp_code.start_date),
+                       COALESCE(bp.end_date, bp_code.end_date),
+                       fi.issue_date,
+                       fi.due_date,
+                       fi.subtotal_amount,
+                       fi.discount_amount,
+                       fi.fine_amount,
+                       fi.total_amount,
+                       fi.paid_amount,
+                       fi.adjusted_amount,
+                       fi.status
+                FROM fee_invoices fi
+                JOIN academic_years ay
+                  ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                WHERE {' AND '.join(inv_clauses)};
+                """,
+                tuple(inv_params),
+            )
+
+            adv_clauses = [
+                "sac.school_id = %s",
+                "sac.status = 'AVAILABLE'",
+                "(sac.original_amount - sac.utilized_amount - sac.refunded_amount - sac.reversed_amount) > 0",
+            ]
+            adv_params: list[Any] = [school_id]
+            if academic_year_id is not None:
+                adv_clauses.append("sac.academic_year_id = %s")
+                adv_params.append(academic_year_id)
+            adv_row = self.fetch_one(
+                cur,
+                f"""
+                SELECT COALESCE(SUM(sac.original_amount - sac.utilized_amount - sac.refunded_amount - sac.reversed_amount), 0.00)
+                FROM student_advance_credits sac
+                WHERE {' AND '.join(adv_clauses)};
+                """,
+                tuple(adv_params),
+            )
+            avail_adv_total = to_money(adv_row[0]) if adv_row and adv_row[0] is not None else ZERO
+
+        # 2. Payment collection slices (covers trend window; filtered in-service to tx_from..tx_to as well!)
+        pay_clauses = ["p.school_id = %s", _CONFIRMED_PAYMENT_FILTER_SQL]
+        pay_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            pay_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            pay_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            pay_clauses.append(f"{rec_date_sql} >= %s")
+            pay_params.extend([tz_safe, tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            pay_clauses.append(f"{rec_date_sql} <= %s")
+            pay_params.extend([tz_safe, tz_safe, trend_to_date])
+
+        slice_ay_clauses = ["1=1"]
+        slice_ay_params: list[Any] = []
+        if academic_year_id is not None:
+            slice_ay_clauses.append("sl.ay_id = %s")
+            slice_ay_params.append(academic_year_id)
+
+        collection_slice_rows = self.fetch_all(
+            cur,
+            f"""
+            WITH eligible_payments AS (
+                SELECT p.id, p.school_id, p.payment_mode, p.advance_amount, p.advance_student_id,
+                       p.academic_year_id,
+                       {rec_date_sql} AS op_date
+                FROM payments p
+                WHERE {' AND '.join(pay_clauses)}
+            ),
+            raw_slices AS (
+                SELECT ep.op_date, ep.id AS payment_id, r.id AS receipt_id, ep.payment_mode,
+                       fi.academic_year_id AS ay_id,
+                       COALESCE(TO_CHAR(COALESCE(bp.start_date, bp_code.start_date), 'YYYY-MM'), UPPER(fi.billing_period)) AS inv_period_ym,
+                       pa.allocated_amount AS alloc_amt,
+                       0.00::numeric(12,2) AS adv_amt
+                FROM eligible_payments ep
+                JOIN payment_allocations pa
+                  ON pa.school_id = ep.school_id AND pa.payment_id = ep.id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                LEFT JOIN receipts r
+                  ON r.school_id = ep.school_id AND r.payment_id = ep.id
+                UNION ALL
+                SELECT ep.op_date, ep.id AS payment_id, r.id AS receipt_id, ep.payment_mode,
+                       COALESCE(sac.academic_year_id, ep.academic_year_id) AS ay_id,
+                       NULL::text AS inv_period_ym,
+                       0.00::numeric(12,2) AS alloc_amt,
+                       ep.advance_amount AS adv_amt
+                FROM eligible_payments ep
+                LEFT JOIN student_advance_credits sac
+                  ON sac.school_id = ep.school_id AND sac.source_payment_id = ep.id
+                LEFT JOIN receipts r
+                  ON r.school_id = ep.school_id AND r.payment_id = ep.id
+                WHERE ep.advance_amount > 0
+            )
+            SELECT sl.op_date,
+                   sl.payment_id::text,
+                   sl.receipt_id::text,
+                   sl.payment_mode,
+                   sl.inv_period_ym,
+                   COALESCE(SUM(sl.alloc_amt), 0.00),
+                   COALESCE(SUM(sl.adv_amt), 0.00)
+            FROM raw_slices sl
+            WHERE {' AND '.join(slice_ay_clauses)}
+            GROUP BY 1, 2, 3, 4, 5
+            ORDER BY 1 ASC, 2 ASC;
+            """,
+            tuple([*pay_params, *slice_ay_params]),
+        )
+
+        # 2B. Separate check for all payments ever allocated to the selected billing month (even if paid in another month!)
+        allocated_to_period_total = ZERO
+        if period_month_code:
+            per_clauses = ["p.school_id = %s", _CONFIRMED_PAYMENT_FILTER_SQL]
+            per_params: list[Any] = [school_id]
+            if cashier_actor_id is not None:
+                per_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+                per_params.append(cashier_actor_id)
+            if academic_year_id is not None:
+                per_clauses.append("fi.academic_year_id = %s")
+                per_params.append(academic_year_id)
+            per_clauses.append(
+                "(COALESCE(TO_CHAR(COALESCE(bp.start_date, bp_code.start_date), 'YYYY-MM'), UPPER(fi.billing_period)) = UPPER(%s))"
+            )
+            per_params.append(period_month_code)
+            per_row = self.fetch_one(
+                cur,
+                f"""
+                SELECT COALESCE(SUM(pa.allocated_amount), 0.00)
+                FROM payment_allocations pa
+                JOIN payments p
+                  ON p.school_id = pa.school_id AND p.id = pa.payment_id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                WHERE {' AND '.join(per_clauses)};
+                """,
+                tuple(per_params),
+            )
+            allocated_to_period_total = to_money(per_row[0]) if per_row and per_row[0] is not None else ZERO
+
+        # 3. Refunds in trend window
+        rf_clauses = ["rf.school_id = %s", "rf.status = 'PROCESSED'"]
+        rf_params: list[Any] = [tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rf_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rf_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            rf_clauses.append(f"(rf.processed_at AT TIME ZONE %s)::date >= %s")
+            rf_params.extend([tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            rf_clauses.append(f"(rf.processed_at AT TIME ZONE %s)::date <= %s")
+            rf_params.extend([tz_safe, trend_to_date])
+        if academic_year_id is not None:
+            rf_clauses.append("COALESCE(fi.academic_year_id, sac.academic_year_id, p.academic_year_id) = %s")
+            rf_params.append(academic_year_id)
+
+        refund_rows = self.fetch_all(
+            cur,
+            f"""
+            SELECT (rf.processed_at AT TIME ZONE %s)::date AS op_date,
+                   p.payment_mode,
+                   COUNT(rf.id),
+                   COALESCE(SUM(rf.amount), 0.00)
+            FROM refunds rf
+            JOIN payments p
+              ON p.school_id = rf.school_id AND p.id = rf.payment_id
+            LEFT JOIN fee_invoices fi
+              ON fi.school_id = rf.school_id AND fi.id = rf.invoice_id
+            LEFT JOIN student_advance_credits sac
+              ON sac.school_id = p.school_id AND sac.source_payment_id = p.id AND rf.invoice_id IS NULL
+            WHERE {' AND '.join(rf_clauses)}
+            GROUP BY 1, 2
+            ORDER BY 1 ASC;
+            """,
+            tuple(rf_params),
+        )
+
+        # 4. Reversals & post-clearance bounces in trend window
+        rev_dt_sql = f"CASE WHEN p.status = 'REVERSED' THEN (p.reversed_at AT TIME ZONE %s)::date ELSE {bnc_date_sql} END"
+        rev_clauses = [
+            "p.school_id = %s",
+            "(p.status = 'REVERSED' OR (p.status = 'BOUNCED' AND (p.cleared_at IS NOT NULL OR p.cleared_date IS NOT NULL)))",
+        ]
+        rev_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rev_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rev_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            rev_clauses.append(f"{rev_dt_sql} >= %s")
+            rev_params.extend([tz_safe, tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            rev_clauses.append(f"{rev_dt_sql} <= %s")
+            rev_params.extend([tz_safe, tz_safe, trend_to_date])
+
+        rev_slice_clauses = ["1=1"]
+        rev_slice_params: list[Any] = []
+        if academic_year_id is not None:
+            rev_slice_clauses.append("sl.ay_id = %s")
+            rev_slice_params.append(academic_year_id)
+
+        reversal_rows = self.fetch_all(
+            cur,
+            f"""
+            WITH rev_payments AS (
+                SELECT p.id, p.school_id, p.status, p.payment_mode, p.advance_amount, p.academic_year_id,
+                       {rev_dt_sql} AS op_date
+                FROM payments p
+                WHERE {' AND '.join(rev_clauses)}
+            ),
+            raw_rev AS (
+                SELECT rp.op_date, rp.status, rp.payment_mode, fi.academic_year_id AS ay_id, pa.allocated_amount AS amt
+                FROM rev_payments rp
+                JOIN payment_allocations pa
+                  ON pa.school_id = rp.school_id AND pa.payment_id = rp.id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                UNION ALL
+                SELECT rp.op_date, rp.status, rp.payment_mode, COALESCE(sac.academic_year_id, rp.academic_year_id) AS ay_id, rp.advance_amount AS amt
+                FROM rev_payments rp
+                LEFT JOIN student_advance_credits sac
+                  ON sac.school_id = rp.school_id AND sac.source_payment_id = rp.id
+                WHERE rp.advance_amount > 0
+            )
+            SELECT sl.op_date, sl.status, sl.payment_mode, COALESCE(SUM(sl.amt), 0.00)
+            FROM raw_rev sl
+            WHERE {' AND '.join(rev_slice_clauses)}
+            GROUP BY 1, 2, 3
+            ORDER BY 1 ASC;
+            """,
+            tuple([*rev_params, *rev_slice_params]),
+        )
+
+        # 5. Pending cheques (current stock, excluding clearance)
+        pc_clauses = ["p.school_id = %s", "p.payment_mode = 'CHEQUE'", "p.status = 'PENDING'"]
+        pc_params: list[Any] = [school_id]
+        if cashier_actor_id is not None:
+            pc_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            pc_params.append(cashier_actor_id)
+        if academic_year_id is not None:
+            pc_clauses.append("p.academic_year_id = %s")
+            pc_params.append(academic_year_id)
+        pc_row = self.fetch_one(
+            cur,
+            f"SELECT COUNT(p.id), COALESCE(SUM(p.total_amount), 0.00) FROM payments p WHERE {' AND '.join(pc_clauses)};",
+            tuple(pc_params),
+        )
+        pending_cheque_count = int(pc_row[0]) if pc_row else 0
+        pending_cheque_amount = to_money(pc_row[1]) if pc_row and pc_row[1] is not None else ZERO
+
+        # 6. Recent collections matching selected transaction date & session scope
+        rec_clauses = ["p.school_id = %s"]
+        rec_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rec_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rec_params.append(cashier_actor_id)
+        if tx_from_date is not None:
+            rec_clauses.append(f"COALESCE({rec_date_sql}, (p.paid_at AT TIME ZONE %s)::date) >= %s")
+            rec_params.extend([tz_safe, tz_safe, tz_safe, tx_from_date])
+        if tx_to_date is not None:
+            rec_clauses.append(f"COALESCE({rec_date_sql}, (p.paid_at AT TIME ZONE %s)::date) <= %s")
+            rec_params.extend([tz_safe, tz_safe, tz_safe, tx_to_date])
+        if academic_year_id is not None:
+            rec_clauses.append(
+                "(p.academic_year_id = %s OR EXISTS (SELECT 1 FROM payment_allocations pa2 JOIN fee_invoices fi2 ON fi2.school_id = pa2.school_id AND fi2.id = pa2.invoice_id WHERE pa2.school_id = p.school_id AND pa2.payment_id = p.id AND fi2.academic_year_id = %s))"
+            )
+            rec_params.extend([academic_year_id, academic_year_id])
+
+        recent_rows = self.fetch_all(
+            cur,
+            f"""
+            SELECT p.id::text,
+                   r.id::text,
+                   r.receipt_no,
+                   p.payment_no,
+                   p.paid_at,
+                   {rec_date_sql} AS op_date,
+                   p.payer_name,
+                   p.primary_student_id::text,
+                   COALESCE(st.full_name, ast.full_name) AS student_name,
+                   p.payment_mode,
+                   p.total_amount,
+                   p.is_family_payment,
+                   (p.allocated_amount = 0 AND p.advance_amount > 0) AS is_advance_only,
+                   p.status
+            FROM payments p
+            LEFT JOIN receipts r
+              ON r.school_id = p.school_id AND r.payment_id = p.id
+            LEFT JOIN students st
+              ON st.school_id = p.school_id AND st.id = p.primary_student_id
+            LEFT JOIN students ast
+              ON ast.school_id = p.school_id AND ast.id = p.advance_student_id
+            WHERE {' AND '.join(rec_clauses)}
+            ORDER BY p.paid_at DESC, p.id DESC
+            LIMIT 10;
+            """,
+            tuple(rec_params),
+        )
+
+        return {
+            "invoice_rows": invoice_rows,
+            "available_advance_balance": avail_adv_total,
+            "collection_slice_rows": collection_slice_rows,
+            "allocated_to_period_total": allocated_to_period_total,
+            "refund_rows": refund_rows,
+            "reversal_rows": reversal_rows,
+            "pending_cheque_count": pending_cheque_count,
+            "pending_cheque_amount": pending_cheque_amount,
+            "recent_rows": recent_rows,
+        }
+
+    # -----------------------------------------------------------------------
+    # 5. Step 14.4G.19 Session-wise & Month-wise Fee Dashboard Aggregation
+    # -----------------------------------------------------------------------
+
+    def get_fee_dashboard_context(
+        self,
+        cur,
+        *,
+        school_id: str,
+        academic_year_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Return school timezone, active/available academic sessions & selected session row."""
+        tz_row = self.fetch_one(
+            cur,
+            "SELECT COALESCE(timezone, 'Asia/Kolkata') FROM school_settings WHERE school_id = %s LIMIT 1;",
+            (school_id,),
+        )
+        tz_name = str(tz_row[0]).strip() if tz_row and tz_row[0] else "Asia/Kolkata"
+
+        sess_rows = self.fetch_all(
+            cur,
+            """
+            SELECT id::text, year_code, name, start_date, end_date, status, is_current
+            FROM academic_years
+            WHERE school_id = %s
+            ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'UPCOMING' THEN 1 ELSE 2 END,
+                     start_date DESC, created_at DESC;
+            """,
+            (school_id,),
+        )
+        sessions = [
+            {
+                "id": r[0],
+                "year_code": r[1],
+                "name": r[2],
+                "start_date": r[3],
+                "end_date": r[4],
+                "status": r[5],
+                "is_current": bool(r[6]),
+            }
+            for r in sess_rows
+        ]
+        selected = None
+        if academic_year_id is not None:
+            selected = next((s for s in sessions if s["id"] == academic_year_id), None)
+            if selected is None:
+                return {"timezone": tz_name, "sessions": sessions, "selected_session": None, "session_not_found": True}
+        elif sessions:
+            selected = next((s for s in sessions if s["is_current"] or s["status"] == "ACTIVE"), sessions[0])
+        return {
+            "timezone": tz_name,
+            "sessions": sessions,
+            "selected_session": selected,
+            "session_not_found": False,
+        }
+
+    def query_fee_dashboard_data(
+        self,
+        cur,
+        *,
+        school_id: str,
+        tz_name: str,
+        academic_year_id: str | None,
+        cashier_actor_id: str | None,
+        tx_from_date: date | None,
+        tx_to_date: date | None,
+        trend_from_date: date | None,
+        trend_to_date: date | None,
+        period_month_code: str | None,
+        include_portfolio: bool,
+    ) -> dict[str, Any]:
+        """Execute bounded scoped SQL aggregations for the Fee Dashboard."""
+        tz_safe = tz_name or "Asia/Kolkata"
+        rec_date_sql = (
+            f"CASE WHEN p.payment_mode = 'CHEQUE' "
+            f"THEN COALESCE(p.cleared_date, (p.cleared_at AT TIME ZONE %s)::date) "
+            f"ELSE (p.paid_at AT TIME ZONE %s)::date END"
+        )
+        bnc_date_sql = f"COALESCE(p.bounced_date, (p.bounced_at AT TIME ZONE %s)::date)"
+
+        # 1. Valid non-void invoices for demand, outstanding classification & monthly demand/settled chart
+        invoice_rows: list[tuple[Any, ...]] = []
+        avail_adv_total = ZERO
+        if include_portfolio:
+            inv_clauses = ["fi.school_id = %s", "fi.status IN ('ISSUED', 'PARTIAL', 'OVERDUE', 'PAID')"]
+            inv_params: list[Any] = [school_id]
+            if academic_year_id is not None:
+                inv_clauses.append("fi.academic_year_id = %s")
+                inv_params.append(academic_year_id)
+            invoice_rows = self.fetch_all(
+                cur,
+                f"""
+                SELECT fi.id::text,
+                       fi.student_id::text,
+                       fi.academic_year_id::text,
+                       ay.start_date,
+                       ay.end_date,
+                       ay.status,
+                       fi.billing_period,
+                       COALESCE(bp.period_type, bp_code.period_type),
+                       COALESCE(bp.start_date, bp_code.start_date),
+                       COALESCE(bp.end_date, bp_code.end_date),
+                       fi.issue_date,
+                       fi.due_date,
+                       fi.subtotal_amount,
+                       fi.discount_amount,
+                       fi.fine_amount,
+                       fi.total_amount,
+                       fi.paid_amount,
+                       fi.adjusted_amount,
+                       fi.status
+                FROM fee_invoices fi
+                JOIN academic_years ay
+                  ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                WHERE {' AND '.join(inv_clauses)};
+                """,
+                tuple(inv_params),
+            )
+
+            adv_clauses = [
+                "sac.school_id = %s",
+                "sac.status = 'AVAILABLE'",
+                "(sac.original_amount - sac.utilized_amount - sac.refunded_amount - sac.reversed_amount) > 0",
+            ]
+            adv_params: list[Any] = [school_id]
+            if academic_year_id is not None:
+                adv_clauses.append("sac.academic_year_id = %s")
+                adv_params.append(academic_year_id)
+            adv_row = self.fetch_one(
+                cur,
+                f"""
+                SELECT COALESCE(SUM(sac.original_amount - sac.utilized_amount - sac.refunded_amount - sac.reversed_amount), 0.00)
+                FROM student_advance_credits sac
+                WHERE {' AND '.join(adv_clauses)};
+                """,
+                tuple(adv_params),
+            )
+            avail_adv_total = to_money(adv_row[0]) if adv_row and adv_row[0] is not None else ZERO
+
+        # 2. Payment collection slices (covers trend window; filtered in-service to tx_from..tx_to as well!)
+        pay_clauses = ["p.school_id = %s", _CONFIRMED_PAYMENT_FILTER_SQL]
+        pay_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            pay_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            pay_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            pay_clauses.append(f"{rec_date_sql} >= %s")
+            pay_params.extend([tz_safe, tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            pay_clauses.append(f"{rec_date_sql} <= %s")
+            pay_params.extend([tz_safe, tz_safe, trend_to_date])
+
+        slice_ay_clauses = ["1=1"]
+        slice_ay_params: list[Any] = []
+        if academic_year_id is not None:
+            slice_ay_clauses.append("sl.ay_id = %s")
+            slice_ay_params.append(academic_year_id)
+
+        collection_slice_rows = self.fetch_all(
+            cur,
+            f"""
+            WITH eligible_payments AS (
+                SELECT p.id, p.school_id, p.payment_mode, p.advance_amount, p.advance_student_id,
+                       p.academic_year_id,
+                       {rec_date_sql} AS op_date
+                FROM payments p
+                WHERE {' AND '.join(pay_clauses)}
+            ),
+            raw_slices AS (
+                SELECT ep.op_date, ep.id AS payment_id, r.id AS receipt_id, ep.payment_mode,
+                       fi.academic_year_id AS ay_id,
+                       COALESCE(TO_CHAR(COALESCE(bp.start_date, bp_code.start_date), 'YYYY-MM'), UPPER(fi.billing_period)) AS inv_period_ym,
+                       pa.allocated_amount AS alloc_amt,
+                       0.00::numeric(12,2) AS adv_amt
+                FROM eligible_payments ep
+                JOIN payment_allocations pa
+                  ON pa.school_id = ep.school_id AND pa.payment_id = ep.id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                LEFT JOIN receipts r
+                  ON r.school_id = ep.school_id AND r.payment_id = ep.id
+                UNION ALL
+                SELECT ep.op_date, ep.id AS payment_id, r.id AS receipt_id, ep.payment_mode,
+                       COALESCE(sac.academic_year_id, ep.academic_year_id) AS ay_id,
+                       NULL::text AS inv_period_ym,
+                       0.00::numeric(12,2) AS alloc_amt,
+                       ep.advance_amount AS adv_amt
+                FROM eligible_payments ep
+                LEFT JOIN student_advance_credits sac
+                  ON sac.school_id = ep.school_id AND sac.source_payment_id = ep.id
+                LEFT JOIN receipts r
+                  ON r.school_id = ep.school_id AND r.payment_id = ep.id
+                WHERE ep.advance_amount > 0
+            )
+            SELECT sl.op_date,
+                   sl.payment_id::text,
+                   sl.receipt_id::text,
+                   sl.payment_mode,
+                   sl.inv_period_ym,
+                   COALESCE(SUM(sl.alloc_amt), 0.00),
+                   COALESCE(SUM(sl.adv_amt), 0.00)
+            FROM raw_slices sl
+            WHERE {' AND '.join(slice_ay_clauses)}
+            GROUP BY 1, 2, 3, 4, 5
+            ORDER BY 1 ASC, 2 ASC;
+            """,
+            tuple([*pay_params, *slice_ay_params]),
+        )
+
+        # 2B. Separate check for all payments ever allocated to the selected billing month (even if paid in another month!)
+        allocated_to_period_total = ZERO
+        if period_month_code:
+            per_clauses = ["p.school_id = %s", _CONFIRMED_PAYMENT_FILTER_SQL]
+            per_params: list[Any] = [school_id]
+            if cashier_actor_id is not None:
+                per_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+                per_params.append(cashier_actor_id)
+            if academic_year_id is not None:
+                per_clauses.append("fi.academic_year_id = %s")
+                per_params.append(academic_year_id)
+            per_clauses.append(
+                "(COALESCE(TO_CHAR(COALESCE(bp.start_date, bp_code.start_date), 'YYYY-MM'), UPPER(fi.billing_period)) = UPPER(%s))"
+            )
+            per_params.append(period_month_code)
+            per_row = self.fetch_one(
+                cur,
+                f"""
+                SELECT COALESCE(SUM(pa.allocated_amount), 0.00)
+                FROM payment_allocations pa
+                JOIN payments p
+                  ON p.school_id = pa.school_id AND p.id = pa.payment_id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+                WHERE {' AND '.join(per_clauses)};
+                """,
+                tuple(per_params),
+            )
+            allocated_to_period_total = to_money(per_row[0]) if per_row and per_row[0] is not None else ZERO
+
+        # 3. Refunds in trend window
+        rf_clauses = ["rf.school_id = %s", "rf.status = 'PROCESSED'"]
+        rf_params: list[Any] = [tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rf_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rf_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            rf_clauses.append(f"(rf.processed_at AT TIME ZONE %s)::date >= %s")
+            rf_params.extend([tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            rf_clauses.append(f"(rf.processed_at AT TIME ZONE %s)::date <= %s")
+            rf_params.extend([tz_safe, trend_to_date])
+        if academic_year_id is not None:
+            rf_clauses.append("COALESCE(fi.academic_year_id, sac.academic_year_id, p.academic_year_id) = %s")
+            rf_params.append(academic_year_id)
+
+        refund_rows = self.fetch_all(
+            cur,
+            f"""
+            SELECT (rf.processed_at AT TIME ZONE %s)::date AS op_date,
+                   p.payment_mode,
+                   COUNT(rf.id),
+                   COALESCE(SUM(rf.amount), 0.00)
+            FROM refunds rf
+            JOIN payments p
+              ON p.school_id = rf.school_id AND p.id = rf.payment_id
+            LEFT JOIN fee_invoices fi
+              ON fi.school_id = rf.school_id AND fi.id = rf.invoice_id
+            LEFT JOIN student_advance_credits sac
+              ON sac.school_id = p.school_id AND sac.source_payment_id = p.id AND rf.invoice_id IS NULL
+            WHERE {' AND '.join(rf_clauses)}
+            GROUP BY 1, 2
+            ORDER BY 1 ASC;
+            """,
+            tuple(rf_params),
+        )
+
+        # 4. Reversals & post-clearance bounces in trend window
+        rev_dt_sql = f"CASE WHEN p.status = 'REVERSED' THEN (p.reversed_at AT TIME ZONE %s)::date ELSE {bnc_date_sql} END"
+        rev_clauses = [
+            "p.school_id = %s",
+            "(p.status = 'REVERSED' OR (p.status = 'BOUNCED' AND (p.cleared_at IS NOT NULL OR p.cleared_date IS NOT NULL)))",
+        ]
+        rev_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rev_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rev_params.append(cashier_actor_id)
+        if trend_from_date is not None:
+            rev_clauses.append(f"{rev_dt_sql} >= %s")
+            rev_params.extend([tz_safe, tz_safe, trend_from_date])
+        if trend_to_date is not None:
+            rev_clauses.append(f"{rev_dt_sql} <= %s")
+            rev_params.extend([tz_safe, tz_safe, trend_to_date])
+
+        rev_slice_clauses = ["1=1"]
+        rev_slice_params: list[Any] = []
+        if academic_year_id is not None:
+            rev_slice_clauses.append("sl.ay_id = %s")
+            rev_slice_params.append(academic_year_id)
+
+        reversal_rows = self.fetch_all(
+            cur,
+            f"""
+            WITH rev_payments AS (
+                SELECT p.id, p.school_id, p.status, p.payment_mode, p.advance_amount, p.academic_year_id,
+                       {rev_dt_sql} AS op_date
+                FROM payments p
+                WHERE {' AND '.join(rev_clauses)}
+            ),
+            raw_rev AS (
+                SELECT rp.op_date, rp.status, rp.payment_mode, fi.academic_year_id AS ay_id, pa.allocated_amount AS amt
+                FROM rev_payments rp
+                JOIN payment_allocations pa
+                  ON pa.school_id = rp.school_id AND pa.payment_id = rp.id
+                JOIN fee_invoices fi
+                  ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
+                UNION ALL
+                SELECT rp.op_date, rp.status, rp.payment_mode, COALESCE(sac.academic_year_id, rp.academic_year_id) AS ay_id, rp.advance_amount AS amt
+                FROM rev_payments rp
+                LEFT JOIN student_advance_credits sac
+                  ON sac.school_id = rp.school_id AND sac.source_payment_id = rp.id
+                WHERE rp.advance_amount > 0
+            )
+            SELECT sl.op_date, sl.status, sl.payment_mode, COALESCE(SUM(sl.amt), 0.00)
+            FROM raw_rev sl
+            WHERE {' AND '.join(rev_slice_clauses)}
+            GROUP BY 1, 2, 3
+            ORDER BY 1 ASC;
+            """,
+            tuple([*rev_params, *rev_slice_params]),
+        )
+
+        # 5. Pending cheques (current stock, excluding clearance)
+        pc_clauses = ["p.school_id = %s", "p.payment_mode = 'CHEQUE'", "p.status = 'PENDING'"]
+        pc_params: list[Any] = [school_id]
+        if cashier_actor_id is not None:
+            pc_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            pc_params.append(cashier_actor_id)
+        if academic_year_id is not None:
+            pc_clauses.append("p.academic_year_id = %s")
+            pc_params.append(academic_year_id)
+        pc_row = self.fetch_one(
+            cur,
+            f"SELECT COUNT(p.id), COALESCE(SUM(p.total_amount), 0.00) FROM payments p WHERE {' AND '.join(pc_clauses)};",
+            tuple(pc_params),
+        )
+        pending_cheque_count = int(pc_row[0]) if pc_row else 0
+        pending_cheque_amount = to_money(pc_row[1]) if pc_row and pc_row[1] is not None else ZERO
+
+        # 6. Recent collections matching selected transaction date & session scope
+        rec_clauses = ["p.school_id = %s"]
+        rec_params: list[Any] = [tz_safe, tz_safe, school_id]
+        if cashier_actor_id is not None:
+            rec_clauses.append("p.collected_by = %s AND p.collected_by_role = 'CASHIER'")
+            rec_params.append(cashier_actor_id)
+        if tx_from_date is not None:
+            rec_clauses.append(f"COALESCE({rec_date_sql}, (p.paid_at AT TIME ZONE %s)::date) >= %s")
+            rec_params.extend([tz_safe, tz_safe, tz_safe, tx_from_date])
+        if tx_to_date is not None:
+            rec_clauses.append(f"COALESCE({rec_date_sql}, (p.paid_at AT TIME ZONE %s)::date) <= %s")
+            rec_params.extend([tz_safe, tz_safe, tz_safe, tx_to_date])
+        if academic_year_id is not None:
+            rec_clauses.append(
+                "(p.academic_year_id = %s OR EXISTS (SELECT 1 FROM payment_allocations pa2 JOIN fee_invoices fi2 ON fi2.school_id = pa2.school_id AND fi2.id = pa2.invoice_id WHERE pa2.school_id = p.school_id AND pa2.payment_id = p.id AND fi2.academic_year_id = %s))"
+            )
+            rec_params.extend([academic_year_id, academic_year_id])
+
+        recent_rows = self.fetch_all(
+            cur,
+            f"""
+            SELECT p.id::text,
+                   r.id::text,
+                   r.receipt_no,
+                   p.payment_no,
+                   p.paid_at,
+                   {rec_date_sql} AS op_date,
+                   p.payer_name,
+                   p.primary_student_id::text,
+                   COALESCE(st.full_name, ast.full_name) AS student_name,
+                   p.payment_mode,
+                   p.total_amount,
+                   p.is_family_payment,
+                   (p.allocated_amount = 0 AND p.advance_amount > 0) AS is_advance_only,
+                   p.status
+            FROM payments p
+            LEFT JOIN receipts r
+              ON r.school_id = p.school_id AND r.payment_id = p.id
+            LEFT JOIN students st
+              ON st.school_id = p.school_id AND st.id = p.primary_student_id
+            LEFT JOIN students ast
+              ON ast.school_id = p.school_id AND ast.id = p.advance_student_id
+            WHERE {' AND '.join(rec_clauses)}
+            ORDER BY p.paid_at DESC, p.id DESC
+            LIMIT 10;
+            """,
+            tuple(rec_params),
+        )
+
+        return {
+            "invoice_rows": invoice_rows,
+            "available_advance_balance": avail_adv_total,
+            "collection_slice_rows": collection_slice_rows,
+            "allocated_to_period_total": allocated_to_period_total,
+            "refund_rows": refund_rows,
+            "reversal_rows": reversal_rows,
+            "pending_cheque_count": pending_cheque_count,
+            "pending_cheque_amount": pending_cheque_amount,
+            "recent_rows": recent_rows,
+        }

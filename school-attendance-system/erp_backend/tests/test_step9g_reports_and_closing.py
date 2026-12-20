@@ -466,10 +466,12 @@ class _InMemoryReportingRepo(PaymentReportingRepository):
 
     def approve_cashier_closing(self, cur, *, school_id, closing_id, approved_by, approved_at, approval_remarks) -> bool:
         c = self.closings.get(closing_id)
-        if not c or c.school_id != school_id or c.status != "SUBMITTED" or c.cashier_id == approved_by:
+        if not c or c.school_id != school_id or c.status != "SUBMITTED":
             return False
+        approver_name = c.cashier_name if c.cashier_id == approved_by else "Admin Two"
+        approver_code = c.cashier_code if c.cashier_id == approved_by else "ADM-002"
         self.closings[closing_id] = CashierClosingRow(
-            **{**c.__dict__, "status": "APPROVED", "approved_by": approved_by, "approved_by_name": "Admin Two", "approved_by_code": "ADM-002", "approved_at": approved_at, "approval_remarks": approval_remarks, "updated_at": approved_at}
+            **{**c.__dict__, "status": "APPROVED", "approved_by": approved_by, "approved_by_name": approver_name, "approved_by_code": approver_code, "approved_at": approved_at, "approval_remarks": approval_remarks, "updated_at": approved_at}
         )
         return True
 
@@ -780,29 +782,64 @@ def test_step9g_cashier_daily_closing_lifecycle_and_constraints():
     assert prev8["cash_refunds_outflow"] == "300.00"
     assert prev8["net_day_cash_movement"] == "0.00"
 
-    # Approval: CASHIER forbidden (403), ADMIN self-approval blocked (403), other admin succeeds & locks record
+    # Approval (Step 14.4G.20):
+    # - CASHIER denied own & other closing approval (403); TEACHER / SUPER_ADMIN denied (403)
+    # - Cross-school TEACHER_ADMIN denied (404)
+    # - Own-school TEACHER_ADMIN can approve cashier closing AND can self-approve own closing with explicit confirmation
     assert client.post(f"/api/erp/payments/cashier-closings/{cls1_id}/approve", json={"confirmed": True}, headers=h_c1).status_code == 403
+    assert client.post(f"/api/erp/payments/cashier-closings/{cls1_id}/approve", json={"confirmed": True, "self_approval_confirmed": True}, headers=h_c1).status_code == 403
+    assert client.post(f"/api/erp/payments/cashier-closings/{cls1_id}/approve", json={"confirmed": True}, headers={"Authorization": f"Bearer {toks['teacher']}"}).status_code == 403
+    assert client.post(f"/api/erp/payments/cashier-closings/{cls1_id}/approve", json={"confirmed": True}, headers={"Authorization": f"Bearer {toks['super']}"}).status_code == 403
+    assert client.post(f"/api/erp/payments/cashier-closings/{cls1_id}/approve", json={"confirmed": True}, headers={"Authorization": f"Bearer {toks['other_school']}"}).status_code in (403, 404)
+
+    # Non-zero cash variance without reason is rejected (400)
+    adm_no_reason = client.post(
+        "/api/erp/payments/cashier-closings",
+        json={"business_date": "2026-12-07", "opening_cash_amount": "0.00", "actual_counted_cash": "50.00", "idempotency_key": "cls-adm1-dec7-noreason"},
+        headers=h_a1,
+    )
+    assert adm_no_reason.status_code == 400
 
     adm_sub = client.post(
         "/api/erp/payments/cashier-closings",
-        json={"business_date": "2026-12-07", "actual_counted_cash": "0.00", "idempotency_key": "cls-adm1-dec7"},
+        json={"business_date": "2026-12-07", "opening_cash_amount": "0.00", "actual_counted_cash": "50.00", "remarks": "Excess cash counted", "idempotency_key": "cls-adm1-dec7"},
         headers=h_a1,
     )
     assert adm_sub.status_code == 201
     adm_cls_id = adm_sub.get_json()["data"]["closing"]["closing_id"]
-    self_app = client.post(f"/api/erp/payments/cashier-closings/{adm_cls_id}/approve", json={"confirmed": True}, headers=h_a1)
-    assert self_app.status_code == 403
-    assert self_app.get_json()["error"]["code"] == "SELF_APPROVAL_FORBIDDEN"
+    # Missing explicit self_approval_confirmed -> 400
+    self_no_conf = client.post(f"/api/erp/payments/cashier-closings/{adm_cls_id}/approve", json={"confirmed": True}, headers=h_a1)
+    assert self_no_conf.status_code == 400
+    assert self_no_conf.get_json()["error"]["code"] == "SELF_APPROVAL_CONFIRMATION_REQUIRED"
 
+    # TEACHER_ADMIN explicit self-approval succeeds & records audit trail cleanly
+    self_ok = client.post(
+        f"/api/erp/payments/cashier-closings/{adm_cls_id}/approve",
+        json={"confirmed": True, "self_approval_confirmed": True, "approval_remarks": "Verified own cash drawer"},
+        headers=h_a1,
+    )
+    assert self_ok.status_code == 200
+    self_cls = self_ok.get_json()["data"]["closing"]
+    assert self_cls["status"] == "APPROVED"
+    assert self_cls["is_self_approved"] is True
+    assert self_cls["approved_by"] == ADMIN_1
+    assert any(
+        ev["entity_id"] == adm_cls_id and ev["action"] == "CASHIER_CLOSING_APPROVED" and ev["details"].get("is_self_approved") is True
+        for ev in _audit.entries
+    )
+
+    # TEACHER_ADMIN approves own-school cashier closing (non-self -> normal approval)
     ok_app = client.post(
         f"/api/erp/payments/cashier-closings/{cls1_id}/approve",
         json={"confirmed": True, "approval_remarks": "Verified physical register"},
         headers=h_a2,
     )
     assert ok_app.status_code == 200
-    assert ok_app.get_json()["data"]["closing"]["status"] == "APPROVED"
+    ok_cls = ok_app.get_json()["data"]["closing"]
+    assert ok_cls["status"] == "APPROVED"
+    assert ok_cls["is_self_approved"] is False
 
-    # Modifying remarks / re-approving approved closing is blocked
+    # Modifying remarks / duplicate re-approval of approved closing is blocked
     tamper = client.post(
         f"/api/erp/payments/cashier-closings/{cls1_id}/approve",
         json={"confirmed": True, "approval_remarks": "Altered after approval"},

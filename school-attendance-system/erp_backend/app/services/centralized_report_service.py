@@ -551,6 +551,10 @@ class CentralizedReportService:
                     out_res = self._payment_reporting_repo.query_outstanding_fees(
                         cur,
                         school_id=school_id,
+                        academic_year_id=None,
+                        class_id=None,
+                        student_id=None,
+                        overdue_only=False,
                         limit=1,
                         offset=0,
                     )

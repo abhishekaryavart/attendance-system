@@ -329,6 +329,22 @@ def get_receipt_document_data(receipt_id: str):
     return _no_store_receipt_response(data, "Authorized receipt document data retrieved")
 
 
+@payments_bp.route("/receipts/<receipt_id>/share-contacts", methods=["GET"])
+@require_permissions("payments:receipts:read", scope="school")
+@require_entitlement("PAYMENTS", feature_key="PDF_RECEIPT", domain_scope="ERP")
+def get_receipt_share_contacts(receipt_id: str):
+    """Retrieve explicitly linked guardian contact channels for desktop receipt sharing."""
+    ident = g.erp_identity
+    svc = current_app.extensions["receipt_service"]
+    data = svc.get_receipt_share_contacts(
+        school_id=ident.school_id,
+        actor_id=ident.user_id,
+        actor_role=ident.role,
+        receipt_id=receipt_id,
+    )
+    return _no_store_receipt_response(data, "Authorized receipt guardian contacts retrieved")
+
+
 @payments_bp.route("/<payment_id>/refund-eligibility", methods=["GET"])
 @require_permissions("payments:refunds:read", scope="school")
 @require_entitlement("PAYMENTS", domain_scope="ERP")
@@ -595,6 +611,28 @@ def bounce_cheque(payment_id: str):
         result,
         "Idempotent cheque bounce replayed" if result.get("idempotent_replay") else "Cheque bounce recorded",
     )
+
+
+@payments_bp.route("/dashboard-summary", methods=["GET"])
+@require_permissions("payments:reports:read", scope="school")
+@require_entitlement("PAYMENTS", domain_scope="ERP")
+def get_fee_dashboard_summary():
+    """Retrieve single-request session/month-wise Fee Dashboard summary (Step 14.4G.19)."""
+    ident = g.erp_identity
+    svc = current_app.extensions["payment_reporting_service"]
+    data = svc.get_fee_dashboard_summary(
+        school_id=ident.school_id,
+        actor_id=ident.user_id,
+        actor_role=ident.role,
+        filters={
+            "academic_year_id": request.args.get("academic_year_id"),
+            "view_mode": request.args.get("view_mode"),
+            "month": request.args.get("month"),
+            "from_date": request.args.get("from_date"),
+            "to_date": request.args.get("to_date"),
+        },
+    )
+    return _no_store_receipt_response(data, "Fee dashboard summary retrieved")
 
 
 @payments_bp.route("/reports/<report_name>", methods=["GET"])

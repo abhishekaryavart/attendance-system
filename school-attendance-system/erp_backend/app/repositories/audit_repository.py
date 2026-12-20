@@ -92,18 +92,36 @@ class AuditRepository(BaseRepository):
             for r in rows
         ]
 
-    def list_platform_audit_logs(self, cur, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+    def list_platform_audit_logs(
+        self,
+        cur,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        school_id: str | None = None,
+        category: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if school_id:
+            clauses.append("(details->>'school_id' = %s OR target_id::text = %s)")
+            params.extend([school_id, school_id])
+        if category:
+            clauses.append("category = %s")
+            params.append(category)
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = self.fetch_all(
             cur,
-            """
+            f"""
             SELECT id::text, actor_user_id::text, actor_user_code, actor_role,
                    action, category, result, severity, target_type, target_id::text,
                    target_code, details, ip_address, request_id, created_at
             FROM platform_audit_logs
+            {where_sql}
             ORDER BY created_at DESC
             LIMIT %s OFFSET %s;
             """,
-            (limit, offset),
+            (*params, limit, offset),
         )
         return [
             {
@@ -205,18 +223,36 @@ class AuditRepository(BaseRepository):
             for r in rows
         ]
 
-    def list_platform_audit_logs(self, cur, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+    def list_platform_audit_logs(
+        self,
+        cur,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        school_id: str | None = None,
+        category: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if school_id:
+            clauses.append("(details->>'school_id' = %s OR target_id::text = %s)")
+            params.extend([school_id, school_id])
+        if category:
+            clauses.append("category = %s")
+            params.append(category)
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = self.fetch_all(
             cur,
-            """
+            f"""
             SELECT id::text, actor_user_id::text, actor_user_code, actor_role,
                    action, category, result, severity, target_type, target_id::text,
                    target_code, details, ip_address, request_id, created_at
             FROM platform_audit_logs
+            {where_sql}
             ORDER BY created_at DESC
             LIMIT %s OFFSET %s;
             """,
-            (limit, offset),
+            (*params, limit, offset),
         )
         return [
             {

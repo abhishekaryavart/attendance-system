@@ -17,6 +17,7 @@ from app.repositories.cheque_repository import ChequePaymentRow, ChequeRepositor
 from app.repositories.payment_repository import PaymentRepository
 from app.repositories.reversal_repository import PaymentReversalRepository
 from app.services.academic_helpers import parse_iso_date
+from app.utils.timezone import school_today_date
 from app.services.billing_math import ZERO, money_str, to_money
 from app.services.id_generator import IDGenerator
 from app.services.payment_reversal_service import (
@@ -217,14 +218,15 @@ class ChequeService:
         raw_chq_date = payload.get("cheque_date") if payload.get("cheque_date") is not None else payload.get("instrument_date")
         if raw_chq_date is None:
             raise ValidationError("Field 'cheque_date' is required.", error_code="MISSING_CHEQUE_DATE")
+        today_local = school_today_date()
         cheque_date = parse_iso_date(raw_chq_date, "cheque_date")
-        if cheque_date.year < 2000 or cheque_date > (date.today() + timedelta(days=180)):
+        if cheque_date.year < 2000 or cheque_date > (today_local + timedelta(days=180)):
             raise ValidationError("Field 'cheque_date' is outside valid operational date bounds.", error_code="INVALID_CHEQUE_DATE")
 
         deposit_date: date | None = None
         if payload.get("deposit_date") is not None:
             deposit_date = parse_iso_date(payload.get("deposit_date"), "deposit_date")
-            if deposit_date < cheque_date or deposit_date > (date.today() + timedelta(days=30)):
+            if deposit_date < cheque_date or deposit_date > (today_local + timedelta(days=30)):
                 raise ValidationError("Field 'deposit_date' must be on/after cheque_date.", error_code="INVALID_DEPOSIT_DATE")
 
         raw_allocs = payload.get("allocations")

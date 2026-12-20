@@ -248,6 +248,14 @@ window.showToast = function showToast(message, type, options) {
         : String(message || '').trim();
     if (!safeMsg) return null;
 
+    const nowMs = Date.now();
+    const dedupKey = `${cleanType}:${safeMsg}`;
+    if (window._indicproLastToastKey === dedupKey && (nowMs - (window._indicproLastToastTs || 0)) < 1000) {
+        return null;
+    }
+    window._indicproLastToastKey = dedupKey;
+    window._indicproLastToastTs = nowMs;
+
     const toast = document.createElement('div');
     toast.className = `indicpro-toast indicpro-toast-${cleanType}`;
     toast.setAttribute('role', 'alert');
@@ -568,6 +576,7 @@ function _hookLegacyPageAlerts() {
         'showDeviceAlert',
         'showStuAlert',
         'showTrAlert',
+        'showFeeAlert',
     ];
     fnNames.forEach((name) => {
         const orig = window[name];
@@ -590,6 +599,73 @@ function _hookLegacyPageAlerts() {
         }
     });
 }
+
+window.ErpCentralCache = (function () {
+    let _master = null;
+    let _masterPromise = null;
+
+    async function getMaster(force) {
+        if (!force && _master) return _master;
+        if (_masterPromise && !force) return _masterPromise;
+        _masterPromise = fetch('/api/desktop/erp/cache/master')
+            .then((r) => r.json())
+            .then((body) => {
+                if (body && body.success && body.data) {
+                    _master = body.data;
+                }
+                return _master || {};
+            })
+            .catch(() => _master || {})
+            .finally(() => {
+                _masterPromise = null;
+            });
+        return _masterPromise;
+    }
+
+    async function refresh() {
+        const res = await fetch('/api/desktop/erp/cache/refresh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (res.ok && body && body.success && body.data) {
+            if (body.data.master) _master = body.data.master;
+            else _master = null;
+            return body.data;
+        }
+        throw new Error((body && body.error && body.error.message) || 'Cache refresh failed.');
+    }
+
+    async function getStatus() {
+        const res = await fetch('/api/desktop/erp/cache/status');
+        const body = await res.json().catch(() => ({}));
+        return (body && body.success && body.data && body.data.cache_status) || {};
+    }
+
+    async function search(params) {
+        const qs = new URLSearchParams();
+        const opts = params || {};
+        ['q', 'academic_year_id', 'class_id', 'section_id', 'roll_no', 'status', 'limit', 'source'].forEach((k) => {
+            if (opts[k] !== undefined && opts[k] !== null && String(opts[k]).trim() !== '') {
+                qs.set(k, String(opts[k]).trim());
+            }
+        });
+        const res = await fetch('/api/desktop/erp/cache/search?' + qs.toString());
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body || !body.success) {
+            return { source: 'OFFLINE', offline_mode: res.status >= 500, students: [], guardian_groups: [], status: {} };
+        }
+        return body.data || { source: 'CACHE', students: [], guardian_groups: [] };
+    }
+
+    function clearLocal() {
+        _master = null;
+        _masterPromise = null;
+    }
+
+    return { getMaster, refresh, getStatus, search, clearLocal };
+})();
 
 (function init() {
     function setup() {

@@ -19,16 +19,61 @@ Security & architectural invariants:
 
 from __future__ import annotations
 
+import logging
 import secrets
 import threading
 import time
 from typing import Any, Mapping
 from unittest.mock import NonCallableMock
+from urllib.parse import urlparse
 
 import requests
 from flask import session
 
 from desktop_app.config import DesktopConfig, validate_service_base_url
+from desktop_app.erp_cache import CacheScope, ERPCentralCache
+
+erp_logger = logging.getLogger("indicpro.erp")
+if not erp_logger.handlers:
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(message)s"))
+    erp_logger.addHandler(_h)
+    erp_logger.setLevel(logging.INFO)
+
+
+def _sanitize_url_for_log(raw_url: str) -> str:
+    """Return scheme://host[:port]/path with credentials, query strings, and fragments stripped."""
+    try:
+        p = urlparse(str(raw_url or ""))
+        host = p.hostname or ""
+        if not host:
+            return "<invalid-url>"
+        port = f":{p.port}" if p.port else ""
+        return f"{p.scheme}://{host}{port}{p.path or '/'}"
+    except Exception:
+        return "<unparseable-url>"
+
+
+def log_erp_timing(
+    method: str,
+    url: str,
+    status_or_err: int | str,
+    elapsed_ms: float,
+    *,
+    error_code: str = "",
+    request_id: str = "",
+) -> None:
+    safe_url = _sanitize_url_for_log(url)
+    extra = ""
+    if error_code:
+        extra += f" code={error_code}"
+    if request_id:
+        extra += f" request_id={request_id}"
+    msg = f"[ERP_TIMING] {str(method or 'GET').upper()} {safe_url} status={status_or_err}{extra} elapsed_ms={elapsed_ms:.1f}"
+    if isinstance(status_or_err, int) and status_or_err < 400 and elapsed_ms < 2000.0:
+        erp_logger.info(msg)
+    else:
+        erp_logger.warning(msg)
 
 SAFE_RETRY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 LEGACY_EXCHANGEABLE_ROLES = frozenset({"TEACHER_ADMIN", "TEACHER", "QR_OPERATOR", "QR_STAFF"})
@@ -99,6 +144,8 @@ _CASHIER_DESKTOP_PERMISSIONS: frozenset[str] = frozenset(
         "billing:invoices:preview",
         "billing:invoices:generate",
         "billing:invoices:pdf",
+        "billing:supplementary_charges:preview",
+        "billing:supplementary_charges:create",
         "payments:read",
         "payments:preview",
         "payments:collect",
@@ -357,15 +404,76 @@ class ERPApiClient:
             url = DesktopConfig.get_erp_api_url()
             return url, None
         except ValueError as exc:
+            msg = str(exc)
+            code = (
+                "ERP_URL_NOT_CONFIGURED"
+                if "explicitly configured" in msg.lower()
+                else "HTTPS_REQUIRED_IN_PRODUCTION"
+            )
             return None, {
                 "ok": False,
                 "status_code": 503,
                 "data": None,
                 "error": {
-                    "code": "HTTPS_REQUIRED_IN_PRODUCTION",
-                    "message": str(exc),
+                    "code": code,
+                    "message": msg,
                 },
             }
+
+    @staticmethod
+    def _format_connection_error(
+        exc: requests.RequestException,
+        *,
+        base_url: str | None = None,
+        endpoint: str | None = None,
+        prefix: str = "ERP backend is currently unreachable",
+    ) -> dict[str, Any]:
+        target = (base_url or "").strip() or "the configured ERP endpoint"
+        raw_text = str(exc or "")
+        lowered = raw_text.lower()
+        is_loopback = "127.0.0.1" in target or "localhost" in target
+        is_refused = (
+            "10061" in raw_text
+            or "connection refused" in lowered
+            or "actively refused" in lowered
+            or "failed to establish a new connection" in lowered
+        )
+        if isinstance(exc, requests.Timeout):
+            err: dict[str, Any] = {
+                "code": "ERP_REQUEST_TIMEOUT",
+                "message": (
+                    f"ERP backend request timed out while contacting {target}. "
+                    "Please check the staging SSH tunnel or server load and retry."
+                ),
+                "recovery_hint": "Verify tunnel connectivity and click Reconnect ERP or retry the request.",
+            }
+        elif is_loopback and is_refused:
+            err = {
+                "code": "ERP_BACKEND_UNAVAILABLE",
+                "message": (
+                    f"{prefix}: local ERP tunnel at {target} is not reachable (connection refused). "
+                    "Start the staging SSH tunnel to VPS 127.0.0.1:5001, then click Reconnect ERP. "
+                    "Staff Attendance remains active."
+                ),
+                "recovery_hint": (
+                    "Launch via start_staging_desktop.ps1 / start_staging_desktop.bat or open the SSH tunnel "
+                    "to 127.0.0.1:15001 -> 127.0.0.1:5001, then click Reconnect ERP."
+                ),
+            }
+        else:
+            err = {
+                "code": "ERP_BACKEND_UNAVAILABLE",
+                "message": f"{prefix} at {target} ({type(exc).__name__}). Staff Attendance remains active.",
+                "recovery_hint": "Verify the ERP service and network connectivity, then click Reconnect ERP.",
+            }
+        if endpoint:
+            err["endpoint"] = endpoint
+        return {
+            "ok": False,
+            "status_code": 503,
+            "data": None,
+            "error": err,
+        }
 
     @staticmethod
     def resolve_legacy_base_url() -> tuple[str | None, dict[str, Any] | None]:
@@ -417,22 +525,64 @@ class ERPApiClient:
 
         # Respect unittest.mock patches on requests.<method> or requests.request in offline tests
         method_fn = getattr(requests, upper.lower(), None)
-        if isinstance(method_fn, NonCallableMock):
-            return method_fn(url, **kwargs)
-        if isinstance(getattr(requests, "request", None), NonCallableMock):
-            return requests.request(upper, url, **kwargs)
-
-        return self._get_http_session().request(upper, url, **kwargs)
+        t0 = time.monotonic()
+        try:
+            if isinstance(method_fn, NonCallableMock):
+                resp = method_fn(url, **kwargs)
+            elif isinstance(getattr(requests, "request", None), NonCallableMock):
+                resp = requests.request(upper, url, **kwargs)
+            else:
+                resp = self._get_http_session().request(upper, url, **kwargs)
+            status_code = int(getattr(resp, "status_code", 0) or 0)
+            err_code = ""
+            req_id = ""
+            if status_code >= 400:
+                try:
+                    hdrs = getattr(resp, "headers", None)
+                    if hdrs:
+                        req_id = str(hdrs.get("X-Request-ID") or "").strip()[:64]
+                    b = resp.json()
+                    if isinstance(b, dict):
+                        if not req_id and b.get("request_id"):
+                            req_id = str(b.get("request_id")).strip()[:64]
+                        e = b.get("error")
+                        if isinstance(e, dict) and e.get("code"):
+                            err_code = str(e.get("code")).strip()[:64]
+                        elif isinstance(e, str) and e:
+                            err_code = e.strip()[:64]
+                except Exception:
+                    pass
+            log_erp_timing(
+                upper,
+                url,
+                status_code,
+                (time.monotonic() - t0) * 1000.0,
+                error_code=err_code,
+                request_id=req_id,
+            )
+            return resp
+        except requests.RequestException as exc:
+            log_erp_timing(upper, url, f"ERR:{type(exc).__name__}", (time.monotonic() - t0) * 1000.0)
+            raise
 
     @staticmethod
     def _parse_erp_response(resp: requests.Response) -> dict[str, Any]:
         status = int(getattr(resp, "status_code", 503) or 503)
+        req_id = ""
+        try:
+            hdrs = getattr(resp, "headers", None)
+            if hdrs:
+                req_id = str(hdrs.get("X-Request-ID") or "").strip()[:64]
+        except Exception:
+            req_id = ""
         try:
             body = resp.json()
         except Exception:
             body = None
 
         if isinstance(body, dict):
+            if not req_id and body.get("request_id"):
+                req_id = str(body.get("request_id")).strip()[:64]
             if body.get("success") is True and "data" in body:
                 return {
                     "ok": 200 <= status < 300,
@@ -443,38 +593,47 @@ class ERPApiClient:
                 }
             if isinstance(body.get("error"), dict):
                 err = body["error"]
+                err_out = {
+                    "code": str(err.get("code") or f"HTTP_{status}"),
+                    "message": sanitize_client_error_message(err.get("message"), "ERP request failed."),
+                    "details": err.get("details"),
+                }
+                if req_id:
+                    err_out["request_id"] = req_id
                 return {
                     "ok": False,
                     "status_code": status,
                     "data": None,
-                    "error": {
-                        "code": str(err.get("code") or f"HTTP_{status}"),
-                        "message": sanitize_client_error_message(err.get("message"), "ERP request failed."),
-                        "details": err.get("details"),
-                    },
+                    "error": err_out,
                 }
             if "error" in body or "message" in body:
+                err_out = {
+                    "code": str(body.get("error") or f"HTTP_{status}").upper(),
+                    "message": sanitize_client_error_message(
+                        body.get("message") or body.get("error"),
+                        "ERP request failed.",
+                    ),
+                }
+                if req_id:
+                    err_out["request_id"] = req_id
                 return {
                     "ok": False,
                     "status_code": status,
                     "data": None,
-                    "error": {
-                        "code": str(body.get("error") or f"HTTP_{status}").upper(),
-                        "message": sanitize_client_error_message(
-                            body.get("message") or body.get("error"),
-                            "ERP request failed.",
-                        ),
-                    },
+                    "error": err_out,
                 }
 
+        err_fallback: dict[str, Any] = {
+            "code": "INVALID_ERP_RESPONSE",
+            "message": "Received unexpected response format from ERP service.",
+        }
+        if req_id:
+            err_fallback["request_id"] = req_id
         return {
             "ok": False,
             "status_code": status if status >= 400 else 502,
             "data": None,
-            "error": {
-                "code": "INVALID_ERP_RESPONSE",
-                "message": "Received unexpected response format from ERP service.",
-            },
+            "error": err_fallback,
         }
 
     # ------------------------------------------------------------------
@@ -483,10 +642,17 @@ class ERPApiClient:
 
     def fetch_readiness(self, *, force: bool = False) -> dict[str, Any]:
         cached = session.get("erp_readiness")
-        fetched_at = float(session.get("erp_readiness_fetched_at") or 0)
-        now = time.time()
-        if not force and isinstance(cached, dict) and (now - fetched_at) < DesktopConfig.ERP_ACCESS_CACHE_TTL_SECONDS:
-            return cached
+        fetched_mono = session.get("erp_readiness_mono")
+        now_mono = time.monotonic()
+        if not force and isinstance(cached, dict):
+            if isinstance(fetched_mono, (int, float)):
+                if 0.0 <= (now_mono - float(fetched_mono)) < DesktopConfig.ERP_ACCESS_CACHE_TTL_SECONDS:
+                    return cached
+            else:
+                legacy_at = session.get("erp_readiness_fetched_at")
+                if isinstance(legacy_at, (int, float)) and 0.0 <= (time.time() - float(legacy_at)) < DesktopConfig.ERP_ACCESS_CACHE_TTL_SECONDS:
+                    session["erp_readiness_mono"] = now_mono
+                    return cached
 
         base_url, url_err = self.resolve_erp_base_url()
         if url_err:
@@ -500,7 +666,8 @@ class ERPApiClient:
                 "message": url_err["error"]["message"],
             }
             session["erp_readiness"] = state
-            session["erp_readiness_fetched_at"] = now
+            session["erp_readiness_mono"] = time.monotonic()
+            session["erp_readiness_fetched_at"] = session["erp_readiness_mono"]
             return state
 
         try:
@@ -534,45 +701,279 @@ class ERPApiClient:
                     "message": err.get("message") or "ERP database schema is not ready.",
                 }
         except requests.RequestException as exc:
+            conn_err = self._format_connection_error(
+                exc,
+                base_url=base_url,
+                endpoint="/api/erp/ready",
+                prefix="ERP backend unavailable",
+            )
             state = {
                 "reachable": False,
                 "ready": False,
                 "applied_migrations": 0,
                 "migration_020_applied": False,
                 "migration_021_applied": False,
-                "error_code": "ERP_BACKEND_UNAVAILABLE",
-                "message": f"ERP backend unavailable: {exc}",
+                "error_code": conn_err["error"]["code"],
+                "message": conn_err["error"]["message"],
+                "recovery_hint": conn_err["error"].get("recovery_hint"),
             }
 
         session["erp_readiness"] = state
-        session["erp_readiness_fetched_at"] = now
+        session["erp_readiness_mono"] = time.monotonic()
+        session["erp_readiness_fetched_at"] = session["erp_readiness_mono"]
         return state
 
     def invalidate_access_cache(self) -> None:
         session.pop("erp_access", None)
+        session.pop("erp_access_mono", None)
         session.pop("erp_access_fetched_at", None)
+        session.pop("erp_access_verified", None)
+        session.pop("erp_access_last_verified_server_utc", None)
+        ERPCentralCache.invalidate(self.get_cache_scope(), categories=("access",))
+
+    def reconnect_school_erp(self) -> dict[str, Any]:
+        """Re-check ERP backend readiness and re-establish an active school ERP session without restarting desktop."""
+        readiness = self.fetch_readiness(force=True)
+        if not readiness.get("reachable"):
+            err_obj = {
+                "code": readiness.get("error_code") or "ERP_BACKEND_UNAVAILABLE",
+                "message": readiness.get("message") or "ERP backend is unreachable.",
+                "recovery_hint": readiness.get("recovery_hint"),
+                "endpoint": "/api/erp/ready",
+            }
+            session["erp_state"] = "UNAVAILABLE"
+            session["erp_last_error"] = err_obj
+            return {
+                "ok": False,
+                "status_code": 503,
+                "data": {"readiness": readiness},
+                "error": err_obj,
+            }
+
+        role = str(session.get("role") or "").upper()
+        school_id = str(session.get("school_id") or "").strip()
+        auth_source = str(session.get("auth_source") or "").upper()
+        legacy_jwt = session.get("admin_jwt")
+        has_valid_erp_jwt = (
+            isinstance(session.get("erp_jwt"), str)
+            and bool(session["erp_jwt"].strip())
+            and float(session.get("erp_exp") or 0) > (time.time() + 15)
+        )
+
+        if auth_source == "ERP_CASHIER":
+            if not has_valid_erp_jwt:
+                self.clear_school_erp_session()
+                return {
+                    "ok": False,
+                    "status_code": 401,
+                    "data": {"readiness": readiness},
+                    "error": {
+                        "code": "CASHIER_REAUTH_REQUIRED",
+                        "message": "ERP backend is online, but your Cashier session expired. Please sign in again.",
+                    },
+                }
+        else:
+            if (not has_valid_erp_jwt or session.get("erp_state") != "READY") and legacy_jwt and role in LEGACY_EXCHANGEABLE_ROLES and school_id:
+                ex_res = self.exchange_legacy_token(
+                    legacy_token=str(legacy_jwt),
+                    expected_role=role,
+                    expected_school_id=school_id,
+                )
+                if not ex_res["ok"]:
+                    return ex_res
+            elif not has_valid_erp_jwt:
+                return {
+                    "ok": False,
+                    "status_code": 401,
+                    "data": {"readiness": readiness},
+                    "error": {
+                        "code": "ERP_REAUTH_REQUIRED",
+                        "message": "ERP backend is online, but a fresh sign-in is required to establish an ERP session.",
+                    },
+                }
+
+        self.invalidate_access_cache()
+        access = self.fetch_effective_access(force=True)
+        if not access:
+            last_err = session.get("erp_last_error") if isinstance(session.get("erp_last_error"), dict) else None
+            err_obj = last_err or {
+                "code": "ERP_ACCESS_UNAVAILABLE",
+                "message": "ERP backend is reachable, but effective permissions could not be loaded.",
+                "endpoint": "/api/erp/school/effective-access",
+            }
+            return {
+                "ok": False,
+                "status_code": 503,
+                "data": {"readiness": readiness},
+                "error": err_obj,
+            }
+
+        session["erp_state"] = "READY"
+        session.pop("erp_last_error", None)
+        preload_status = self.preload_central_cache(
+            force=True,
+            access=access,
+            async_stage1=True,
+            background=not _is_requests_mocked("get"),
+        )
+        return {
+            "ok": True,
+            "status_code": 200,
+            "data": {
+                "readiness": readiness,
+                "effective_access": access,
+                "cache_status": preload_status,
+            },
+            "error": None,
+        }
+
+    def get_cache_scope(self) -> CacheScope | None:
+        ident = session.get("erp_identity") if isinstance(session.get("erp_identity"), dict) else {}
+        admin_user = session.get("admin_user") if isinstance(session.get("admin_user"), dict) else {}
+        school_id = session.get("school_id") or ident.get("school_id")
+        role = session.get("role") or ident.get("role")
+        user_id = ident.get("user_id") or admin_user.get("id") or admin_user.get("username")
+        return ERPCentralCache.make_scope(
+            school_id=str(school_id or ""),
+            user_id=str(user_id or ""),
+            role=str(role or ""),
+        )
+
+    def preload_central_cache(
+        self,
+        *,
+        force: bool = False,
+        background: bool | None = None,
+        async_stage1: bool = False,
+        allow_async_when_mocked: bool = False,
+        stage2_delay_seconds: float | None = None,
+        access: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Trigger staged essential + background directory cache preload for current school ERP session."""
+        scope = self.get_cache_scope()
+        token = session.get("erp_jwt")
+        if scope is None or not isinstance(token, str) or not token.strip():
+            return {"active": False, "stage1_ready": False, "stage2_ready": False}
+        role = str(session.get("role") or "").upper()
+        perms = ROLE_DESKTOP_PERMISSIONS.get(role, frozenset())
+        eff_access = access if isinstance(access, dict) else self.fetch_effective_access(force=force)
+        ident = session.get("erp_identity") if isinstance(session.get("erp_identity"), dict) else {}
+        if not isinstance(eff_access, dict):
+            return ERPCentralCache.get_status(scope)
+
+        mocked = _is_requests_mocked("get")
+        if async_stage1 and (allow_async_when_mocked or not mocked):
+            return ERPCentralCache.preload_progressive_background(
+                self,
+                school_id=scope[0],
+                user_id=scope[1],
+                role=scope[2],
+                token=token.strip(),
+                access=eff_access,
+                role_perms=perms,
+                identity=ident,
+                force=force,
+                stage2_delay_seconds=0.0 if mocked else stage2_delay_seconds,
+            )
+
+        st1 = ERPCentralCache.preload_essential(
+            self,
+            school_id=scope[0],
+            user_id=scope[1],
+            role=scope[2],
+            token=token.strip(),
+            access=eff_access,
+            role_perms=perms,
+            identity=ident,
+            force=force,
+        )
+        if st1.get("offline_mode"):
+            return st1
+        run_bg = (not mocked) if background is None else bool(background)
+        return ERPCentralCache.preload_directory_background(
+            self,
+            school_id=scope[0],
+            user_id=scope[1],
+            role=scope[2],
+            token=token.strip(),
+            access=eff_access,
+            role_perms=perms,
+            background=run_bg,
+            force=force,
+        )
+
+    @staticmethod
+    def _cached_subscription_elapsed_monotonically(cached: dict[str, Any], elapsed_seconds: float) -> bool:
+        subs = cached.get("subscriptions") if isinstance(cached.get("subscriptions"), dict) else {}
+        for sub in subs.values():
+            if not isinstance(sub, dict) or not sub.get("is_valid"):
+                continue
+            rem = sub.get("remaining_seconds")
+            if isinstance(rem, (int, float)) and elapsed_seconds >= float(rem):
+                return True
+        return False
 
     def fetch_effective_access(self, *, force: bool = False) -> dict[str, Any] | None:
         cached = session.get("erp_access")
-        fetched_at = float(session.get("erp_access_fetched_at") or 0)
-        now = time.time()
-        if not force and isinstance(cached, dict) and (now - fetched_at) < DesktopConfig.ERP_ACCESS_CACHE_TTL_SECONDS:
-            return cached
+        fetched_mono = session.get("erp_access_mono")
+        now_mono = time.monotonic()
+        if not force and isinstance(cached, dict):
+            if isinstance(fetched_mono, (int, float)):
+                elapsed = now_mono - float(fetched_mono)
+                if (
+                    0.0 <= elapsed < DesktopConfig.ERP_ACCESS_CACHE_TTL_SECONDS
+                    and not self._cached_subscription_elapsed_monotonically(cached, elapsed)
+                ):
+                    return cached
+            else:
+                legacy_at = session.get("erp_access_fetched_at")
+                if isinstance(legacy_at, (int, float)) and 0.0 <= (time.time() - float(legacy_at)) < DesktopConfig.ERP_ACCESS_CACHE_TTL_SECONDS:
+                    session["erp_access_mono"] = now_mono
+                    return cached
 
         if not session.get("erp_jwt") and not session.get("admin_jwt"):
             return None
 
         res = self.request("GET", "/api/erp/school/effective-access", scope="school")
         if res["ok"] and isinstance(res["data"], dict):
-            session["erp_access"] = res["data"]
-            session["erp_access_fetched_at"] = now
+            fresh_mono = time.monotonic()
+            data = dict(res["data"])
+            data.setdefault("verification_status", "VERIFIED")
+            session["erp_access"] = data
+            session["erp_access_mono"] = fresh_mono
+            session["erp_access_fetched_at"] = fresh_mono
+            session["erp_access_verified"] = True
+            if data.get("server_time_utc"):
+                session["erp_access_last_verified_server_utc"] = data.get("server_time_utc")
             session["erp_state"] = "READY"
-            return res["data"]
+            return data
         if res.get("status_code") in (401, 403):
             session.pop("erp_access", None)
+            session.pop("erp_access_mono", None)
             session.pop("erp_access_fetched_at", None)
+            session.pop("erp_access_verified", None)
+            session.pop("erp_access_last_verified_server_utc", None)
             return None
-        return cached if isinstance(cached, dict) else None
+        session["erp_access_verified"] = False
+        session["erp_state"] = "UNAVAILABLE"
+        if isinstance(cached, dict):
+            offline_copy = dict(cached)
+            offline_copy["verification_status"] = "UNVERIFIED_OFFLINE"
+            offline_copy["last_verified_server_utc"] = session.get("erp_access_last_verified_server_utc") or cached.get("server_time_utc")
+            if isinstance(fetched_mono, (int, float)) and self._cached_subscription_elapsed_monotonically(
+                cached, max(0.0, now_mono - float(fetched_mono))
+            ):
+                # Do not continue asserting cached validity if monotonic window passed expiry while offline.
+                subs = {}
+                for k, v in (cached.get("subscriptions") or {}).items():
+                    if isinstance(v, dict):
+                        vc = dict(v)
+                        vc["is_valid"] = False
+                        vc["effective_status"] = "EXPIRED"
+                        subs[k] = vc
+                offline_copy["subscriptions"] = subs
+            return offline_copy
+        return None
 
     # ------------------------------------------------------------------
     # Authentication, Exchange, Verification & Revocation
@@ -630,21 +1031,20 @@ class ERPApiClient:
                 timeout=(DesktopConfig.ERP_CONNECT_TIMEOUT, DesktopConfig.ERP_SHORT_TIMEOUT + 3.0),
             )
         except requests.RequestException as exc:
-            err_res = {
-                "ok": False,
-                "status_code": 503,
-                "data": None,
-                "error": {
-                    "code": "ERP_BACKEND_UNAVAILABLE",
-                    "message": f"ERP service is unreachable ({exc}). Staff Attendance remains active.",
-                },
-            }
+            err_res = self._format_connection_error(
+                exc,
+                base_url=base_url,
+                endpoint="/api/erp/auth/exchange",
+                prefix="ERP service is unreachable",
+            )
             session["erp_state"] = "UNAVAILABLE"
             session["erp_last_error"] = err_res["error"]
             return err_res
 
         parsed = self._parse_erp_response(resp)
         if not parsed["ok"] or not isinstance(parsed["data"], dict):
+            if isinstance(parsed.get("error"), dict):
+                parsed["error"].setdefault("endpoint", "/api/erp/auth/exchange")
             session["erp_state"] = "UNAVAILABLE" if parsed["status_code"] >= 500 else "DENIED"
             session["erp_last_error"] = parsed.get("error")
             return parsed
@@ -728,15 +1128,12 @@ class ERPApiClient:
                 timeout=(DesktopConfig.ERP_CONNECT_TIMEOUT, DesktopConfig.ERP_READ_TIMEOUT),
             )
         except requests.RequestException as exc:
-            return {
-                "ok": False,
-                "status_code": 503,
-                "data": None,
-                "error": {
-                    "code": "ERP_BACKEND_UNAVAILABLE",
-                    "message": f"ERP authentication service unavailable: {exc}",
-                },
-            }
+            return self._format_connection_error(
+                exc,
+                base_url=base_url,
+                endpoint="/api/erp/auth/cashier/login",
+                prefix="ERP authentication service unavailable",
+            )
 
         parsed = self._parse_erp_response(resp)
         if not parsed["ok"] or not isinstance(parsed["data"], dict):
@@ -795,8 +1192,14 @@ class ERPApiClient:
             "school_id": id_school,
         }
         session["erp_state"] = "READY"
-        self.fetch_effective_access(force=True)
+        eff_access = self.fetch_effective_access(force=True)
         self.fetch_readiness(force=True)
+        self.preload_central_cache(
+            force=True,
+            access=eff_access,
+            async_stage1=True,
+            background=not _is_requests_mocked("get"),
+        )
         return {
             "ok": True,
             "status_code": 200,
@@ -826,15 +1229,12 @@ class ERPApiClient:
             )
         except requests.RequestException as exc:
             session["erp_platform_state"] = "UNAVAILABLE"
-            return {
-                "ok": False,
-                "status_code": 503,
-                "data": None,
-                "error": {
-                    "code": "ERP_BACKEND_UNAVAILABLE",
-                    "message": f"ERP platform service unavailable: {exc}",
-                },
-            }
+            return self._format_connection_error(
+                exc,
+                base_url=base_url,
+                endpoint="/api/erp/auth/super-admin/login",
+                prefix="ERP platform service unavailable",
+            )
 
         parsed = self._parse_erp_response(resp)
         if not parsed["ok"] or not isinstance(parsed["data"], dict):
@@ -907,6 +1307,12 @@ class ERPApiClient:
 
     @staticmethod
     def clear_school_erp_session() -> None:
+        ident = session.get("erp_identity") if isinstance(session.get("erp_identity"), dict) else {}
+        admin_user = session.get("admin_user") if isinstance(session.get("admin_user"), dict) else {}
+        ERPCentralCache.clear_school_or_user(
+            school_id=str(session.get("school_id") or ident.get("school_id") or ""),
+            user_id=str(ident.get("user_id") or admin_user.get("id") or admin_user.get("username") or ""),
+        )
         for key in (
             "erp_jwt",
             "erp_exp",
@@ -1116,26 +1522,13 @@ class ERPApiClient:
                 files=files,
                 timeout=timeout,
             )
-        except requests.Timeout:
-            return {
-                "ok": False,
-                "status_code": 503,
-                "data": None,
-                "error": {
-                    "code": "ERP_REQUEST_TIMEOUT",
-                    "message": "ERP backend request timed out. Please retry.",
-                },
-            }
         except requests.RequestException as exc:
-            return {
-                "ok": False,
-                "status_code": 503,
-                "data": None,
-                "error": {
-                    "code": "ERP_BACKEND_UNAVAILABLE",
-                    "message": f"ERP backend is currently unreachable: {exc}",
-                },
-            }
+            return self._format_connection_error(
+                exc,
+                base_url=base_url,
+                endpoint=clean_path,
+                prefix="ERP backend is currently unreachable",
+            )
 
         parsed = self._parse_erp_response(resp)
 
@@ -1189,15 +1582,15 @@ class ERPApiClient:
                 )
                 parsed = self._parse_erp_response(retry_resp)
             except requests.RequestException as exc:
-                return {
-                    "ok": False,
-                    "status_code": 503,
-                    "data": None,
-                    "error": {
-                        "code": "ERP_BACKEND_UNAVAILABLE",
-                        "message": f"ERP backend became unreachable during retry: {exc}",
-                    },
-                }
+                return self._format_connection_error(
+                    exc,
+                    base_url=base_url,
+                    endpoint=clean_path,
+                    prefix="ERP backend became unreachable during retry",
+                )
+
+        if not parsed["ok"] and isinstance(parsed.get("error"), dict):
+            parsed["error"].setdefault("endpoint", clean_path)
 
         if parsed["status_code"] == 403 and scope == "school":
             err_code = str((parsed.get("error") or {}).get("code") or "")
@@ -1235,12 +1628,12 @@ class ERPApiClient:
                 timeout=(DesktopConfig.ERP_CONNECT_TIMEOUT, DesktopConfig.ERP_READ_TIMEOUT),
             )
         except requests.RequestException as exc:
-            return None, None, None, {
-                "ok": False,
-                "status_code": 503,
-                "data": None,
-                "error": {"code": "ERP_BACKEND_UNAVAILABLE", "message": str(exc)},
-            }
+            return None, None, None, self._format_connection_error(
+                exc,
+                base_url=base_url,
+                endpoint=clean_path,
+                prefix="ERP file service is unreachable",
+            )
 
         if resp.status_code == 401 and scope == "school" and session.get("admin_jwt"):
             ex = self.exchange_legacy_token(
@@ -1250,13 +1643,21 @@ class ERPApiClient:
             )
             if ex["ok"]:
                 headers["Authorization"] = f"Bearer {session['erp_jwt']}"
-                resp = self._raw_http(
-                    "GET",
-                    f"{base_url}{clean_path}",
-                    headers=headers,
-                    params=params,
-                    timeout=(DesktopConfig.ERP_CONNECT_TIMEOUT, DesktopConfig.ERP_READ_TIMEOUT),
-                )
+                try:
+                    resp = self._raw_http(
+                        "GET",
+                        f"{base_url}{clean_path}",
+                        headers=headers,
+                        params=params,
+                        timeout=(DesktopConfig.ERP_CONNECT_TIMEOUT, DesktopConfig.ERP_READ_TIMEOUT),
+                    )
+                except requests.RequestException as exc:
+                    return None, None, None, self._format_connection_error(
+                        exc,
+                        base_url=base_url,
+                        endpoint=clean_path,
+                        prefix="ERP file service became unreachable during retry",
+                    )
 
         if resp.status_code != 200:
             return None, None, None, self._parse_erp_response(resp)
@@ -1319,6 +1720,7 @@ def build_erp_navigation_context() -> dict[str, Any]:
         and "school:cashiers:read" in role_perms
         and mod_enabled("STAFF")
     )
+    can_my_subscription = has_school_erp_session and role == "TEACHER_ADMIN"
 
     active_nav_items: list[dict[str, Any]] = []
     if show_erp_school_nav:
@@ -1379,6 +1781,9 @@ def build_erp_navigation_context() -> dict[str, Any]:
         "can_erp_settings": can_erp_settings,
         "can_mobile_devices": can_mobile_devices,
         "can_cashier_admin": can_cashier_admin,
+        "can_my_subscription": can_my_subscription,
+        "erp_access_verified": bool(session.get("erp_access_verified", True)),
+        "erp_access_last_verified_server_utc": session.get("erp_access_last_verified_server_utc"),
         "erp_active_nav_items": active_nav_items,
         "erp_pending_nav_items": pending_nav_items,
         "erp_readiness": readiness,

@@ -57,7 +57,7 @@ ALLOWED_PERIOD_CREATE = frozenset(
     {"academic_year_id", "period_code", "name", "period_type", "start_date", "end_date", "due_date", "is_active"}
 )
 ALLOWED_STRUCTURE_CREATE = frozenset(
-    {"structure_code", "name", "academic_year_id", "class_id", "effective_from", "effective_to", "installment_config", "notes", "items"}
+    {"structure_code", "name", "academic_year_id", "class_id", "effective_from", "effective_to", "installment_config", "notes", "items", "finalize", "archive_overlapping"}
 )
 ALLOWED_STRUCTURE_LINE = frozenset(
     {"fee_head_id", "amount", "due_day", "late_fee_per_day", "is_optional", "installment_count", "installment_config", "effective_from", "effective_to", "is_active"}
@@ -436,6 +436,32 @@ class FeeConfigurationService:
                         raise NotFoundError("Academic session not found for this school.")
                     if ay.status == "CLOSED":
                         raise ConflictError("Cannot define billing periods in a CLOSED academic session.", error_code="SESSION_CLOSED")
+                    if ay.start_date and ay.end_date and (sdate < ay.start_date or edate > ay.end_date):
+                        raise ValidationError(
+                            f"Billing period dates ({sdate.isoformat()} to {edate.isoformat()}) must fall within academic session '{ay.year_code}' ({ay.start_date.isoformat()} to {ay.end_date.isoformat()}).",
+                            error_code="DATES_OUT_OF_SESSION",
+                        )
+                    if self._period_repo.get_by_code(cur, norm_school, ay_id, pcode) is not None:
+                        raise ConflictError(
+                            "Billing period code already exists in this academic session.",
+                            error_code="DUPLICATE_BILLING_PERIOD",
+                        )
+                    if is_act and ptype in ("MONTHLY", "QUARTERLY", "HALF_YEARLY", "ANNUAL"):
+                        existing_active = self._period_repo.list_by_school(
+                            cur,
+                            norm_school,
+                            academic_year_id=ay_id,
+                            period_type=ptype,
+                            is_active=True,
+                            limit=200,
+                            offset=0,
+                        )
+                        for ex in existing_active:
+                            if ex.start_date <= edate and ex.end_date >= sdate:
+                                raise ConflictError(
+                                    "Overlapping active billing period exists for this schedule type.",
+                                    error_code="BILLING_PERIOD_OVERLAP",
+                                )
                     row = self._period_repo.create(
                         cur, school_id=norm_school, academic_year_id=ay_id, period_code=pcode,
                         name=name, period_type=ptype, start_date=sdate, end_date=edate,
@@ -502,9 +528,62 @@ class FeeConfigurationService:
             )
         return out
 
+    def _validate_structure_window(
+        self, *, ay_start: date, ay_end: date, effective_from, effective_to,
+    ) -> None:
+        if effective_from and effective_to and effective_to < effective_from:
+            raise ValidationError("effective_to cannot precede effective_from.")
+        if (effective_from and (effective_from < ay_start or effective_from > ay_end)) or (
+            effective_to and (effective_to < ay_start or effective_to > ay_end)
+        ):
+            raise ValidationError(
+                f"Structure effective dates must fall within the academic session ({ay_start.isoformat()} to {ay_end.isoformat()}).",
+                error_code="DATES_OUT_OF_SESSION",
+            )
+
+    def _find_overlapping_live(
+        self,
+        cur,
+        *,
+        school_id: str,
+        academic_year_id: str,
+        class_id: str,
+        effective_from,
+        effective_to,
+        exclude_set_id: str | None = None,
+    ):
+        if hasattr(self._structure_repo, "find_overlapping_live_sets"):
+            return self._structure_repo.find_overlapping_live_sets(
+                cur,
+                school_id,
+                academic_year_id,
+                class_id,
+                effective_from=effective_from,
+                effective_to=effective_to,
+                exclude_set_id=exclude_set_id,
+            )
+        from datetime import date as _d
+
+        new_s = effective_from or _d(1900, 1, 1)
+        new_e = effective_to or _d(2999, 12, 31)
+        candidates = self._structure_repo.list_sets(
+            cur, school_id, academic_year_id=academic_year_id, class_id=class_id, limit=100, offset=0,
+        )
+        hits = []
+        for s in candidates:
+            if exclude_set_id and s.id == exclude_set_id:
+                continue
+            if s.status not in ("ACTIVE", "FINALIZED"):
+                continue
+            ex_s = s.effective_from or _d(1900, 1, 1)
+            ex_e = s.effective_to or _d(2999, 12, 31)
+            if ex_s <= new_e and ex_e >= new_s:
+                hits.append(s)
+        return hits
+
     def list_fee_structures(
         self, school_id: str, *, academic_year_id: str | None = None, class_id: str | None = None,
-        status: str | None = None, limit: int = 50, offset: int = 0,
+        status: str | None = None, include_items: bool = False, limit: int = 50, offset: int = 0,
     ) -> list[dict[str, Any]]:
         norm_school = parse_uuid(school_id, "school_id")
         norm_ay = parse_uuid(academic_year_id, "academic_year_id") if academic_year_id else None
@@ -515,7 +594,12 @@ class FeeConfigurationService:
                     cur, norm_school, academic_year_id=norm_ay, class_id=norm_cls,
                     status=status.strip().upper() if status else None, limit=limit, offset=offset,
                 )
-        return [serialize_structure_set(s) for s in sets]
+                if not include_items:
+                    return [serialize_structure_set(s) for s in sets]
+                return [
+                    serialize_structure_set(s, self._structure_repo.list_lines_for_set(cur, norm_school, s.id))
+                    for s in sets
+                ]
 
     def get_fee_structure(self, *, school_id: str, structure_id: str) -> dict[str, Any]:
         norm_school = parse_uuid(school_id, "school_id")
@@ -542,6 +626,8 @@ class FeeConfigurationService:
         cls_id = parse_uuid(payload.get("class_id"), "class_id")
         ef_from = parse_iso_date(payload["effective_from"], "effective_from") if payload.get("effective_from") else None
         ef_to = parse_iso_date(payload["effective_to"], "effective_to") if payload.get("effective_to") else None
+        finalize_now = parse_bool_flag(payload.get("finalize"), "finalize", default=False)
+        archive_overlapping = parse_bool_flag(payload.get("archive_overlapping"), "archive_overlapping", default=False)
         inst_cfg = payload.get("installment_config") or []
         if not isinstance(inst_cfg, list):
             raise ValidationError("installment_config must be a list.")
@@ -555,6 +641,9 @@ class FeeConfigurationService:
                         raise NotFoundError("Academic session not found for this school.")
                     if ay.status == "CLOSED":
                         raise ConflictError("Cannot create fee structure for a CLOSED academic session.", error_code="SESSION_CLOSED")
+                    self._validate_structure_window(
+                        ay_start=ay.start_date, ay_end=ay.end_date, effective_from=ef_from, effective_to=ef_to,
+                    )
                     cls = self._class_repo.get_by_id(cur, norm_school, cls_id)
                     if cls is None or not cls.is_active:
                         raise ValidationError("Target class is missing or inactive.", error_code="INACTIVE_REFERENCE")
@@ -562,6 +651,26 @@ class FeeConfigurationService:
                         cur, school_id=norm_school, ay_start=ay.start_date, ay_end=ay.end_date,
                         raw_items=payload.get("items") or [],
                     )
+                    if finalize_now:
+                        overlaps = self._find_overlapping_live(
+                            cur, school_id=norm_school, academic_year_id=ay_id, class_id=cls_id,
+                            effective_from=ef_from, effective_to=ef_to,
+                        )
+                        if overlaps and not archive_overlapping:
+                            ex = overlaps[0]
+                            raise ConflictError(
+                                f"An active/finalized fee structure (v{ex.version_no}: {ex.name}, status {ex.status}) already covers this class/session effective window. Edit the existing structure or create a non-overlapping revision instead.",
+                                error_code="OVERLAPPING_ACTIVE_FEE_STRUCTURE",
+                            )
+                        if overlaps and archive_overlapping:
+                            cur.execute(
+                                """
+                                UPDATE fee_structure_sets
+                                SET status = 'ARCHIVED'
+                                WHERE school_id = %s AND id = ANY(%s::uuid[]);
+                                """,
+                                (norm_school, [x.id for x in overlaps]),
+                            )
                     ver = self._structure_repo.next_version_no(cur, norm_school, ay_id, cls_id)
                     fset = self._structure_repo.create_set(
                         cur, school_id=norm_school, structure_code=scode, name=name,
@@ -577,12 +686,16 @@ class FeeConfigurationService:
                         )
                         for ld in lines_data
                     ]
+                    if finalize_now:
+                        fset = self._structure_repo.set_status(
+                            cur, school_id=norm_school, set_id=fset.id, status="FINALIZED", actor_id=norm_actor,
+                        )
                     self._audit_repo.insert_erp_audit(
                         cur, school_id=norm_school, actor_user_id=norm_actor, actor_user_code=actor_code,
                         actor_role=actor_role, action="FEE_STRUCTURE_CREATED", category="BILLING",
                         result="SUCCESS", severity="INFO", entity_type="FEE_STRUCTURE",
                         entity_id=fset.id, entity_code=fset.structure_code,
-                        details={"version_no": ver, "item_count": len(lines)},
+                        details={"version_no": ver, "item_count": len(lines), "status": fset.status},
                         ip_address=ip_address, request_id=request_id,
                     )
         except psycopg2.Error as exc:
@@ -630,14 +743,20 @@ class FeeConfigurationService:
                             for ln in prev_lines
                         ]
 
+                    ef_from = parse_iso_date(payload["effective_from"], "effective_from") if ("effective_from" in payload and payload["effective_from"]) else (None if "effective_from" in payload else prev.effective_from)
+                    ef_to = parse_iso_date(payload["effective_to"], "effective_to") if ("effective_to" in payload and payload["effective_to"]) else (None if "effective_to" in payload else prev.effective_to)
+                    if ay:
+                        self._validate_structure_window(
+                            ay_start=ay.start_date, ay_end=ay.end_date, effective_from=ef_from, effective_to=ef_to,
+                        )
                     ver = self._structure_repo.next_version_no(cur, norm_school, prev.academic_year_id, prev.class_id)
                     new_set = self._structure_repo.create_set(
                         cur, school_id=norm_school, structure_code=prev.structure_code,
                         name=require_non_empty_str(payload.get("name") or prev.name, "name", 120),
                         academic_year_id=prev.academic_year_id, class_id=prev.class_id,
                         version_no=ver, previous_revision_id=prev.id, status="DRAFT",
-                        effective_from=parse_iso_date(payload["effective_from"], "effective_from") if "effective_from" in payload else prev.effective_from,
-                        effective_to=parse_iso_date(payload["effective_to"], "effective_to") if "effective_to" in payload else prev.effective_to,
+                        effective_from=ef_from,
+                        effective_to=ef_to,
                         installment_config=payload.get("installment_config") if "installment_config" in payload else prev.installment_config,
                         notes=str(payload["notes"]).strip()[:500] if "notes" in payload else prev.notes,
                         created_by=norm_actor,
@@ -687,8 +806,12 @@ class FeeConfigurationService:
                         )
                     ay = self._session_repo.get_by_id(cur, norm_school, cur_set.academic_year_id)
                     new_name = require_non_empty_str(payload["name"], "name", 120) if "name" in payload else cur_set.name
-                    ef_from = parse_iso_date(payload["effective_from"], "effective_from") if "effective_from" in payload else cur_set.effective_from
-                    ef_to = parse_iso_date(payload["effective_to"], "effective_to") if "effective_to" in payload else cur_set.effective_to
+                    ef_from = parse_iso_date(payload["effective_from"], "effective_from") if ("effective_from" in payload and payload["effective_from"]) else (None if "effective_from" in payload else cur_set.effective_from)
+                    ef_to = parse_iso_date(payload["effective_to"], "effective_to") if ("effective_to" in payload and payload["effective_to"]) else (None if "effective_to" in payload else cur_set.effective_to)
+                    if ay:
+                        self._validate_structure_window(
+                            ay_start=ay.start_date, ay_end=ay.end_date, effective_from=ef_from, effective_to=ef_to,
+                        )
                     inst_cfg = payload["installment_config"] if "installment_config" in payload else cur_set.installment_config
                     notes = (str(payload["notes"]).strip()[:500] or None) if "notes" in payload else cur_set.notes
 
@@ -760,16 +883,37 @@ class FeeConfigurationService:
                             error_code="INVALID_STRUCTURE_TRANSITION",
                         )
 
-                    if clean_target in ("ACTIVE", "FINALIZED") and archive_overlapping:
-                        cur.execute(
-                            """
-                            UPDATE fee_structure_sets
-                            SET status = 'ARCHIVED'
-                            WHERE school_id = %s AND academic_year_id = %s AND class_id = %s
-                              AND status IN ('ACTIVE', 'FINALIZED') AND id <> %s;
-                            """,
-                            (norm_school, cur_set.academic_year_id, cur_set.class_id, norm_sid),
+                    if clean_target in ("ACTIVE", "FINALIZED"):
+                        ay = self._session_repo.get_by_id(cur, norm_school, cur_set.academic_year_id)
+                        if ay and ay.status == "CLOSED":
+                            raise ConflictError("Cannot finalize or activate a fee structure in a CLOSED academic session.", error_code="SESSION_CLOSED")
+                        cur_lines = self._structure_repo.list_lines_for_set(cur, norm_school, norm_sid)
+                        if not cur_lines:
+                            raise ValidationError("Cannot finalize a fee structure without at least one fee head item.")
+                        overlaps = self._find_overlapping_live(
+                            cur,
+                            school_id=norm_school,
+                            academic_year_id=cur_set.academic_year_id,
+                            class_id=cur_set.class_id,
+                            effective_from=cur_set.effective_from,
+                            effective_to=cur_set.effective_to,
+                            exclude_set_id=norm_sid,
                         )
+                        if overlaps and not archive_overlapping:
+                            ex = overlaps[0]
+                            raise ConflictError(
+                                f"An active/finalized fee structure revision (v{ex.version_no}: {ex.name}) already covers this class/session effective window. Archive the prior revision or narrow effective dates before finalizing.",
+                                error_code="OVERLAPPING_ACTIVE_FEE_STRUCTURE",
+                            )
+                        if overlaps and archive_overlapping:
+                            for ov in overlaps:
+                                if hasattr(cur, "execute"):
+                                    cur.execute(
+                                        "UPDATE fee_structure_sets SET status = 'ARCHIVED' WHERE school_id = %s AND id = %s;",
+                                        (norm_school, ov.id),
+                                    )
+                                else:
+                                    self._structure_repo.set_status(cur, school_id=norm_school, set_id=ov.id, status="ARCHIVED", actor_id=norm_actor)
 
                     updated = self._structure_repo.set_status(
                         cur, school_id=norm_school, set_id=norm_sid, status=clean_target, actor_id=norm_actor,

@@ -278,10 +278,14 @@ async function deleteStop(sid) {
 }
 
 async function loadAssignmentsRefs() {
+    const master = window.ErpCentralCache ? await window.ErpCentralCache.getMaster() : {};
+    const cachedSearch = window.ErpCentralCache && master.status && master.status.stage2_ready
+        ? await window.ErpCentralCache.search({ q: '', limit: 100 })
+        : null;
     const [ayRes, stuRes, hdRes] = await Promise.all([
-        trApi('/api/desktop/erp/academics/sessions'),
-        trApi('/api/desktop/erp/students?limit=100'),
-        trApi('/api/desktop/erp/billing/fee-heads'),
+        (master.academic_sessions || []).length ? Promise.resolve({ data: { sessions: master.academic_sessions } }) : trApi('/api/desktop/erp/academics/sessions'),
+        cachedSearch && (cachedSearch.students || []).length ? Promise.resolve({ data: { students: cachedSearch.students } }) : trApi('/api/desktop/erp/students?limit=100'),
+        (master.fee_heads || []).length ? Promise.resolve({ data: { fee_heads: master.fee_heads } }) : trApi('/api/desktop/erp/billing/fee-heads'),
     ]);
     document.getElementById('as_ay').innerHTML = ((ayRes.data && ayRes.data.sessions) || []).map(s => `<option value="${esc(s.id)}">${esc(s.year_code || s.name)}</option>`).join('');
     document.getElementById('as_stu').innerHTML = ((stuRes.data && stuRes.data.students) || []).map(s => `<option value="${esc(s.id)}">${esc(s.full_name)} (${esc(s.admission_no || s.student_code)})</option>`).join('');

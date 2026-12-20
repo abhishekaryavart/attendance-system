@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+import re
 
 from app.repositories.base import BaseRepository
 
@@ -277,6 +278,7 @@ class StudentRepository(BaseRepository):
         academic_year_id: str | None = None,
         class_id: str | None = None,
         section_id: str | None = None,
+        guardian_id: str | None = None,
         teacher_scope_id: str | None = None,
         sort_by: str = "created_at",
         sort_dir: str = "desc",
@@ -288,10 +290,56 @@ class StudentRepository(BaseRepository):
         if status is not None:
             clauses.append("s.status = %s")
             params.append(status)
+        if guardian_id is not None:
+            clauses.append(
+                """
+                EXISTS (
+                    SELECT 1 FROM student_guardians sg_f
+                    JOIN guardians g_f ON g_f.school_id = sg_f.school_id AND g_f.id = sg_f.guardian_id
+                    WHERE sg_f.school_id = s.school_id
+                      AND sg_f.student_id = s.id
+                      AND sg_f.is_active = TRUE
+                      AND g_f.is_active = TRUE
+                      AND sg_f.guardian_id = %s
+                )
+                """
+            )
+            params.append(guardian_id)
         if search:
             like = f"%{search}%"
-            clauses.append("(s.student_code ILIKE %s OR COALESCE(s.admission_no, '') ILIKE %s OR s.full_name ILIKE %s)")
-            params.extend([like, like, like])
+            digits = re.sub(r"\D", "", search)
+            roll_clause = (
+                "EXISTS (SELECT 1 FROM student_enrollments se_s WHERE se_s.school_id = s.school_id "
+                "AND se_s.student_id = s.id AND COALESCE(se_s.roll_no, '') ILIKE %s)"
+            )
+            if len(digits) >= 6:
+                tail = digits[-10:] if len(digits) > 10 else digits
+                d_like = f"%{tail}%"
+                g_clause = (
+                    "EXISTS (SELECT 1 FROM student_guardians sg_s "
+                    "JOIN guardians g_s ON g_s.school_id = sg_s.school_id AND g_s.id = sg_s.guardian_id "
+                    "WHERE sg_s.school_id = s.school_id AND sg_s.student_id = s.id AND sg_s.is_active = TRUE AND g_s.is_active = TRUE "
+                    "AND (g_s.full_name ILIKE %s OR g_s.mobile ILIKE %s "
+                    "OR regexp_replace(g_s.mobile, '[^0-9]', '', 'g') LIKE %s "
+                    "OR regexp_replace(COALESCE(g_s.alternate_mobile, ''), '[^0-9]', '', 'g') LIKE %s))"
+                )
+                clauses.append(
+                    f"(s.student_code ILIKE %s OR COALESCE(s.admission_no, '') ILIKE %s OR s.full_name ILIKE %s "
+                    f"OR regexp_replace(COALESCE(s.mobile, ''), '[^0-9]', '', 'g') LIKE %s OR {roll_clause} OR {g_clause})"
+                )
+                params.extend([like, like, like, d_like, like, like, like, d_like, d_like])
+            else:
+                g_clause = (
+                    "EXISTS (SELECT 1 FROM student_guardians sg_s "
+                    "JOIN guardians g_s ON g_s.school_id = sg_s.school_id AND g_s.id = sg_s.guardian_id "
+                    "WHERE sg_s.school_id = s.school_id AND sg_s.student_id = s.id AND sg_s.is_active = TRUE AND g_s.is_active = TRUE "
+                    "AND (g_s.full_name ILIKE %s OR g_s.mobile ILIKE %s))"
+                )
+                clauses.append(
+                    f"(s.student_code ILIKE %s OR COALESCE(s.admission_no, '') ILIKE %s OR s.full_name ILIKE %s "
+                    f"OR {roll_clause} OR {g_clause})"
+                )
+                params.extend([like, like, like, like, like, like])
         if academic_year_id or class_id or section_id:
             enr_clauses = ["se.school_id = s.school_id", "se.student_id = s.id"]
             if academic_year_id:

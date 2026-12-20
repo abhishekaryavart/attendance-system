@@ -137,12 +137,14 @@ def create_billing_period():
 @require_entitlement("BILLING", domain_scope="ERP")
 def list_fee_structures():
     limit, offset = parse_api_pagination()
+    include_items = parse_optional_bool_param(request.args.get("include_items"), "include_items") or False
     svc = current_app.extensions["fee_configuration_service"]
     rows = svc.list_fee_structures(
         g.erp_identity.school_id,
         academic_year_id=request.args.get("academic_year_id"),
         class_id=request.args.get("class_id"),
         status=request.args.get("status"),
+        include_items=include_items,
         limit=limit,
         offset=offset,
     )
@@ -211,10 +213,13 @@ def activate_fee_structure(structure_id: str):
 @require_permissions("fees:structures:write", scope="school")
 @require_entitlement("BILLING", domain_scope="ERP")
 def finalize_fee_structure(structure_id: str):
+    body = _optional_json_dict()
+    archive_overlapping = bool(body.get("archive_overlapping", False))
     svc = current_app.extensions["fee_configuration_service"]
     row = svc.transition_structure_status(
         structure_id=structure_id,
         target_status="FINALIZED",
+        archive_overlapping=archive_overlapping,
         **actor_context_kwargs(),
     )
     return success_response(data={"fee_structure": row}, message="Fee structure finalized")
@@ -434,6 +439,22 @@ def get_invoice(invoice_id: str):
     return success_response(data={"invoice": row}, message="Invoice retrieved")
 
 
+@billing_bp.route("/prerequisites", methods=["GET"])
+@require_permissions("billing:invoices:preview", scope="school")
+@require_entitlement("BILLING", domain_scope="ERP")
+def check_billing_prerequisites():
+    svc = current_app.extensions["invoice_service"]
+    res = svc.check_billing_prerequisites(
+        school_id=g.erp_identity.school_id,
+        academic_year_id=request.args.get("academic_year_id"),
+        class_id=request.args.get("class_id") or None,
+        section_id=request.args.get("section_id") or None,
+        billing_period_id=request.args.get("billing_period_id") or None,
+        as_of_date=request.args.get("as_of_date") or None,
+    )
+    return success_response(data=res, message="Billing prerequisites inspected")
+
+
 @billing_bp.route("/invoices/preview", methods=["POST"])
 @require_permissions("billing:invoices:preview", scope="school")
 @require_entitlement("BILLING", domain_scope="ERP")
@@ -452,6 +473,26 @@ def generate_single_invoice():
     svc = current_app.extensions["invoice_service"]
     res = svc.execute_generation(payload=body, is_bulk=False, **actor_context_kwargs())
     return success_response(data=res, message="Invoice generated", status_code=201)
+
+
+@billing_bp.route("/invoices/supplementary/preview", methods=["POST"])
+@require_permissions("billing:supplementary_charges:preview", scope="school")
+@require_entitlement("BILLING", domain_scope="ERP")
+def preview_supplementary_invoice():
+    body = validate_json_body(request.get_json(silent=True))
+    svc = current_app.extensions["invoice_service"]
+    res = svc.preview_supplementary_charge(payload=body, **actor_context_kwargs())
+    return success_response(data=res, message="Supplementary charge preview computed")
+
+
+@billing_bp.route("/invoices/supplementary/generate", methods=["POST"])
+@require_permissions("billing:supplementary_charges:create", scope="school")
+@require_entitlement("BILLING", domain_scope="ERP")
+def generate_supplementary_invoice():
+    body = validate_json_body(request.get_json(silent=True))
+    svc = current_app.extensions["invoice_service"]
+    res = svc.execute_supplementary_charge(payload=body, **actor_context_kwargs())
+    return success_response(data=res, message="Supplementary charge invoice generated", status_code=201)
 
 
 @billing_bp.route("/invoices/bulk-preview", methods=["POST"])
@@ -508,11 +549,17 @@ def get_invoice_document_data(invoice_id: str):
 def get_student_statement(student_id: str):
     svc = current_app.extensions["invoice_service"]
     minimal = g.erp_identity.role.upper() == "CASHIER"
+    all_sessions = str(request.args.get("all_sessions") or "").strip().lower() in ("true", "1", "yes")
+    include_items = str(request.args.get("include_items") or "").strip().lower() in ("true", "1", "yes")
     res = svc.get_student_statement(
         school_id=g.erp_identity.school_id,
         student_id=student_id,
         academic_year_id=request.args.get("academic_year_id"),
         minimal=minimal,
+        all_sessions=all_sessions,
+        from_date=request.args.get("from_date"),
+        to_date=request.args.get("to_date"),
+        include_items=include_items,
     )
     return success_response(data=res, message="Student billing statement retrieved")
 

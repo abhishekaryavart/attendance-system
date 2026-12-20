@@ -9,11 +9,11 @@ from app.database.pool import DatabaseManager
 from app.repositories.module_control_repository import ModuleControlRepository
 from app.repositories.school_registry_repository import SchoolRegistryRepository
 from app.repositories.subscription_repository import SubscriptionRepository, SubscriptionRow
+from app.services.subscription_service import classify_subscription_plan
 from app.utils.exceptions import ForbiddenError, NotFoundError, ValidationError
 from app.utils.timezone import (
     DEFAULT_SCHOOL_TIMEZONE,
-    compute_remaining_days,
-    evaluate_subscription_validity,
+    compute_subscription_timing,
     format_local_iso,
     resolve_school_tz,
 )
@@ -31,84 +31,148 @@ def _evaluate_scope_subscription(
     tz_name: str = DEFAULT_SCHOOL_TIMEZONE,
 ) -> dict[str, Any]:
     resolved_tz, _ = resolve_school_tz(tz_name)
+    ref_now = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
     if live_sub is None:
         if latest_sub is None:
             return {
                 "scope": scope,
+                "subscription_id": None,
                 "is_valid": False,
                 "effective_status": "MISSING",
                 "effective_state_label": "MISSING",
+                "server_time_utc": ref_now.astimezone(timezone.utc).isoformat(),
+                "server_time_local": format_local_iso(ref_now, resolved_tz),
+                "school_timezone": resolved_tz,
                 "timezone": resolved_tz,
                 "grace_policy": None,
                 "plan_code": None,
                 "plan_name": None,
+                "plan_classification": None,
+                "billing_cycle": None,
+                "amount": None,
+                "currency": None,
                 "starts_at": None,
                 "ends_at": None,
+                "activation_at": None,
+                "expires_at": None,
                 "grace_ends_at": None,
                 "starts_at_local": None,
                 "ends_at_local": None,
+                "activation_at_local": None,
+                "expires_at_local": None,
                 "grace_ends_at_local": None,
+                "total_duration_seconds": 0,
+                "total_duration_days": 0,
+                "remaining_seconds": 0,
+                "remaining_days": 0,
+                "grace_remaining_seconds": 0,
+                "grace_remaining_days": 0,
+                "validity_progress_percent": 0.0,
+                "expiry_reminder_days": None,
                 "blocked_reason": f"MISSING_{scope}_SUBSCRIPTION",
             }
-        _, internal_status, display_label = evaluate_subscription_validity(
+        timing = compute_subscription_timing(
             status=latest_sub.status,
             starts_at=latest_sub.starts_at,
             ends_at=latest_sub.ends_at,
             grace_ends_at=latest_sub.grace_ends_at,
             grace_policy=latest_sub.grace_policy,
-            now=now,
+            tz_name=resolved_tz,
+            now=ref_now,
         )
         return {
             "scope": scope,
+            "subscription_id": latest_sub.id,
             "is_valid": False,
             "effective_status": latest_sub.status,
-            "effective_state_label": display_label,
+            "effective_state_label": timing["effective_state"],
+            "server_time_utc": timing["server_time_utc"],
+            "server_time_local": timing["server_time_local"],
+            "school_timezone": resolved_tz,
             "timezone": resolved_tz,
             "grace_policy": latest_sub.grace_policy,
+            "grace_days": latest_sub.grace_days,
             "plan_code": latest_sub.plan_code,
             "plan_name": latest_sub.plan_name,
+            "plan_classification": classify_subscription_plan(latest_sub.plan_code, latest_sub.status),
+            "billing_cycle": latest_sub.billing_cycle,
+            "amount": f"{latest_sub.amount:.2f}",
+            "currency": latest_sub.currency,
+            "auto_renew": latest_sub.auto_renew,
+            "notes": latest_sub.notes,
             "starts_at": latest_sub.starts_at.isoformat(),
             "ends_at": latest_sub.ends_at.isoformat(),
+            "activation_at": timing["activation_at"],
+            "expires_at": timing["expires_at"],
             "grace_ends_at": latest_sub.grace_ends_at.isoformat() if latest_sub.grace_ends_at else None,
             "starts_at_local": format_local_iso(latest_sub.starts_at, resolved_tz),
             "ends_at_local": format_local_iso(latest_sub.ends_at, resolved_tz),
+            "activation_at_local": timing["activation_at_local"],
+            "expires_at_local": timing["expires_at_local"],
             "grace_ends_at_local": format_local_iso(latest_sub.grace_ends_at, resolved_tz),
-            "blocked_reason": f"{scope}_SUBSCRIPTION_{internal_status}",
+            "total_duration_seconds": timing["total_duration_seconds"],
+            "total_duration_days": timing["total_duration_days"],
+            "remaining_seconds": 0,
+            "remaining_days": 0,
+            "grace_remaining_seconds": 0,
+            "grace_remaining_days": 0,
+            "validity_progress_percent": timing["validity_progress_percent"],
+            "expiry_reminder_days": None,
+            "blocked_reason": f"{scope}_SUBSCRIPTION_{timing['internal_status']}",
         }
 
-    is_valid, internal_status, display_label = evaluate_subscription_validity(
+    timing = compute_subscription_timing(
         status=live_sub.status,
         starts_at=live_sub.starts_at,
         ends_at=live_sub.ends_at,
         grace_ends_at=live_sub.grace_ends_at,
         grace_policy=live_sub.grace_policy,
-        now=now,
+        tz_name=resolved_tz,
+        now=ref_now,
     )
-    rem_days, grace_rem_days = compute_remaining_days(
-        starts_at=live_sub.starts_at,
-        ends_at=live_sub.ends_at,
-        grace_ends_at=live_sub.grace_ends_at,
-        now=now,
-    )
+    is_valid = timing["is_currently_valid"]
+    internal_status = timing["internal_status"]
+    display_label = timing["effective_state"]
     blocked_reason = None
     if not is_valid:
         blocked_reason = f"{scope}_SUBSCRIPTION_{internal_status}"
     return {
         "scope": scope,
+        "subscription_id": live_sub.id,
         "is_valid": is_valid,
         "effective_status": internal_status,
         "effective_state_label": display_label,
-        "remaining_days": rem_days if display_label in ("ACTIVE", "NOT YET STARTED") else 0,
-        "grace_remaining_days": grace_rem_days if display_label == "GRACE PERIOD" else 0,
+        "server_time_utc": timing["server_time_utc"],
+        "server_time_local": timing["server_time_local"],
+        "school_timezone": resolved_tz,
+        "remaining_days": timing["remaining_days"],
+        "remaining_seconds": timing["remaining_seconds"],
+        "grace_remaining_days": timing["grace_remaining_days"],
+        "grace_remaining_seconds": timing["grace_remaining_seconds"],
+        "total_duration_seconds": timing["total_duration_seconds"],
+        "total_duration_days": timing["total_duration_days"],
+        "validity_progress_percent": timing["validity_progress_percent"],
+        "expiry_reminder_days": timing["expiry_reminder_days"],
         "timezone": resolved_tz,
         "grace_policy": live_sub.grace_policy,
+        "grace_days": live_sub.grace_days,
         "plan_code": live_sub.plan_code,
         "plan_name": live_sub.plan_name,
+        "plan_classification": classify_subscription_plan(live_sub.plan_code, live_sub.status),
+        "billing_cycle": live_sub.billing_cycle,
+        "amount": f"{live_sub.amount:.2f}",
+        "currency": live_sub.currency,
+        "auto_renew": live_sub.auto_renew,
+        "notes": live_sub.notes,
         "starts_at": live_sub.starts_at.isoformat(),
         "ends_at": live_sub.ends_at.isoformat(),
+        "activation_at": timing["activation_at"],
+        "expires_at": timing["expires_at"],
         "grace_ends_at": live_sub.grace_ends_at.isoformat() if live_sub.grace_ends_at else None,
         "starts_at_local": format_local_iso(live_sub.starts_at, resolved_tz),
         "ends_at_local": format_local_iso(live_sub.ends_at, resolved_tz),
+        "activation_at_local": timing["activation_at_local"],
+        "expires_at_local": timing["expires_at_local"],
         "grace_ends_at_local": format_local_iso(live_sub.grace_ends_at, resolved_tz),
         "blocked_reason": blocked_reason,
     }
@@ -267,6 +331,9 @@ class EntitlementService:
             }
 
         return {
+            "server_time_utc": ref_now.astimezone(timezone.utc).isoformat(),
+            "server_time_local": format_local_iso(ref_now, self._default_timezone),
+            "school_timezone": self._default_timezone,
             "school": {
                 "id": school.id,
                 "school_code": school.school_code,

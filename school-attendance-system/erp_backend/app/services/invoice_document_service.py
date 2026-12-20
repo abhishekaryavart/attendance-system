@@ -215,6 +215,7 @@ class InvoiceDocumentService:
             raise sanitize_db_error(exc) from exc
 
         inv_balance = max(ZERO, inv.total_amount - inv.paid_amount - inv.adjusted_amount)
+        inv_settled = inv.paid_amount + inv.adjusted_amount
         all_concessions: list[dict[str, Any]] = []
         serialized_items = [_serialize_item_for_document(it) for it in items]
         for s_it in serialized_items:
@@ -261,6 +262,7 @@ class InvoiceDocumentService:
                 "final_total_amount": money_str(inv.total_amount),
                 "paid_amount": money_str(inv.paid_amount),
                 "adjusted_amount": money_str(inv.adjusted_amount),
+                "total_settled_amount": money_str(inv_settled),
                 "invoice_balance_due": money_str(inv_balance),
                 "previous_outstanding_snapshot": (
                     money_str(inv.previous_outstanding_snapshot)
@@ -278,6 +280,8 @@ class InvoiceDocumentService:
                 "as_of_utc": datetime.now(timezone.utc).isoformat(),
                 "current_session_demand": money_str(summary["current_demand"]),
                 "total_collected": money_str(summary["total_collected"]),
+                "total_adjusted": money_str(summary.get("total_adjusted", ZERO)),
+                "total_settled": money_str(summary.get("total_settled", summary["total_collected"])),
                 "current_session_outstanding": money_str(summary["current_outstanding"]),
                 "previous_sessions_outstanding": money_str(summary["previous_outstanding"]),
                 "total_account_outstanding": money_str(summary["total_outstanding"]),

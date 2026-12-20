@@ -93,7 +93,12 @@ def get_current_academic_session():
 @require_entitlement("SCHOOL", domain_scope="ERP")
 def get_academic_session(session_id: str):
     svc = current_app.extensions["academic_session_service"]
-    row = svc.get_session(school_id=g.erp_identity.school_id, session_id=session_id)
+    inc_sum = _parse_optional_bool(request.args.get("include_summary"), "include_summary") or False
+    row = svc.get_session(
+        school_id=g.erp_identity.school_id,
+        session_id=session_id,
+        include_summary=inc_sum,
+    )
     return success_response(data={"session": row}, message="Academic session retrieved", status_code=200)
 
 

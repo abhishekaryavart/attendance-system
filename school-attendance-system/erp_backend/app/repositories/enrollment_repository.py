@@ -349,7 +349,7 @@ class EnrollmentRepository(BaseRepository):
             f"""
             {self._SELECT}
             WHERE {' AND '.join(clauses)}
-            ORDER BY ay.start_date DESC, c.numeric_order ASC, sec.name ASC NULLS FIRST, se.roll_no ASC NULLS LAST, s.full_name ASC
+            ORDER BY ay.start_date DESC, c.numeric_order ASC, sec.name ASC NULLS FIRST, se.roll_no ASC NULLS LAST, s.full_name ASC, se.id ASC
             LIMIT %s OFFSET %s;
             """,
             tuple(params),

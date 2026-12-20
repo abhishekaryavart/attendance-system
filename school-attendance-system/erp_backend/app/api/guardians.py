@@ -40,6 +40,29 @@ def list_guardians():
     )
 
 
+@guardians_bp.route("/links", methods=["GET"])
+@require_permissions("students:guardians:read", scope="school")
+@require_entitlement("STUDENTS", domain_scope="ERP")
+def list_school_guardian_links():
+    limit, offset = parse_api_pagination()
+    is_active = parse_optional_bool_param(request.args.get("is_active"), "is_active")
+    if is_active is None:
+        is_active = True
+    svc = current_app.extensions["guardian_service"]
+    rows = svc.list_guardian_links(
+        g.erp_identity.school_id,
+        is_active=is_active,
+        actor_role=g.erp_identity.role,
+        limit=limit,
+        offset=offset,
+    )
+    return success_response(
+        data={"links": rows, "limit": limit, "offset": offset},
+        message="Student guardian links retrieved",
+        status_code=200,
+    )
+
+
 @guardians_bp.route("", methods=["POST"])
 @require_permissions("students:guardians:manage", scope="school")
 @require_entitlement("STUDENTS", domain_scope="ERP")

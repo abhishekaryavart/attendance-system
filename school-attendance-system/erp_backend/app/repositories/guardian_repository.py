@@ -4,8 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+import re
 
 from app.repositories.base import BaseRepository
+
+
+def _digits_only(raw: str | None) -> str:
+    return re.sub(r"\D", "", str(raw or ""))
 
 
 @dataclass(frozen=True)
@@ -119,8 +124,19 @@ class GuardianRepository(BaseRepository):
             params.append(is_active)
         if search:
             like = f"%{search}%"
-            clauses.append("(full_name ILIKE %s OR mobile ILIKE %s OR COALESCE(email, '') ILIKE %s)")
-            params.extend([like, like, like])
+            digits = _digits_only(search)
+            if len(digits) >= 6:
+                tail = digits[-10:] if len(digits) > 10 else digits
+                d_like = f"%{tail}%"
+                clauses.append(
+                    "(full_name ILIKE %s OR mobile ILIKE %s OR COALESCE(email, '') ILIKE %s "
+                    "OR regexp_replace(mobile, '[^0-9]', '', 'g') LIKE %s "
+                    "OR regexp_replace(COALESCE(alternate_mobile, ''), '[^0-9]', '', 'g') LIKE %s)"
+                )
+                params.extend([like, like, like, d_like, d_like])
+            else:
+                clauses.append("(full_name ILIKE %s OR mobile ILIKE %s OR COALESCE(email, '') ILIKE %s)")
+                params.extend([like, like, like])
         params.extend([limit, offset])
 
         rows = self.fetch_all(
@@ -240,6 +256,35 @@ class GuardianRepository(BaseRepository):
             ORDER BY sg.is_active DESC, s.full_name ASC;
             """,
             (school_id, guardian_id),
+        )
+        return [self._to_link(r) for r in rows]
+
+    def list_links_by_school(
+        self,
+        cur,
+        school_id: str,
+        *,
+        is_active: bool | None = True,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[StudentGuardianLinkRow]:
+        clauses = ["sg.school_id = %s"]
+        params: list[object] = [school_id]
+        if is_active is not None:
+            clauses.append("sg.is_active = %s")
+            params.append(is_active)
+            if is_active:
+                clauses.append("g.is_active = TRUE")
+        params.extend([limit, offset])
+        rows = self.fetch_all(
+            cur,
+            f"""
+            {self._LINK_SELECT}
+            WHERE {' AND '.join(clauses)}
+            ORDER BY sg.created_at ASC, sg.id ASC
+            LIMIT %s OFFSET %s;
+            """,
+            tuple(params),
         )
         return [self._to_link(r) for r in rows]
 

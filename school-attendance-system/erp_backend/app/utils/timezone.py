@@ -15,16 +15,31 @@ _DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def resolve_school_tz(tz_name: str | None = None) -> tuple[str, tzinfo]:
-    """Resolve an IANA timezone name, falling back to fixed UTC+05:30 on minimal Windows hosts."""
+    """Resolve an IANA timezone name, falling back cleanly on minimal Windows hosts."""
     clean = (tz_name or DEFAULT_SCHOOL_TIMEZONE).strip()
     if not clean:
         clean = DEFAULT_SCHOOL_TIMEZONE
+    if clean.upper() in ("UTC", "ETC/UTC"):
+        return clean, timezone.utc
     try:
         return clean, ZoneInfo(clean)
     except ZoneInfoNotFoundError as exc:
         if clean == "Asia/Kolkata":
             return clean, _IST_FALLBACK_TZ
         raise ValidationError(f"Unsupported school timezone '{clean}'.") from exc
+
+
+def school_today_date(
+    tz_name: str = DEFAULT_SCHOOL_TIMEZONE,
+    *,
+    now: datetime | None = None,
+) -> date:
+    """Return the current calendar date in the configured school-local timezone."""
+    _, school_tz = resolve_school_tz(tz_name)
+    ref_now = (now or datetime.now(timezone.utc))
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    return ref_now.astimezone(school_tz).date()
 
 
 def parse_school_datetime(
@@ -104,6 +119,101 @@ def compute_remaining_days(
         g_secs = (grace_ends_at - ref_now).total_seconds()
         grace = max(0, int((g_secs + 86399) // 86400))
     return primary, grace
+
+
+def compute_subscription_timing(
+    *,
+    status: str,
+    starts_at: datetime,
+    ends_at: datetime,
+    grace_ends_at: datetime | None,
+    grace_policy: str,
+    tz_name: str = DEFAULT_SCHOOL_TIMEZONE,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Compute server-authoritative UTC timing, remaining duration, progress, and expiry reminder."""
+    resolved_tz, _ = resolve_school_tz(tz_name)
+    ref_now = (now or datetime.now(timezone.utc))
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    else:
+        ref_now = ref_now.astimezone(timezone.utc)
+
+    aware_start = starts_at if starts_at.tzinfo is not None else starts_at.replace(tzinfo=timezone.utc)
+    aware_end = ends_at if ends_at.tzinfo is not None else ends_at.replace(tzinfo=timezone.utc)
+    aware_grace = (
+        (grace_ends_at if grace_ends_at.tzinfo is not None else grace_ends_at.replace(tzinfo=timezone.utc))
+        if grace_ends_at is not None
+        else None
+    )
+
+    is_valid, internal_status, display_state = evaluate_subscription_validity(
+        status=status,
+        starts_at=aware_start,
+        ends_at=aware_end,
+        grace_ends_at=aware_grace,
+        grace_policy=grace_policy,
+        now=ref_now,
+    )
+    rem_days, grace_rem_days = compute_remaining_days(
+        starts_at=aware_start,
+        ends_at=aware_end,
+        grace_ends_at=aware_grace,
+        now=ref_now,
+    )
+
+    total_seconds = max(0, int((aware_end - aware_start).total_seconds()))
+    total_days = max(1, int((total_seconds + 86399) // 86400)) if total_seconds > 0 else 0
+
+    if display_state == "ACTIVE":
+        remaining_seconds = max(0, int((aware_end - ref_now).total_seconds()))
+    elif display_state == "NOT YET STARTED":
+        remaining_seconds = total_seconds
+    else:
+        remaining_seconds = 0
+
+    if display_state == "GRACE PERIOD" and aware_grace is not None:
+        grace_remaining_seconds = max(0, int((aware_grace - ref_now).total_seconds()))
+    else:
+        grace_remaining_seconds = 0
+
+    if total_seconds > 0:
+        if ref_now <= aware_start:
+            elapsed_pct = 0.0
+        elif ref_now >= aware_end:
+            elapsed_pct = 100.0
+        else:
+            elapsed_pct = round(min(100.0, max(0.0, ((ref_now - aware_start).total_seconds() / total_seconds) * 100.0)), 1)
+    else:
+        elapsed_pct = 100.0 if ref_now >= aware_end else 0.0
+
+    reminder_days: int | None = None
+    if is_valid and display_state == "ACTIVE":
+        for threshold in (1, 7, 15, 30):
+            if rem_days <= threshold:
+                reminder_days = threshold
+                break
+
+    return {
+        "server_time_utc": ref_now.isoformat(),
+        "server_time_local": format_local_iso(ref_now, resolved_tz),
+        "school_timezone": resolved_tz,
+        "activation_at": aware_start.astimezone(timezone.utc).isoformat(),
+        "expires_at": aware_end.astimezone(timezone.utc).isoformat(),
+        "activation_at_local": format_local_iso(aware_start, resolved_tz),
+        "expires_at_local": format_local_iso(aware_end, resolved_tz),
+        "total_duration_seconds": total_seconds,
+        "total_duration_days": total_days,
+        "remaining_seconds": remaining_seconds,
+        "remaining_days": rem_days if display_state in ("ACTIVE", "NOT YET STARTED") else 0,
+        "grace_remaining_seconds": grace_remaining_seconds,
+        "grace_remaining_days": grace_rem_days if display_state == "GRACE PERIOD" else 0,
+        "validity_progress_percent": elapsed_pct,
+        "expiry_reminder_days": reminder_days,
+        "is_currently_valid": is_valid,
+        "internal_status": internal_status,
+        "effective_state": display_state,
+    }
 
 
 def evaluate_subscription_validity(

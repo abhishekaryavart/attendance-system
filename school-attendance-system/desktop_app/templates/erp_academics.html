@@ -54,30 +54,70 @@
         </div>
 
         <div class="tab-bar">
-            <button type="button" class="btn btn-primary tab-btn" onclick="switchTab('sessions', this)">1. Academic Sessions</button>
-            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTab('classes', this)">2. Classes &amp; Progression</button>
-            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTab('sections', this)">3. Sections</button>
-            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTab('subjects', this)">4. Subjects &amp; Mappings</button>
-            <button type="button" class="btn btn-secondary tab-btn" onclick="switchTab('teachers', this)">5. Teacher Assignments</button>
+            <button type="button" class="btn btn-primary tab-btn" data-tab="sessions" onclick="switchTab('sessions', this)">1. Academic Sessions</button>
+            <button type="button" class="btn btn-secondary tab-btn" data-tab="classes" onclick="switchTab('classes', this)">2. Classes &amp; Progression</button>
+            <button type="button" class="btn btn-secondary tab-btn" data-tab="sections" onclick="switchTab('sections', this)">3. Sections</button>
+            <button type="button" class="btn btn-secondary tab-btn" data-tab="subjects" onclick="switchTab('subjects', this)">4. Subjects &amp; Mappings</button>
+            <button type="button" class="btn btn-secondary tab-btn" data-tab="teachers" onclick="switchTab('teachers', this)">5. Teacher Assignments</button>
         </div>
 
         <!-- Tab 1: Sessions -->
         <section id="tab-sessions" class="tab-pane active stat-card" style="background:#fff;">
-            <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Academic Sessions</h2>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+                <h2 style="font-size:1.05rem; margin:0;">Academic Sessions</h2>
+                <button type="button" class="btn btn-secondary" style="font-size:0.8rem;" onclick="loadAllAcademics(true)">Refresh Sessions &amp; Cache</button>
+            </div>
             {% if not erp_grace_read_only %}
             <form onsubmit="createSession(event)" class="form-grid" style="margin-bottom:1rem; padding-bottom:1rem; border-bottom:1px solid #e2e8f0;">
+                <div class="fg">
+                    <label>Calendar Preset</label>
+                    <select id="sess_preset" onchange="applySessionPreset()">
+                        <option value="APR_MAR">April – March (Indian Academic Year)</option>
+                        <option value="JAN_DEC">January – December (Calendar Year)</option>
+                        <option value="CUSTOM">Custom Session Dates</option>
+                    </select>
+                </div>
                 <div class="fg"><label>Year Code *</label><input id="sess_code" placeholder="2026-27" required></div>
                 <div class="fg"><label>Session Name *</label><input id="sess_name" placeholder="Academic Year 2026-27" required></div>
-                <div class="fg"><label>Start Date *</label><input type="date" id="sess_start" required></div>
-                <div class="fg"><label>End Date *</label><input type="date" id="sess_end" required></div>
-                <button type="submit" class="btn btn-primary">Create Session</button>
+                <div class="fg"><label>Start Date *</label><input type="date" id="sess_start" onchange="updateCreateDurationHint()" required></div>
+                <div class="fg"><label>End Date *</label><input type="date" id="sess_end" onchange="updateCreateDurationHint()" required></div>
+                <div class="fg">
+                    <small id="sess_create_duration" style="color:#475569; margin-bottom:0.25rem;"></small>
+                    <button type="submit" id="sess_create_btn" class="btn btn-primary">Create Session</button>
+                </div>
             </form>
             {% endif %}
             <div style="overflow-x:auto;">
                 <table class="custom-table" style="width:100%; border-collapse:collapse;">
-                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.6rem;">Code</th><th style="padding:0.6rem;">Name</th><th style="padding:0.6rem;">Dates</th><th style="padding:0.6rem;">Status</th><th style="padding:0.6rem; text-align:right;">Actions</th></tr></thead>
+                    <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.6rem;">Code</th><th style="padding:0.6rem;">Name</th><th style="padding:0.6rem;">Dates &amp; Duration</th><th style="padding:0.6rem;">Status</th><th style="padding:0.6rem; text-align:right;">Actions</th></tr></thead>
                     <tbody id="sessions-tbody"></tbody>
                 </table>
+            </div>
+
+            <!-- View / Edit Academic Session Modal -->
+            <div id="sess-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:999; align-items:center; justify-content:center; padding:1rem;">
+                <div style="background:#fff; border-radius:10px; max-width:560px; width:100%; padding:1.25rem; box-shadow:0 12px 30px rgba(15,23,42,0.22);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem;">
+                        <h3 id="sess_modal_title" style="margin:0; font-size:1.05rem; color:#1e3a8a;">Academic Session</h3>
+                        <button type="button" class="btn btn-secondary" style="font-size:0.78rem; padding:0.25rem 0.6rem;" onclick="closeSessionModal()">Close</button>
+                    </div>
+                    <div id="sess_modal_alert" style="display:none; padding:0.65rem; border-radius:6px; margin-bottom:0.75rem; font-size:0.83rem; font-weight:600;"></div>
+                    <div id="sess_modal_view_body" style="display:none; font-size:0.88rem; line-height:1.55;"></div>
+                    <form id="sess_modal_edit_form" onsubmit="saveEditedSession(event)" style="display:none;">
+                        <input type="hidden" id="ed_sess_id">
+                        <div class="form-grid" style="margin-bottom:0.85rem;">
+                            <div class="fg"><label>Year Code *</label><input id="ed_sess_code" required><small id="ed_sess_code_hint" style="color:#64748b;"></small></div>
+                            <div class="fg"><label>Session Name *</label><input id="ed_sess_name" required></div>
+                            <div class="fg"><label>Start Date *</label><input type="date" id="ed_sess_start" onchange="updateEditDurationHint()" required></div>
+                            <div class="fg"><label>End Date *</label><input type="date" id="ed_sess_end" onchange="updateEditDurationHint()" required></div>
+                        </div>
+                        <div id="ed_sess_hint" style="font-size:0.8rem; color:#475569; margin-bottom:0.85rem;"></div>
+                        <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
+                            <button type="button" class="btn btn-secondary" onclick="closeSessionModal()">Cancel</button>
+                            <button type="submit" id="ed_sess_save_btn" class="btn btn-primary">Save Changes</button>
+                        </div>
+                    </form>
+                </div>
             </div>
         </section>
 
@@ -102,6 +142,31 @@
                     <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.6rem;">Code</th><th style="padding:0.6rem;">Name</th><th style="padding:0.6rem;">Level</th><th style="padding:0.6rem;">Progression Target</th><th style="padding:0.6rem;">Status</th><th style="padding:0.6rem; text-align:right;">Configure</th></tr></thead>
                     <tbody id="classes-tbody"></tbody>
                 </table>
+            </div>
+
+            <!-- Class Progression Configuration Modal -->
+            <div id="prog-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:999; align-items:center; justify-content:center; padding:1rem;">
+                <div style="background:#fff; border-radius:10px; max-width:480px; width:100%; padding:1.25rem; box-shadow:0 12px 30px rgba(15,23,42,0.22);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem;">
+                        <h3 id="prog_modal_title" style="margin:0; font-size:1.05rem; color:#1e3a8a;">Configure Class Progression</h3>
+                        <button type="button" class="btn btn-secondary" style="font-size:0.78rem; padding:0.25rem 0.6rem;" onclick="closeProgressionModal()">Close</button>
+                    </div>
+                    <form id="prog_modal_form" onsubmit="saveProgressionModal(event)">
+                        <input type="hidden" id="prog_cls_id">
+                        <div style="margin-bottom:0.75rem; font-size:0.85rem; color:#475569;">Saving class progression updates the promotion path only and does not automatically promote students.</div>
+                        <div class="fg" style="margin-bottom:0.75rem;">
+                            <label><input type="checkbox" id="prog_is_terminal" onchange="onProgressionTerminalToggle()"> Terminal Passing / Graduating Class</label>
+                        </div>
+                        <div class="fg" id="prog_next_wrap" style="margin-bottom:0.85rem;">
+                            <label>Next Destination Class</label>
+                            <select id="prog_next_class_id"></select>
+                        </div>
+                        <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
+                            <button type="button" class="btn btn-secondary" onclick="closeProgressionModal()">Cancel</button>
+                            <button type="submit" id="prog_save_btn" class="btn btn-primary">Save Class Progression</button>
+                        </div>
+                    </form>
+                </div>
             </div>
         </section>
 
@@ -190,8 +255,10 @@ function showAcadAlert(msg, isErr) {
 function switchTab(name, btn) {
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
     document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('btn-primary'); b.classList.add('btn-secondary'); });
-    document.getElementById('tab-' + name).classList.add('active');
-    if (btn) { btn.classList.remove('btn-secondary'); btn.classList.add('btn-primary'); }
+    const pane = document.getElementById('tab-' + name);
+    if (pane) pane.classList.add('active');
+    const activeBtn = btn || document.querySelector(`.tab-btn[data-tab="${name}"]`);
+    if (activeBtn) { activeBtn.classList.remove('btn-secondary'); activeBtn.classList.add('btn-primary'); }
 }
 
 async function apiJson(url, opts) {
@@ -203,15 +270,21 @@ async function apiJson(url, opts) {
     return body.data || {};
 }
 
-async function loadAllAcademics() {
+async function loadAllAcademics(forceLive) {
+    const isForce = (forceLive === true);
     try {
+        if (isForce && window.ErpCentralCache && typeof window.ErpCentralCache.refresh === 'function') {
+            await window.ErpCentralCache.refresh().catch(() => null);
+        }
+        const master = (!isForce && window.ErpCentralCache) ? await window.ErpCentralCache.getMaster() : {};
+        const hasCachedRefs = !isForce && (master.academic_sessions || []).length > 0 && (master.classes || []).length > 0;
         const [sD, cD, secD, subD, mapD, taD, tDir] = await Promise.all([
-            apiJson('/api/desktop/erp/academics/sessions?limit=200'),
-            apiJson('/api/desktop/erp/academics/classes?limit=200'),
-            apiJson('/api/desktop/erp/academics/sections?limit=200'),
-            apiJson('/api/desktop/erp/academics/subjects?limit=200'),
-            apiJson('/api/desktop/erp/academics/class-subjects?limit=200'),
-            apiJson('/api/desktop/erp/academics/teacher-assignments?limit=200'),
+            hasCachedRefs ? Promise.resolve({ sessions: master.academic_sessions }) : apiJson('/api/desktop/erp/academics/sessions?limit=100'),
+            hasCachedRefs ? Promise.resolve({ classes: master.classes }) : apiJson('/api/desktop/erp/academics/classes?limit=100'),
+            hasCachedRefs && (master.sections || []).length ? Promise.resolve({ sections: master.sections }) : apiJson('/api/desktop/erp/academics/sections?limit=100'),
+            apiJson('/api/desktop/erp/academics/subjects?limit=100'),
+            apiJson('/api/desktop/erp/academics/class-subjects?limit=100'),
+            apiJson('/api/desktop/erp/academics/teacher-assignments?limit=100'),
             apiJson('/api/desktop/erp/academics/teachers-directory').catch(() => ({ teachers: [] })),
         ]);
         state.sessions = sD.sessions || [];
@@ -225,6 +298,57 @@ async function loadAllAcademics() {
     } catch (e) {
         showAcadAlert(e.message, true);
     }
+}
+
+function calcSessionDuration(startIso, endIso) {
+    if (!startIso || !endIso) return '';
+    const d1 = new Date(startIso + 'T00:00:00Z');
+    const d2 = new Date(endIso + 'T00:00:00Z');
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime()) || d2 <= d1) return 'Invalid date range';
+    const days = Math.round((d2 - d1) / 86400000) + 1;
+    const months = Math.max(1, Math.round(days / 30.4375));
+    return `${days} days (~${months} mo)`;
+}
+
+function updateCreateDurationHint() {
+    const el = document.getElementById('sess_create_duration');
+    const s = document.getElementById('sess_start');
+    const e = document.getElementById('sess_end');
+    if (el && s && e) el.textContent = (s.value && e.value) ? `Duration: ${calcSessionDuration(s.value, e.value)}` : '';
+}
+
+function updateEditDurationHint() {
+    const el = document.getElementById('ed_sess_hint');
+    const s = document.getElementById('ed_sess_start');
+    const e = document.getElementById('ed_sess_end');
+    if (el && s && e && s.value && e.value) {
+        el.dataset.dur = calcSessionDuration(s.value, e.value);
+        el.textContent = `Duration: ${el.dataset.dur} · ${el.dataset.baseNote || ''}`;
+    }
+}
+
+function applySessionPreset() {
+    const presetEl = document.getElementById('sess_preset');
+    const codeEl = document.getElementById('sess_code');
+    const nameEl = document.getElementById('sess_name');
+    const startEl = document.getElementById('sess_start');
+    const endEl = document.getElementById('sess_end');
+    if (!presetEl || !startEl || !endEl) return;
+    const yr = new Date().getFullYear();
+    const p = presetEl.value;
+    if (p === 'APR_MAR') {
+        const nextShort = String((yr + 1) % 100).padStart(2, '0');
+        startEl.value = `${yr}-04-01`;
+        endEl.value = `${yr + 1}-03-31`;
+        if (codeEl && !codeEl.value.trim()) codeEl.value = `${yr}-${nextShort}`;
+        if (nameEl && !nameEl.value.trim()) nameEl.value = `Academic Year ${yr}-${nextShort}`;
+    } else if (p === 'JAN_DEC') {
+        startEl.value = `${yr}-01-01`;
+        endEl.value = `${yr}-12-31`;
+        if (codeEl && !codeEl.value.trim()) codeEl.value = `${yr}`;
+        if (nameEl && !nameEl.value.trim()) nameEl.value = `Academic Session ${yr}`;
+    }
+    updateCreateDurationHint();
 }
 
 function renderChecklist() {
@@ -245,17 +369,29 @@ function renderAllAcademics() {
     renderChecklist();
     const clsMap = Object.fromEntries(state.classes.map(c => [c.id, c]));
 
-    document.getElementById('sessions-tbody').innerHTML = state.sessions.map(s => `
+    document.getElementById('sessions-tbody').innerHTML = state.sessions.map(s => {
+        const stUp = String(s.status || '').toUpperCase();
+        const durTxt = s.duration_days ? `${s.duration_days} days` : calcSessionDuration(s.start_date, s.end_date);
+        const badgeStyle = stUp === 'ACTIVE'
+            ? 'background:#dcfce7; color:#166534;'
+            : (stUp === 'UPCOMING' ? 'background:#dbeafe; color:#1d4ed8;' : 'background:#f1f5f9; color:#475569;');
+        let actionsHtml = `<button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:0.25rem 0.55rem;" data-sid="${window.escHtml(s.id)}" onclick="openSessionModal(this.dataset.sid,'view')">${stUp === 'CLOSED' ? 'View Only' : 'View'}</button>`;
+        if (!READ_ONLY && stUp === 'UPCOMING') {
+            actionsHtml += ` <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:0.25rem 0.55rem;" data-sid="${window.escHtml(s.id)}" onclick="openSessionModal(this.dataset.sid,'edit')">Edit</button>`;
+            actionsHtml += ` <button type="button" class="btn btn-primary" style="font-size:0.75rem; padding:0.25rem 0.55rem;" data-sid="${window.escHtml(s.id)}" data-code="${window.escHtml(s.year_code)}" onclick="sessionAction(this.dataset.sid,'activate',this.dataset.code,this)">Activate</button>`;
+        } else if (!READ_ONLY && stUp === 'ACTIVE') {
+            actionsHtml += ` <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:0.25rem 0.55rem;" data-sid="${window.escHtml(s.id)}" onclick="openSessionModal(this.dataset.sid,'edit')">Restricted Edit</button>`;
+            actionsHtml += ` <button type="button" class="btn btn-secondary" style="font-size:0.75rem; padding:0.25rem 0.55rem; color:#991b1b; border-color:#fecaca;" data-sid="${window.escHtml(s.id)}" data-code="${window.escHtml(s.year_code)}" onclick="openSessionModal(this.dataset.sid,'close')">Close Session</button>`;
+        }
+        return `
         <tr>
-            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><strong>${window.escHtml(s.year_code)}</strong></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><strong>${window.escHtml(s.year_code)}</strong>${s.is_current ? ' <small style="color:#16a34a;font-weight:700;">(Current)</small>' : ''}</td>
             <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(s.name)}</td>
-            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(s.start_date)} &rarr; ${window.escHtml(s.end_date)}</td>
-            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><span class="badge">${window.escHtml(s.status)}</span></td>
-            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0; text-align:right;">
-                ${!READ_ONLY && s.status === 'DRAFT' ? `<button class="btn btn-primary" style="font-size:0.76rem; padding:0.25rem 0.6rem;" data-sid="${window.escHtml(s.id)}" onclick="sessionAction(this.dataset.sid,'activate')">Activate</button>` : ''}
-                ${!READ_ONLY && s.status === 'ACTIVE' ? `<button class="btn btn-secondary" style="font-size:0.76rem; padding:0.25rem 0.6rem;" data-sid="${window.escHtml(s.id)}" onclick="sessionAction(this.dataset.sid,'close')">Close Session</button>` : ''}
-            </td>
-        </tr>`).join('') || '<tr><td colspan="5" style="padding:1rem; text-align:center; color:#64748b;">No academic sessions yet.</td></tr>';
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;">${window.escHtml(s.start_date)} &rarr; ${window.escHtml(s.end_date)}<br><small style="color:#64748b;">${window.escHtml(durTxt)}</small></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0;"><span class="badge" style="${badgeStyle}">${window.escHtml(stUp)}</span></td>
+            <td style="padding:0.55rem; border-bottom:1px solid #e2e8f0; text-align:right; white-space:nowrap;">${actionsHtml}</td>
+        </tr>`;
+    }).join('') || '<tr><td colspan="5" style="padding:1rem; text-align:center; color:#64748b;">No academic sessions yet.</td></tr>';
 
     const clsOptions = '<option value="">-- Select Class --</option>' + state.classes.map(c => `<option value="${window.escHtml(c.id)}">${window.escHtml(c.name)} (${window.escHtml(c.class_code)})</option>`).join('');
     ['cls_next', 'sec_class_id', 'map_cls_id'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = clsOptions; });
@@ -328,23 +464,221 @@ function toggleTaFields() {
 
 async function createSession(e) {
     e.preventDefault();
+    const btn = document.getElementById('sess_create_btn');
+    const code = document.getElementById('sess_code').value.trim();
+    const name = document.getElementById('sess_name').value.trim();
+    const start = document.getElementById('sess_start').value;
+    const end = document.getElementById('sess_end').value;
+    if (!start || !end || end <= start) {
+        return showAcadAlert('End date must be strictly after Start date.', true);
+    }
+    if (btn) btn.disabled = true;
     try {
         await apiJson('/api/desktop/erp/academics/sessions', {
             method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ year_code: document.getElementById('sess_code').value.trim(), name: document.getElementById('sess_name').value.trim(), start_date: document.getElementById('sess_start').value, end_date: document.getElementById('sess_end').value })
+            body: JSON.stringify({ year_code: code, name, start_date: start, end_date: end })
         });
-        showAcadAlert('Academic session created.', false);
-        loadAllAcademics();
-    } catch (err) { showAcadAlert(err.message, true); }
+        showAcadAlert(`Academic session '${code}' created as UPCOMING.`, false);
+        e.target.reset();
+        await loadAllAcademics(true);
+    } catch (err) {
+        showAcadAlert(err.message, true);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
 }
 
-async function sessionAction(id, act) {
-    if (act === 'close' && !confirm('Close this academic session? Closed sessions reject new destination promotions.')) return;
+function closeSessionModal() {
+    const m = document.getElementById('sess-modal');
+    if (m) m.style.display = 'none';
+}
+
+function showSessionModalAlert(msg, isErr) {
+    const el = document.getElementById('sess_modal_alert');
+    if (!el) return;
+    if (!msg) { el.style.display = 'none'; return; }
+    el.style.display = 'block';
+    el.style.background = isErr ? '#fef2f2' : '#dcfce7';
+    el.style.color = isErr ? '#991b1b' : '#166534';
+    el.style.border = isErr ? '1px solid #fecaca' : '1px solid #bbf7d0';
+    el.textContent = msg;
+}
+
+async function openSessionModal(sid, mode) {
+    const localSess = state.sessions.find(x => x.id === sid);
+    if (!localSess) return;
+    const modal = document.getElementById('sess-modal');
+    const titleEl = document.getElementById('sess_modal_title');
+    const viewBody = document.getElementById('sess_modal_view_body');
+    const editForm = document.getElementById('sess_modal_edit_form');
+    showSessionModalAlert('', false);
+    if (modal) modal.style.display = 'flex';
+
+    let detailSess = localSess;
+    try {
+        const d = await apiJson(`/api/desktop/erp/academics/sessions/${sid}?include_summary=true`);
+        if (d && d.session) detailSess = d.session;
+    } catch (_) {
+        /* fallback gracefully to list row if older staging ignores include_summary or request fails */
+    }
+
+    const stUp = String(detailSess.status || '').toUpperCase();
+    if (mode === 'edit' && stUp === 'CLOSED') mode = 'view';
+
+    if (mode === 'close') {
+        if (titleEl) titleEl.textContent = `Close Academic Session — ${detailSess.year_code}`;
+        if (editForm) editForm.style.display = 'none';
+        if (viewBody) {
+            const deps = detailSess.dependency_summary || {};
+            let pendingPromo = deps.pending_promotion_count;
+            const undecidedPromo = deps.undecided_promotion_count;
+            const heldPromo = deps.held_promotion_count;
+            const decidedPromo = deps.decided_promotion_count;
+            if (pendingPromo === undefined || pendingPromo === null) {
+                try {
+                    const stuRes = await apiJson(`/api/desktop/erp/students?academic_year_id=${encodeURIComponent(sid)}&status=ACTIVE&limit=100`);
+                    const stus = (stuRes && stuRes.students) || [];
+                    pendingPromo = stus.filter(st => !st.current_enrollment || String(st.current_enrollment.enrollment_status || '').toUpperCase() === 'ACTIVE').length;
+                } catch (_) {
+                    pendingPromo = deps.enrollments_count ?? null;
+                }
+            }
+            const hasPending = pendingPromo !== null && pendingPromo !== undefined && Number(pendingPromo) > 0;
+            const summaryBg = hasPending ? '#fffbeb' : '#f0fdf4';
+            const summaryBorder = hasPending ? '#fde68a' : '#86efac';
+            const summaryFg = hasPending ? '#92400e' : '#166534';
+            const countLine = (pendingPromo === null || pendingPromo === undefined)
+                ? 'Active student promotion counts could not be fetched from summary.'
+                : (hasPending
+                    ? `<strong>${window.escHtml(pendingPromo)} student(s)</strong> in this session still have pending promotion decisions${undecidedPromo !== undefined ? ` (${window.escHtml(undecidedPromo)} undecided, ${window.escHtml(heldPromo || 0)} held)` : ''}.`
+                    : `All active student promotion decisions in this session are complete${decidedPromo ? ` (${window.escHtml(decidedPromo)} decided)` : ''}.`);
+            viewBody.style.display = 'block';
+            viewBody.innerHTML = `
+                <div style="margin-bottom:0.65rem;">
+                    <div><strong>Session:</strong> ${window.escHtml(detailSess.name)} (<code>${window.escHtml(detailSess.year_code)}</code>)</div>
+                    <div><strong>Dates:</strong> ${window.escHtml(detailSess.start_date)} &rarr; ${window.escHtml(detailSess.end_date)}</div>
+                </div>
+                <div id="sess_close_guidance_box" style="padding:0.75rem; background:${summaryBg}; border:1px solid ${summaryBorder}; border-radius:6px; color:${summaryFg}; margin-bottom:0.85rem;">
+                    <div style="font-weight:700; margin-bottom:0.25rem;">Academic Session Transition Guidance</div>
+                    <div style="margin-bottom:0.35rem;">${countLine}</div>
+                    <div style="font-size:0.82rem;">Closing this academic session makes it permanently read-only while preserving historical records. <strong>Closing the session does NOT automatically promote students or create next-session enrollments.</strong></div>
+                </div>
+                <div style="display:flex; gap:0.5rem; justify-content:flex-end; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-secondary" onclick="closeSessionModal()">Cancel</button>
+                    <button type="button" id="sess_goto_promo_btn" class="btn btn-secondary" style="border-color:#2563eb; color:#1d4ed8;" onclick="goToStudentPromotion('${window.escHtml(detailSess.id)}')">Go to Student Promotion</button>
+                    <button type="button" id="sess_confirm_close_btn" class="btn btn-primary" style="background:#b91c1c;" onclick="confirmCloseSession('${window.escHtml(detailSess.id)}','${window.escHtml(detailSess.year_code)}',this)">Confirm &amp; Close Session</button>
+                </div>`;
+        }
+        return;
+    }
+
+    if (mode === 'view') {
+        if (titleEl) titleEl.textContent = `View Session — ${detailSess.year_code} (${stUp})`;
+        if (viewBody) {
+            const deps = detailSess.dependency_summary;
+            const depsHtml = deps
+                ? `<div style="margin-top:0.65rem; padding:0.6rem; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px;">
+                    <strong>Linked School Records Preserved:</strong>
+                    <div>Enrollments: <strong>${deps.enrollments_count}</strong> · Billing Periods: <strong>${deps.billing_periods_count}</strong> · Fee Structures: <strong>${deps.structure_sets_count}</strong> · Fee Invoices: <strong>${deps.invoices_count}</strong> · Attendance: <strong>${deps.attendance_count}</strong></div>
+                   </div>`
+                : '';
+            viewBody.style.display = 'block';
+            viewBody.innerHTML = `
+                <div><strong>Year Code:</strong> ${window.escHtml(detailSess.year_code)}</div>
+                <div><strong>Name:</strong> ${window.escHtml(detailSess.name)}</div>
+                <div><strong>Date Range:</strong> ${window.escHtml(detailSess.start_date)} &rarr; ${window.escHtml(detailSess.end_date)} (${window.escHtml(calcSessionDuration(detailSess.start_date, detailSess.end_date))})</div>
+                <div><strong>Lifecycle Status:</strong> ${window.escHtml(stUp)}${detailSess.is_current ? ' (Current School Session)' : ''}</div>
+                ${depsHtml}`;
+        }
+        if (editForm) editForm.style.display = 'none';
+        return;
+    }
+
+    if (titleEl) titleEl.textContent = stUp === 'ACTIVE'
+        ? `Restricted Edit (Active Session) — ${detailSess.year_code}`
+        : `Edit Session — ${detailSess.year_code}`;
+    if (viewBody) viewBody.style.display = 'none';
+    if (editForm) editForm.style.display = 'block';
+
+    document.getElementById('ed_sess_id').value = detailSess.id;
+    const codeIn = document.getElementById('ed_sess_code');
+    const codeHint = document.getElementById('ed_sess_code_hint');
+    codeIn.value = detailSess.year_code || '';
+    codeIn.readOnly = (stUp === 'ACTIVE');
+    if (codeHint) codeHint.textContent = stUp === 'ACTIVE' ? 'Locked while session is ACTIVE.' : '';
+    document.getElementById('ed_sess_name').value = detailSess.name || '';
+    document.getElementById('ed_sess_start').value = detailSess.start_date || '';
+    document.getElementById('ed_sess_end').value = detailSess.end_date || '';
+    const hintEl = document.getElementById('ed_sess_hint');
+    if (hintEl) {
+        hintEl.dataset.baseNote = 'Date edits validate against conflicting sessions and linked enrollments/billing periods/invoices.';
+        updateEditDurationHint();
+    }
+}
+
+async function saveEditedSession(e) {
+    e.preventDefault();
+    const sid = document.getElementById('ed_sess_id').value;
+    const codeIn = document.getElementById('ed_sess_code');
+    const nameIn = document.getElementById('ed_sess_name');
+    const startIn = document.getElementById('ed_sess_start');
+    const endIn = document.getElementById('ed_sess_end');
+    const btn = document.getElementById('ed_sess_save_btn');
+
+    if (!startIn.value || !endIn.value || endIn.value <= startIn.value) {
+        return showSessionModalAlert('End date must be strictly after Start date.', true);
+    }
+    const payload = { name: nameIn.value.trim(), start_date: startIn.value, end_date: endIn.value };
+    if (!codeIn.readOnly) payload.year_code = codeIn.value.trim();
+
+    if (btn) btn.disabled = true;
+    try {
+        await apiJson(`/api/desktop/erp/academics/sessions/${sid}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        closeSessionModal();
+        showAcadAlert('Academic session updated cleanly.', false);
+        await loadAllAcademics(true);
+    } catch (err) {
+        showSessionModalAlert(err.message, true);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function goToStudentPromotion(sid) {
+    window.location.href = `/erp/students?tab=promotion&from_ay=${encodeURIComponent(sid || '')}`;
+}
+
+async function confirmCloseSession(id, yearCode, btnEl) {
+    const lbl = yearCode || id;
+    if (btnEl) btnEl.disabled = true;
+    try {
+        await apiJson(`/api/desktop/erp/academics/sessions/${id}/close`, { method: 'POST' });
+        closeSessionModal();
+        showAcadAlert(`Session ${lbl} closed. Historical records remain preserved; use Student Promotion to promote students to a new session.`, false);
+        await loadAllAcademics(true);
+    } catch (err) {
+        showSessionModalAlert(err.message, true);
+        if (btnEl) btnEl.disabled = false;
+    }
+}
+
+async function sessionAction(id, act, yearCode, btnEl) {
+    const lbl = yearCode || id;
+    if (act === 'close') return openSessionModal(id, 'close');
+    if (act === 'activate' && !confirm(`Activate academic session ${lbl}? Note: only one session can be ACTIVE at a time; existing active sessions will NOT be automatically closed.`)) return;
+    if (btnEl) btnEl.disabled = true;
     try {
         await apiJson(`/api/desktop/erp/academics/sessions/${id}/${act}`, { method: 'POST' });
-        showAcadAlert(`Session ${act}d.`, false);
-        loadAllAcademics();
-    } catch (err) { showAcadAlert(err.message, true); }
+        showAcadAlert(`Session ${lbl} ${act === 'activate' ? 'activated' : 'closed'}.`, false);
+        await loadAllAcademics(true);
+    } catch (err) {
+        showAcadAlert(err.message, true);
+        if (btnEl) btnEl.disabled = false;
+    }
 }
 
 async function createClass(e) {
@@ -359,14 +693,63 @@ async function createClass(e) {
     } catch (err) { showAcadAlert(err.message, true); }
 }
 
-async function promptProgression(classId, className) {
-    const isTerm = confirm(`Is ${className} a terminal graduating class? Cancel = select next class UUID.`);
-    const payload = isTerm ? { is_terminal: true, next_class_id: null } : { is_terminal: false, next_class_id: (prompt('Enter destination Class UUID (blank to clear):') || '').trim() || null };
+function closeProgressionModal() {
+    const m = document.getElementById('prog-modal');
+    if (m) m.style.display = 'none';
+}
+
+function onProgressionTerminalToggle() {
+    const chk = document.getElementById('prog_is_terminal');
+    const nextSel = document.getElementById('prog_next_class_id');
+    const wrap = document.getElementById('prog_next_wrap');
+    const isTerm = Boolean(chk && chk.checked);
+    if (nextSel) {
+        if (isTerm) nextSel.value = '';
+        nextSel.disabled = isTerm;
+    }
+    if (wrap) wrap.style.opacity = isTerm ? '0.55' : '1';
+}
+
+function promptProgression(classId, className) {
+    const cls = state.classes.find(c => String(c.id) === String(classId));
+    const modal = document.getElementById('prog-modal');
+    if (!modal) return;
+    document.getElementById('prog_cls_id').value = classId;
+    document.getElementById('prog_modal_title').textContent = `Configure Progression — ${className || (cls && cls.name) || ''}`;
+    const termChk = document.getElementById('prog_is_terminal');
+    if (termChk) termChk.checked = Boolean(cls && cls.is_terminal);
+    const nextSel = document.getElementById('prog_next_class_id');
+    if (nextSel) {
+        const candidates = state.classes.filter(c => c.is_active !== false && String(c.id) !== String(classId));
+        nextSel.innerHTML = '<option value="">-- Clear / None --</option>' + candidates.map(c =>
+            `<option value="${window.escHtml(c.id)}">${window.escHtml(c.name)} (${window.escHtml(c.class_code)})</option>`
+        ).join('');
+        nextSel.value = (cls && !cls.is_terminal && cls.next_class_id) ? cls.next_class_id : '';
+    }
+    onProgressionTerminalToggle();
+    modal.style.display = 'flex';
+}
+
+async function saveProgressionModal(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const classId = document.getElementById('prog_cls_id').value;
+    const isTerm = Boolean(document.getElementById('prog_is_terminal') && document.getElementById('prog_is_terminal').checked);
+    const rawNext = document.getElementById('prog_next_class_id') ? document.getElementById('prog_next_class_id').value : '';
+    const payload = isTerm ? { is_terminal: true, next_class_id: null } : { is_terminal: false, next_class_id: rawNext || null };
+    const btn = document.getElementById('prog_save_btn');
+    if (btn) btn.disabled = true;
     try {
-        await apiJson(`/api/desktop/erp/academics/classes/${classId}/progression`, { method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
-        showAcadAlert('Class progression updated.', false);
-        loadAllAcademics();
-    } catch (err) { showAcadAlert(err.message, true); }
+        await apiJson(`/api/desktop/erp/academics/classes/${encodeURIComponent(classId)}/progression`, {
+            method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+        });
+        closeProgressionModal();
+        showAcadAlert('Class progression updated cleanly (no students were auto-promoted).', false);
+        await loadAllAcademics(true);
+    } catch (err) {
+        showAcadAlert(err.message, true);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
 }
 
 async function validateProgression() {
@@ -439,7 +822,11 @@ function exportAcademicSnapshot(fmt) {
     return window.ErpDocs.exportBrandedTablePDF('Academic Classes Overview', `Total Classes: ${state.classes.length}`, cols, rows, 'academic_classes.pdf');
 }
 
-document.addEventListener('DOMContentLoaded', loadAllAcademics);
+document.addEventListener('DOMContentLoaded', () => {
+    const tab = (new URLSearchParams(window.location.search || '').get('tab') || '').trim().toLowerCase();
+    if (tab && document.getElementById('tab-' + tab)) switchTab(tab, null);
+    loadAllAcademics(false);
+});
 </script>
 </body>
 </html>

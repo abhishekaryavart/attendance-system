@@ -20,6 +20,7 @@ from app.repositories.section_repository import SectionRepository
 from app.repositories.teacher_assignment_repository import TeacherAssignmentRepository
 from app.services.academic_helpers import parse_iso_date, validate_allowed_fields, validate_eligible_academic_teacher
 from app.utils.exceptions import ConflictError, NotFoundError, ValidationError
+from app.utils.timezone import school_today_date
 from app.utils.validators import parse_uuid
 
 VALID_ASSIGNMENT_TYPES = frozenset({"CLASS_TEACHER", "SUBJECT_TEACHER"})
@@ -150,7 +151,7 @@ class TeacherAssignmentService:
 
     @staticmethod
     def _default_effective_date(ay: AcademicSessionRow) -> date:
-        today = date.today()
+        today = school_today_date()
         if ay.status == "UPCOMING" or today < ay.start_date:
             return ay.start_date
         if today > ay.end_date:

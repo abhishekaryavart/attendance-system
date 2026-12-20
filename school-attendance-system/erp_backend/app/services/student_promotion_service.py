@@ -21,6 +21,7 @@ from app.repositories.student_repository import StudentRepository
 from app.services.academic_helpers import validate_allowed_fields
 from app.services.enrollment_service import serialize_enrollment
 from app.utils.exceptions import ConflictError, NotFoundError, ValidationError
+from app.utils.timezone import school_today_date
 from app.utils.validators import parse_uuid, require_non_empty_str
 
 VALID_PROMOTION_DECISIONS = frozenset({"PROMOTE", "REPEAT", "HOLD", "COMPLETE", "EXCEPTIONAL"})
@@ -185,6 +186,7 @@ class StudentPromotionService:
                 item_errors.append(f"Source enrollment status is '{src.enrollment_status}' (must be ACTIVE).")
 
             tgt_class_id: str | None = None
+            tgt_cls_obj = None
             tgt_sec_id = parse_uuid(raw_item["destination_section_id"], "destination_section_id") if raw_item.get("destination_section_id") else None
             remarks = str(raw_item.get("remarks") or "").strip()[:255] or None
 
@@ -217,7 +219,7 @@ class StudentPromotionService:
                         )
                     elif not src_cls.next_class_id:
                         item_errors.append(
-                            f"Unconfigured non-terminal class '{src_cls.class_code}' has no next_class_id configured."
+                            f"Please configure the next class for {src_cls.class_code} before promoting students."
                         )
                     else:
                         tgt_class_id = src_cls.next_class_id
@@ -273,12 +275,23 @@ class StudentPromotionService:
                     "student_name": src.student_name,
                     "source_class_id": src.class_id,
                     "source_class_code": src.class_code,
+                    "source_class_name": src_cls.name if src_cls else None,
                     "decision": dec,
                     "destination_class_id": tgt_class_id,
+                    "destination_class_code": tgt_cls_obj.class_code if tgt_cls_obj else None,
+                    "destination_class_name": tgt_cls_obj.name if tgt_cls_obj else None,
+                    "destination_academic_year_id": dest_ay.id if dest_ay else None,
+                    "destination_academic_year_code": dest_ay.year_code if dest_ay else None,
+                    "destination_academic_year_name": dest_ay.name if dest_ay else None,
                     "destination_section_id": tgt_sec_id,
                     "roll_no": roll_val,
                     "remarks": remarks,
                     "valid": len(item_errors) == 0,
+                    "error_code": (
+                        "MISSING_NEXT_CLASS"
+                        if (dec == "PROMOTE" and src_cls and not src_cls.is_terminal and not src_cls.next_class_id)
+                        else None
+                    ),
                     "errors": item_errors,
                 }
             )
@@ -461,7 +474,7 @@ class StudentPromotionService:
                                 school_id=norm_school,
                                 student_id=src.student_id,
                                 status="PASSED_OUT",
-                                effective_date=date.today(),
+                                effective_date=school_today_date(),
                                 reason=item["remarks"] or "Terminal class completed",
                             )
                             counts["COMPLETED"] += 1

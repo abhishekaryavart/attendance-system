@@ -10,7 +10,7 @@ from app.auth.decorators import (
     require_permissions,
 )
 from app.services.school_settings_service import normalize_signatory_asset_category
-from app.utils.exceptions import ValidationError
+from app.utils.exceptions import ForbiddenError, ValidationError
 from app.utils.responses import get_request_id, success_response
 from app.utils.validators import parse_positive_int, validate_json_body
 from app.version import API_PREFIX
@@ -27,6 +27,34 @@ def get_my_effective_access():
     return success_response(
         data=svc.get_effective_access(school_id),
         message="Effective school access retrieved",
+        status_code=200,
+    )
+
+
+@school_bp.route("/subscription", methods=["GET"])
+@require_permissions("school:access:read", scope="school")
+def get_my_subscription():
+    """Read-only server-authoritative subscription details for the caller's own school (Teacher Admin only)."""
+    school_id = enforce_tenant_school_scope(g.erp_identity)
+    if str(getattr(g.erp_identity, "role", "") or "").upper() != "TEACHER_ADMIN":
+        raise ForbiddenError(
+            "Only Teacher Admin users may view school subscription and certificate details.",
+            error_code="INSUFFICIENT_PERMISSION",
+        )
+    ent_svc = current_app.extensions["entitlement_service"]
+    eff = ent_svc.get_effective_access(school_id)
+    return success_response(
+        data={
+            "read_only": True,
+            "server_time_utc": eff["server_time_utc"],
+            "server_time_local": eff["server_time_local"],
+            "school_timezone": eff["school_timezone"],
+            "school": eff["school"],
+            "subscriptions": eff["subscriptions"],
+            "modules": eff["modules"],
+            "features": eff["features"],
+        },
+        message="School subscription retrieved",
         status_code=200,
     )
 

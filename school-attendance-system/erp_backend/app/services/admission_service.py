@@ -28,6 +28,7 @@ from app.services.student_profile_helpers import (
     serialize_address_dict,
 )
 from app.utils.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.utils.timezone import school_today_date
 from app.utils.validators import parse_uuid, require_non_empty_str
 
 VALID_APPLICATION_STATUSES = frozenset(
@@ -794,7 +795,7 @@ class AdmissionService:
 
         admission_no = _normalize_admission_no(payload.get("admission_no"))
         first_name, middle_name, last_name, full_name = split_student_name(app_row.student_name)
-        adm_date = parse_iso_date(payload["admission_date"], "admission_date") if payload.get("admission_date") else date.today()
+        adm_date = parse_iso_date(payload["admission_date"], "admission_date") if payload.get("admission_date") else school_today_date()
         rel = str(payload.get("relationship") or "GUARDIAN").strip().upper()
         if rel not in VALID_RELATIONSHIPS:
             raise ValidationError("relationship must be FATHER, MOTHER, GUARDIAN, or OTHER.")

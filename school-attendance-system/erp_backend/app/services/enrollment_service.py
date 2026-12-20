@@ -16,6 +16,7 @@ from app.repositories.section_repository import SectionRepository
 from app.repositories.student_repository import StudentRepository
 from app.services.academic_helpers import parse_iso_date, validate_allowed_fields
 from app.utils.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.utils.timezone import school_today_date
 from app.utils.validators import parse_uuid, require_non_empty_str
 
 VALID_ENROLLMENT_STATUSES = frozenset({"ACTIVE", "PROMOTED", "DETAINED", "TRANSFERRED", "COMPLETED"})
@@ -122,7 +123,7 @@ class EnrollmentService:
         class_id = parse_uuid(payload.get("class_id"), "class_id")
         section_id = parse_uuid(payload["section_id"], "section_id") if payload.get("section_id") else None
         roll_no = require_non_empty_str(payload["roll_no"], "roll_no", 20) if payload.get("roll_no") else None
-        enrolled_date = parse_iso_date(payload["enrolled_date"], "enrolled_date") if payload.get("enrolled_date") else date.today()
+        enrolled_date = parse_iso_date(payload["enrolled_date"], "enrolled_date") if payload.get("enrolled_date") else school_today_date()
 
         try:
             with self._db.transaction() as conn:

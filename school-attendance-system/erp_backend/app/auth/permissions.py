@@ -100,6 +100,8 @@ SCHOOL_ACTIVE_PERMISSIONS: frozenset[str] = frozenset(
         "billing:invoices:bulk_generate",
         "billing:invoices:pdf",
         "billing:invoices:void",
+        "billing:supplementary_charges:preview",
+        "billing:supplementary_charges:create",
         "reports:finance:read",
         # Step 8I — School Settings, Centralized Branding & Private Signatories
         "school:settings:read",
@@ -286,6 +288,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             "billing:invoices:preview",
             "billing:invoices:generate",
             "billing:invoices:pdf",
+            "billing:supplementary_charges:preview",
+            "billing:supplementary_charges:create",
             # Step 9C.2–9C.4 — Cashier outstanding dues + payment preview + atomic collection
             "payments:read",
             "payments:preview",

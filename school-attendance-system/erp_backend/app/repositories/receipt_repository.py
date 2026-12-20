@@ -672,3 +672,85 @@ class ReceiptRepository(BaseRepository):
         if row is None:
             return False, None
         return (not bool(row[0])), row[1]
+
+    def list_linked_guardians_for_students(
+        self,
+        cur,
+        *,
+        school_id: str,
+        student_ids: list[str],
+    ) -> list[dict[str, Any]]:
+        """Read-only active explicitly linked guardians for receipt sharing (no inferred relationships)."""
+        if not student_ids:
+            return []
+        rows = self.fetch_all(
+            cur,
+            """
+            SELECT sg.student_id::text,
+                   g.id::text,
+                   g.full_name,
+                   sg.relationship,
+                   g.mobile,
+                   g.alternate_mobile,
+                   g.email,
+                   sg.is_primary_contact,
+                   sg.is_fee_payer
+            FROM student_guardians sg
+            JOIN guardians g
+              ON g.school_id = sg.school_id
+             AND g.id = sg.guardian_id
+            WHERE sg.school_id = %s
+              AND sg.student_id = ANY(%s::uuid[])
+              AND sg.is_active = TRUE
+              AND g.is_active = TRUE
+            ORDER BY sg.is_primary_contact DESC,
+                     sg.is_fee_payer DESC,
+                     sg.created_at ASC,
+                     sg.id ASC;
+            """,
+            (school_id, student_ids),
+        )
+        return [
+            {
+                "student_id": r[0],
+                "guardian_id": r[1],
+                "full_name": r[2],
+                "relationship": r[3],
+                "mobile": r[4],
+                "alternate_mobile": r[5],
+                "email": r[6],
+                "is_primary_contact": bool(r[7]),
+                "is_fee_payer": bool(r[8]),
+            }
+            for r in rows
+        ]
+
+    def get_guardian_contact_by_id(
+        self,
+        cur,
+        *,
+        school_id: str,
+        guardian_id: str,
+    ) -> dict[str, Any] | None:
+        """Read-only guardian contact lookup for an explicitly linked payment payer_guardian_id."""
+        row = self.fetch_one(
+            cur,
+            """
+            SELECT id::text, full_name, mobile, alternate_mobile, email, is_active
+            FROM guardians
+            WHERE school_id = %s
+              AND id = %s
+              AND is_active = TRUE;
+            """,
+            (school_id, guardian_id),
+        )
+        if row is None:
+            return None
+        return {
+            "guardian_id": row[0],
+            "full_name": row[1],
+            "mobile": row[2],
+            "alternate_mobile": row[3],
+            "email": row[4],
+            "is_active": bool(row[5]),
+        }

@@ -68,6 +68,13 @@ class FeeInvoiceRow:
     created_at: datetime | None
     updated_at: datetime | None
     branding_snapshot: dict[str, Any] = field(default_factory=dict)
+    academic_year_start_date: date | None = None
+    academic_year_end_date: date | None = None
+    academic_year_status: str | None = None
+    billing_period_name: str | None = None
+    billing_period_type: str | None = None
+    billing_period_start_date: date | None = None
+    billing_period_end_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -147,13 +154,24 @@ class InvoiceRepository(BaseRepository):
                fi.total_amount, fi.paid_amount, fi.adjusted_amount,
                fi.status, fi.notes, fi.calculation_policy_snapshot,
                fi.previous_outstanding_snapshot, fi.created_by::text,
-               fi.created_at, fi.updated_at, fi.branding_snapshot
+               fi.created_at, fi.updated_at, fi.branding_snapshot,
+               ay.start_date, ay.end_date, ay.status,
+               COALESCE(bp.name, bp_code.name),
+               COALESCE(bp.period_type, bp_code.period_type),
+               COALESCE(bp.start_date, bp_code.start_date),
+               COALESCE(bp.end_date, bp_code.end_date)
         FROM fee_invoices fi
         JOIN students s ON s.school_id = fi.school_id AND s.id = fi.student_id
         JOIN academic_years ay ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
         LEFT JOIN student_enrollments se ON se.school_id = fi.school_id AND se.id = fi.enrollment_id
         LEFT JOIN classes c ON c.school_id = se.school_id AND c.id = se.class_id
         LEFT JOIN sections sec ON sec.school_id = se.school_id AND sec.id = se.section_id
+        LEFT JOIN billing_periods bp ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+        LEFT JOIN billing_periods bp_code
+          ON fi.billing_period_id IS NULL
+         AND bp_code.school_id = fi.school_id
+         AND bp_code.academic_year_id = fi.academic_year_id
+         AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
     """
 
     @staticmethod
@@ -173,6 +191,13 @@ class InvoiceRepository(BaseRepository):
             previous_outstanding_snapshot=Decimal(str(r[30])) if r[30] is not None else None,
             created_by=r[31], created_at=r[32], updated_at=r[33],
             branding_snapshot=dict(r[34] or {}) if len(r) > 34 else {},
+            academic_year_start_date=r[35] if len(r) > 35 else None,
+            academic_year_end_date=r[36] if len(r) > 36 else None,
+            academic_year_status=r[37] if len(r) > 37 else None,
+            billing_period_name=r[38] if len(r) > 38 else None,
+            billing_period_type=r[39] if len(r) > 39 else None,
+            billing_period_start_date=r[40] if len(r) > 40 else None,
+            billing_period_end_date=r[41] if len(r) > 41 else None,
         )
 
     @staticmethod
@@ -452,6 +477,55 @@ class InvoiceRepository(BaseRepository):
         )
         return new_bal
 
+    def list_non_void_invoice_classification_rows(
+        self,
+        cur,
+        school_id: str,
+        student_id: str,
+    ) -> list[dict[str, Any]]:
+        """Fetch all unpaid non-void invoice period metadata for full statement summary breakdown."""
+        rows = self.fetch_all(
+            cur,
+            """
+            SELECT fi.academic_year_id::text,
+                   ay.start_date,
+                   ay.end_date,
+                   ay.status,
+                   fi.billing_period,
+                   COALESCE(bp.start_date, bp_code.start_date),
+                   COALESCE(bp.end_date, bp_code.end_date),
+                   (fi.total_amount - fi.paid_amount - fi.adjusted_amount) AS remaining_amount
+            FROM fee_invoices fi
+            JOIN academic_years ay
+              ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
+            LEFT JOIN billing_periods bp
+              ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+            LEFT JOIN billing_periods bp_code
+              ON fi.billing_period_id IS NULL
+             AND bp_code.school_id = fi.school_id
+             AND bp_code.academic_year_id = fi.academic_year_id
+             AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+            WHERE fi.school_id = %s
+              AND fi.student_id = %s
+              AND fi.status NOT IN ('DRAFT', 'VOID', 'PAID')
+              AND (fi.total_amount - fi.paid_amount - fi.adjusted_amount) > 0.00;
+            """,
+            (school_id, student_id),
+        )
+        return [
+            {
+                "academic_year_id": r[0],
+                "academic_year_start_date": r[1],
+                "academic_year_end_date": r[2],
+                "academic_year_status": r[3],
+                "billing_period": r[4],
+                "period_start_date": r[5],
+                "period_end_date": r[6],
+                "remaining_amount": Decimal(str(r[7])),
+            }
+            for r in rows
+        ]
+
     def get_student_account_summary(self, cur, *, school_id: str, student_id: str, current_year_id: str | None) -> dict[str, Decimal]:
         cur.execute(
             """
@@ -460,7 +534,8 @@ class InvoiceRepository(BaseRepository):
                 COALESCE(SUM(paid_amount) FILTER (WHERE status <> 'VOID'), 0.00),
                 COALESCE(SUM(total_amount - paid_amount - adjusted_amount) FILTER (WHERE status <> 'VOID' AND (%s IS NULL OR academic_year_id = %s::uuid)), 0.00),
                 COALESCE(SUM(total_amount - paid_amount - adjusted_amount) FILTER (WHERE status <> 'VOID' AND %s IS NOT NULL AND academic_year_id <> %s::uuid), 0.00),
-                COALESCE(SUM(total_amount - paid_amount - adjusted_amount) FILTER (WHERE status <> 'VOID'), 0.00)
+                COALESCE(SUM(total_amount - paid_amount - adjusted_amount) FILTER (WHERE status <> 'VOID'), 0.00),
+                COALESCE(SUM(adjusted_amount) FILTER (WHERE status <> 'VOID'), 0.00)
             FROM fee_invoices
             WHERE school_id = %s AND student_id = %s;
             """,
@@ -479,16 +554,68 @@ class InvoiceRepository(BaseRepository):
         )
         adv_raw = Decimal(str((cur.fetchone() or [0])[0]))
         advance_credit = adv_raw if adv_raw > Decimal("0.00") else Decimal("0.00")
+        total_collected = Decimal(str(r[1]))
+        total_adjusted = Decimal(str(r[5]))
         total_out = Decimal(str(r[4]))
         return {
             "current_demand": Decimal(str(r[0])),
-            "total_collected": Decimal(str(r[1])),
+            "total_collected": total_collected,
+            "total_adjusted": total_adjusted,
+            "total_settled": total_collected + total_adjusted,
             "current_outstanding": Decimal(str(r[2])),
             "previous_outstanding": Decimal(str(r[3])),
             "total_outstanding": total_out,
             "advance_credit": advance_credit,
             "net_account_balance": total_out - advance_credit,
         }
+
+    def list_receipt_allocations_for_invoices(
+        self,
+        cur,
+        school_id: str,
+        invoice_ids: list[str],
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Batch fetch chronological receipt allocations linked to a list of invoices."""
+        if not invoice_ids:
+            return {}
+        rows = self.fetch_all(
+            cur,
+            """
+            SELECT pa.invoice_id::text,
+                   r.id::text,
+                   r.receipt_no,
+                   p.payment_no,
+                   p.payment_mode,
+                   p.status,
+                   r.status,
+                   COALESCE(p.paid_at, r.issued_at, p.created_at) AS paid_ts,
+                   pa.allocated_amount
+            FROM payment_allocations pa
+            JOIN payments p
+              ON p.school_id = pa.school_id AND p.id = pa.payment_id
+            LEFT JOIN receipts r
+              ON r.school_id = p.school_id AND r.payment_id = p.id
+            WHERE pa.school_id = %s
+              AND pa.invoice_id = ANY(%s::uuid[])
+            ORDER BY COALESCE(p.paid_at, r.issued_at, p.created_at) ASC, p.id ASC, pa.id ASC;
+            """,
+            (school_id, invoice_ids),
+        )
+        out: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            out.setdefault(str(r[0]), []).append(
+                {
+                    "receipt_id": r[1],
+                    "receipt_no": r[2],
+                    "payment_no": r[3],
+                    "payment_mode": r[4],
+                    "payment_status": r[5],
+                    "receipt_status": r[6],
+                    "paid_at": r[7].isoformat() if r[7] else None,
+                    "allocated_amount": f"{Decimal(str(r[8])):.2f}",
+                }
+            )
+        return out
 
 
 class LateFeeRepository(BaseRepository):

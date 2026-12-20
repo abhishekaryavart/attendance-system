@@ -115,6 +115,21 @@
             </li>
             {% endfor %}
             {% endif %}
+
+            {% if can_my_subscription %}
+            <li>
+                <a href="/erp/my-subscription" class="nav-link {{ 'active' if active_path == '/erp/my-subscription' else '' }}" title="My Subscription &amp; Activation Certificate">
+                    <span class="nav-text" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 0.35rem;">
+                        <span>My Subscription</span>
+                        {% if not erp_access_verified %}
+                        <span style="font-size: 0.62rem; padding: 1px 6px; border-radius: 999px; background: #fff7ed; color: #9a3412; border: 1px solid #fdba74; font-weight: 600;">Offline</span>
+                        {% elif erp_subscription and erp_subscription.get('effective_status') in ('EXPIRED', 'SUSPENDED', 'CANCELLED') %}
+                        <span style="font-size: 0.62rem; padding: 1px 6px; border-radius: 999px; background: #fef2f2; color: #991b1b; border: 1px solid #fca5a5; font-weight: 600;">Expired</span>
+                        {% endif %}
+                    </span>
+                </a>
+            </li>
+            {% endif %}
         {% endif %}
     </ul>
 

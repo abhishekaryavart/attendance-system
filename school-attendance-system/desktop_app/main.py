@@ -52,11 +52,12 @@ _ensure_project_root_on_path()
 
 # Now safe to import from the desktop_app package in all execution contexts
 from desktop_app.config import DesktopConfig  # noqa: E402
-from desktop_app.erp_client import build_erp_navigation_context, erp_client  # noqa: E402
+from desktop_app.erp_client import build_erp_navigation_context, erp_client, erp_logger, log_erp_timing  # noqa: E402
 from desktop_app.face.config import FaceConfig  # noqa: E402
 from desktop_app.face.engine import FaceEngine, format_enrollment_feedback  # noqa: E402
 from desktop_app.face.liveness import LivenessSession  # noqa: E402
 from desktop_app.face.memory_cache import FaceMemoryCache  # noqa: E402
+from desktop_app.erp_cache import ERPCentralCache  # noqa: E402
 
 import re
 
@@ -79,8 +80,35 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE='Strict',
     SESSION_COOKIE_SECURE=False,  # Running on local loopback http://127.0.0.1:5050
+    SEND_FILE_MAX_AGE_DEFAULT=0,
 )
 API_BASE_URL = DesktopConfig.API_BASE_URL
+
+
+@app.url_defaults
+def _version_static_assets(endpoint, values):
+    """Append file-mtime cache-buster (?v=...) so PyWebView/WebView2 never serves stale static JS."""
+    if endpoint != 'static' or 'v' in values:
+        return
+    filename = values.get('filename')
+    if not filename:
+        return
+    try:
+        asset_path = os.path.join(app.static_folder or '', filename)
+        if os.path.isfile(asset_path):
+            values['v'] = int(os.path.getmtime(asset_path))
+    except OSError:
+        pass
+
+
+@app.after_request
+def _disable_static_js_cache(response):
+    """Ensure local WebView2 always revalidates desktop JS/CSS assets instead of keeping 12h HTTP cache."""
+    if request.path.startswith('/static/'):
+        response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        response.headers['Pragma'] = 'no-cache'
+        response.headers['Expires'] = '0'
+    return response
 
 
 def check_local_origin():
@@ -151,11 +179,20 @@ def login():
             return render_template('login.html', error=url_err['error']['message'])
 
         try:
+            erp_base_url, _ = erp_client.resolve_erp_base_url()
+            erp_logger.info(
+                "[ERP_RUNTIME] login legacy_base=%s erp_base=%s",
+                legacy_base_url,
+                erp_base_url or "<unconfigured>",
+            )
+            import time as _time
+            _t_login = _time.monotonic()
             resp = requests.post(
                 f"{legacy_base_url}/api/admin/login",
                 json={"username": username, "password": password},
                 timeout=30
             )
+            log_erp_timing("POST", f"{legacy_base_url}/api/admin/login", resp.status_code, (_time.monotonic() - _t_login) * 1000.0)
             data = resp.json()
 
             if resp.status_code == 200 and data.get('token'):
@@ -188,8 +225,13 @@ def login():
                             expected_school_id=str(school_id),
                         )
                         if ex_res['ok']:
-                            erp_client.fetch_effective_access(force=True)
+                            eff_access = erp_client.fetch_effective_access(force=True)
                             erp_client.fetch_readiness(force=True)
+                            erp_client.preload_central_cache(
+                                force=True,
+                                access=eff_access,
+                                async_stage1=True,
+                            )
                     if role == 'TEACHER':
                         return redirect(url_for('desktop_erp.erp_workspace'))
                     return redirect(url_for('dashboard'))
@@ -283,6 +325,11 @@ def school_username_preview_proxy():
 def logout():
     erp_client.logout_erp_sessions()
     school_id = session.get('school_id')
+    user_info = session.get('admin_user') if isinstance(session.get('admin_user'), dict) else {}
+    ERPCentralCache.clear_school_or_user(
+        school_id=str(school_id or ''),
+        user_id=str(user_info.get('id') or user_info.get('username') or ''),
+    )
     if school_id:
         FaceMemoryCache.clear(school_id)
     session.clear()
@@ -1440,6 +1487,14 @@ app.register_blueprint(desktop_erp_bp)
 def run_desktop_app():
     port = 5050
     print(f"Starting IndicPro Desktop Portal on http://127.0.0.1:{port}")
+    _leg, _ = erp_client.resolve_legacy_base_url()
+    _erp, _erp_err = erp_client.resolve_erp_base_url()
+    erp_logger.info(
+        "[ERP_RUNTIME] portal=http://127.0.0.1:%s legacy_base=%s erp_base=%s",
+        port,
+        _leg or API_BASE_URL,
+        _erp or (_erp_err or {}).get("error", {}).get("code", "<invalid>"),
+    )
 
     # Health check — check if backend is reachable, but DO NOT exit if it is not.
     # The login page UI will handle and show backend connection errors gracefully.
@@ -1448,6 +1503,23 @@ def run_desktop_app():
         health_resp.raise_for_status()
     except Exception as e:
         print(f"WARNING: Backend API at {API_BASE_URL} is unavailable on startup. UI will show error. Details: {e}")
+
+    if _erp:
+        try:
+            erp_ready_resp = requests.get(f"{_erp}/api/erp/ready", timeout=2)
+            if erp_ready_resp.status_code != 200:
+                print(
+                    f"WARNING: ERP service at {_erp} returned HTTP {erp_ready_resp.status_code}. "
+                    "Staff Attendance remains active; use Reconnect ERP after backend recovery."
+                )
+        except Exception as e:
+            print(
+                f"WARNING: ERP service at {_erp} is unreachable on startup ({type(e).__name__}). "
+                "For staging, verify SSH tunnel on 127.0.0.1:15001 -> VPS 127.0.0.1:5001. "
+                "Staff Attendance remains active; use Reconnect ERP once connected."
+            )
+    elif _erp_err:
+        print(f"WARNING: ERP URL configuration issue: {_erp_err.get('error', {}).get('message')}")
 
     # Always try PyWebView first — works in both dev and frozen EXE.
     try:

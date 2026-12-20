@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg2
 
@@ -15,7 +17,15 @@ from app.database.pool import DatabaseManager, sanitize_db_error
 from app.repositories.audit_repository import AuditRepository
 from app.repositories.payment_reporting_repository import CashierClosingRow, PaymentReportingRepository
 from app.services.academic_helpers import parse_iso_date
-from app.services.billing_math import ZERO, money_str, to_money
+from app.services.billing_math import (
+    PERIOD_BUCKET_CURRENT,
+    PERIOD_BUCKET_PREVIOUS,
+    PERIOD_BUCKET_UPCOMING,
+    ZERO,
+    classify_invoice_period,
+    money_str,
+    to_money,
+)
 from app.services.id_generator import IDGenerator
 from app.utils.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.utils.validators import parse_positive_int, parse_uuid, require_non_empty_str
@@ -56,7 +66,9 @@ ALLOWED_CLOSING_SUBMIT_FIELDS = frozenset(
         "idempotency_key",
     }
 )
-ALLOWED_CLOSING_APPROVE_FIELDS = frozenset({"confirmed", "approval_remarks", "remarks", "idempotency_key"})
+ALLOWED_CLOSING_APPROVE_FIELDS = frozenset(
+    {"confirmed", "self_approval_confirmed", "approval_remarks", "remarks", "idempotency_key"}
+)
 
 
 def _parse_money(raw: Any, field: str, *, allow_negative: bool = False) -> Decimal:
@@ -103,12 +115,13 @@ def _validate_keys(payload: Any, allowed: frozenset[str], label: str) -> dict[st
     return payload
 
 
-def _serialize_closing(row: CashierClosingRow) -> dict[str, Any]:
-    return {
+def _serialize_closing(row: CashierClosingRow, *, current_actor_id: str | None = None) -> dict[str, Any]:
+    out = {
         "closing_id": row.id,
         "closing_no": row.closing_no,
         "school_id": row.school_id,
         "cashier_id": row.cashier_id,
+        "submitted_by": row.cashier_id,
         "cashier_role": row.cashier_role,
         "cashier_code": row.cashier_code,
         "cashier_name": row.cashier_name,
@@ -133,7 +146,11 @@ def _serialize_closing(row: CashierClosingRow) -> dict[str, Any]:
         "approved_by_code": row.approved_by_code,
         "approved_at": row.approved_at.astimezone(timezone.utc).isoformat() if row.approved_at else None,
         "approval_remarks": row.approval_remarks,
+        "is_self_approved": bool(row.approved_by is not None and row.approved_by == row.cashier_id),
     }
+    if current_actor_id is not None:
+        out["is_own_closing"] = bool(row.cashier_id == current_actor_id)
+    return out
 
 
 def _aggregate_flow_buckets(raw: dict[str, Any]) -> dict[str, Any]:
@@ -949,9 +966,11 @@ class PaymentReportingService:
         except psycopg2.Error as exc:
             raise sanitize_db_error(exc) from exc
 
-        items = [_serialize_closing(r) for r in rows]
+        items = [_serialize_closing(r, current_actor_id=norm_actor) for r in rows]
         return {
             "scope": "OWN_CLOSINGS_ONLY" if norm_role == "CASHIER" else "SCHOOL_WIDE",
+            "current_actor_id": norm_actor,
+            "current_actor_role": norm_role,
             "closings": items,
             "pagination": {
                 "limit": safe_limit,
@@ -987,7 +1006,7 @@ class PaymentReportingService:
         except psycopg2.Error as exc:
             raise sanitize_db_error(exc) from exc
 
-        return {"closing": _serialize_closing(row)}
+        return {"closing": _serialize_closing(row, current_actor_id=norm_actor)}
 
     def approve_cash_closing(
         self,
@@ -1027,14 +1046,18 @@ class PaymentReportingService:
                     row = self._repo.get_closing_by_id(cur, norm_school, norm_closing, for_update=True)
                     if not row:
                         raise NotFoundError("Cashier daily closing not found.", error_code="CLOSING_NOT_FOUND")
-                    if row.cashier_id == norm_actor:
-                        raise ForbiddenError("Self-approval of own daily closing is prohibited.", error_code="SELF_APPROVAL_FORBIDDEN")
+                    is_self_approval = bool(row.cashier_id == norm_actor)
                     if row.status == "APPROVED":
                         if row.approved_by == norm_actor and row.approval_remarks == app_remarks:
-                            return {"closing": _serialize_closing(row), "idempotent_replay": True}
+                            return {"closing": _serialize_closing(row, current_actor_id=norm_actor), "idempotent_replay": True}
                         raise ConflictError(
                             f"Cashier closing {row.closing_no} is already APPROVED and immutable.",
                             error_code="CLOSING_ALREADY_APPROVED",
+                        )
+                    if is_self_approval and payload.get("self_approval_confirmed") is not True:
+                        raise ValidationError(
+                            "Explicit confirmation ('self_approval_confirmed': true) is required before self-approving your own daily closing.",
+                            error_code="SELF_APPROVAL_CONFIRMATION_REQUIRED",
                         )
                     if row.difference_amount is not None and row.difference_amount != ZERO and not row.closing_remarks and not app_remarks:
                         raise ValidationError(
@@ -1069,17 +1092,532 @@ class PaymentReportingService:
                         entity_code=row.closing_no,
                         details={
                             "cashier_id": row.cashier_id,
+                            "submitted_by": row.cashier_id,
+                            "approved_by": norm_actor,
+                            "approved_at": server_now.isoformat(),
                             "business_date": row.business_date.isoformat(),
+                            "opening_cash_amount": money_str(row.opening_cash_amount) if row.opening_cash_amount is not None else None,
                             "confirmed_cash_collections": money_str(row.confirmed_cash_collections),
+                            "cash_refunds_outflow": money_str(row.cash_refunds_outflow),
+                            "expected_closing_cash": money_str(row.expected_closing_cash) if row.expected_closing_cash is not None else None,
                             "actual_counted_cash": money_str(row.actual_counted_cash),
                             "difference_amount": money_str(row.difference_amount) if row.difference_amount is not None else None,
+                            "closing_remarks": row.closing_remarks,
+                            "approval_remarks": app_remarks,
+                            "is_self_approved": is_self_approval,
+                            "self_approval_confirmed": bool(payload.get("self_approval_confirmed")) if is_self_approval else False,
                             "actor_name": actor_name,
                         },
                         ip_address=ip_address,
                         request_id=request_id,
                     )
-                    return {"closing": _serialize_closing(reloaded), "idempotent_replay": False}
+                    return {"closing": _serialize_closing(reloaded, current_actor_id=norm_actor), "idempotent_replay": False}
         except (ValidationError, ForbiddenError, NotFoundError, ConflictError):
             raise
         except psycopg2.Error as exc:
             raise sanitize_db_error(exc) from exc
+
+    # -----------------------------------------------------------------------
+    # 3. Step 14.4G.19 Session-wise & Month-wise Fee Dashboard Summary
+    # -----------------------------------------------------------------------
+
+    def get_fee_dashboard_summary(
+        self,
+        *,
+        school_id: str,
+        actor_id: str,
+        actor_role: str,
+        filters: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Return bounded single-request Fee Dashboard summary for session/month/date filters."""
+        norm_school = parse_uuid(school_id, "school_id")
+        norm_actor = parse_uuid(actor_id, "actor_id")
+        norm_role = require_non_empty_str(actor_role, "actor_role", 30).upper()
+        raw = filters or {}
+
+        view_mode = str(raw.get("view_mode") or "FULL_SESSION").strip().upper()
+        if view_mode not in ("FULL_SESSION", "MONTH_WISE", "TODAY", "CUSTOM_RANGE"):
+            raise ValidationError(
+                "Invalid view_mode. Allowed: FULL_SESSION, MONTH_WISE, TODAY, CUSTOM_RANGE.",
+                error_code="INVALID_VIEW_MODE",
+            )
+
+        raw_ay = _clean_text(raw.get("academic_year_id"), "academic_year_id", max_len=64)
+        all_sessions = bool(raw_ay and raw_ay.upper() == "ALL")
+        req_ay = None if (not raw_ay or all_sessions) else parse_uuid(raw_ay, "academic_year_id")
+
+        raw_month = _clean_text(raw.get("month"), "month", max_len=10)
+        if raw_month and not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", raw_month):
+            raise ValidationError("Filter 'month' must be in YYYY-MM format.", error_code="INVALID_MONTH")
+
+        raw_from = _clean_text(raw.get("from_date"), "from_date", max_len=20)
+        raw_to = _clean_text(raw.get("to_date"), "to_date", max_len=20)
+        req_from = parse_iso_date(raw_from, "from_date") if raw_from else None
+        req_to = parse_iso_date(raw_to, "to_date") if raw_to else None
+        if req_from and req_to and req_from > req_to:
+            raise ValidationError("from_date must be on or before to_date.", error_code="INVALID_DATE_RANGE")
+
+        cashier_actor_id = norm_actor if norm_role == "CASHIER" else None
+        include_portfolio = norm_role != "CASHIER"
+        scope = "OWN_COLLECTIONS_ONLY" if norm_role == "CASHIER" else "SCHOOL_WIDE"
+
+        try:
+            with self._db.connection() as conn:
+                with conn.cursor() as cur:
+                    ctx = self._repo.get_fee_dashboard_context(
+                        cur,
+                        school_id=norm_school,
+                        academic_year_id=req_ay,
+                    )
+                    if ctx.get("session_not_found"):
+                        raise NotFoundError("Academic session not found for this school.")
+
+                    tz_name = ctx.get("timezone") or "Asia/Kolkata"
+                    try:
+                        tz_obj = ZoneInfo(tz_name)
+                    except ZoneInfoNotFoundError:
+                        tz_obj = _IST_TZ
+                        tz_name = "Asia/Kolkata"
+
+                    now_srv = self._repo.get_server_timestamp(cur)
+                    local_today = now_srv.astimezone(tz_obj).date()
+                    sessions = ctx.get("sessions") or []
+                    sel_sess = None if all_sessions else ctx.get("selected_session")
+                    eff_ay_id = sel_sess["id"] if sel_sess else None
+
+                    # Derive available months within selected session boundaries (or current local year)
+                    avail_months: list[dict[str, str]] = []
+                    if sel_sess and sel_sess.get("start_date") and sel_sess.get("end_date"):
+                        cur_m = date(sel_sess["start_date"].year, sel_sess["start_date"].month, 1)
+                        end_m = date(sel_sess["end_date"].year, sel_sess["end_date"].month, 1)
+                        while cur_m <= end_m:
+                            last_d = date(cur_m.year, cur_m.month, calendar.monthrange(cur_m.year, cur_m.month)[1])
+                            avail_months.append(
+                                {
+                                    "code": f"{cur_m.year:04d}-{cur_m.month:02d}",
+                                    "label": cur_m.strftime("%B %Y"),
+                                    "start_date": cur_m.isoformat(),
+                                    "end_date": last_d.isoformat(),
+                                }
+                            )
+                            cur_m = date(cur_m.year + (1 if cur_m.month == 12 else 0), 1 if cur_m.month == 12 else cur_m.month + 1, 1)
+
+                    billing_month_code: str | None = None
+                    billing_month_label: str | None = None
+                    if view_mode == "MONTH_WISE":
+                        if raw_month:
+                            if avail_months and not any(m["code"] == raw_month for m in avail_months):
+                                raise ValidationError(
+                                    f"Selected month {raw_month} is outside the selected academic session range.",
+                                    error_code="MONTH_OUTSIDE_SESSION",
+                                )
+                            billing_month_code = raw_month
+                        else:
+                            today_ym = f"{local_today.year:04d}-{local_today.month:02d}"
+                            if avail_months:
+                                match_m = next((m for m in avail_months if m["code"] == today_ym), avail_months[0])
+                                billing_month_code = match_m["code"]
+                            else:
+                                billing_month_code = today_ym
+                        yr_m, mo_m = int(billing_month_code[:4]), int(billing_month_code[5:7])
+                        m_start = date(yr_m, mo_m, 1)
+                        m_end = date(yr_m, mo_m, calendar.monthrange(yr_m, mo_m)[1])
+                        billing_month_label = m_start.strftime("%B %Y")
+                        tx_from, tx_to = m_start, m_end
+                    elif view_mode == "TODAY":
+                        tx_from, tx_to = local_today, local_today
+                    elif view_mode == "CUSTOM_RANGE":
+                        tx_from = req_from or (sel_sess["start_date"] if sel_sess else local_today.replace(day=1))
+                        tx_to = req_to or local_today
+                    else:
+                        if sel_sess:
+                            tx_from, tx_to = sel_sess["start_date"], sel_sess["end_date"]
+                        else:
+                            tx_from, tx_to = None, None
+
+                    if sel_sess:
+                        trend_from, trend_to = sel_sess["start_date"], sel_sess["end_date"]
+                    else:
+                        trend_from, trend_to = local_today - timedelta(days=365), local_today
+                    if tx_from and trend_from and tx_from < trend_from:
+                        trend_from = tx_from
+                    if tx_to and trend_to and tx_to > trend_to:
+                        trend_to = tx_to
+
+                    raw_dash = self._repo.query_fee_dashboard_data(
+                        cur,
+                        school_id=norm_school,
+                        tz_name=tz_name,
+                        academic_year_id=eff_ay_id,
+                        cashier_actor_id=cashier_actor_id,
+                        tx_from_date=tx_from,
+                        tx_to_date=tx_to,
+                        trend_from_date=trend_from,
+                        trend_to_date=trend_to,
+                        period_month_code=billing_month_code,
+                        include_portfolio=include_portfolio,
+                    )
+        except (ValidationError, ForbiddenError, NotFoundError, ConflictError):
+            raise
+        except psycopg2.Error as exc:
+            raise sanitize_db_error(exc) from exc
+
+        # ------------------------------------------------------------------
+        # Aggregate Invoices (Demand, Concessions, Settlement & Outstanding)
+        # ------------------------------------------------------------------
+        gross_demand = ZERO
+        total_concessions = ZERO
+        net_demand = ZERO
+        total_fee_settled = ZERO
+        settled_via_payments = ZERO
+        settled_via_advance = ZERO
+        previous_dues_out = ZERO
+        curr_month_payable_out = ZERO
+        currently_payable_dues = ZERO
+        upcoming_outstanding = ZERO
+        total_outstanding = ZERO
+        invoice_count = 0
+        stu_outstanding_ids: set[str] = set()
+        stu_payable_ids: set[str] = set()
+        demand_by_ym: dict[str, dict[str, Decimal]] = {}
+
+        def _inv_ym(bp_start: date | None, bp_code: str | None, issue_dt: date | None) -> str:
+            if bp_start is not None:
+                return f"{bp_start.year:04d}-{bp_start.month:02d}"
+            if bp_code:
+                m = re.match(r"^(\d{4})-(\d{2})$", str(bp_code).strip())
+                if m:
+                    return f"{m.group(1)}-{m.group(2)}"
+            if issue_dt is not None:
+                return f"{issue_dt.year:04d}-{issue_dt.month:02d}"
+            return f"{local_today.year:04d}-{local_today.month:02d}"
+
+        curr_active_sess = next((s for s in sessions if s.get("is_current") or s.get("status") == "ACTIVE"), None)
+
+        for inv in raw_dash["invoice_rows"]:
+            (
+                _inv_id, stu_id, inv_ay_id, ay_start, ay_end, ay_status,
+                bp_code, _bp_type, bp_start, bp_end, issue_dt, _due_dt,
+                sub_amt, disc_amt, fine_amt, tot_amt, paid_amt, adj_amt, _st,
+            ) = inv
+            sub_d = to_money(sub_amt or ZERO)
+            disc_d = to_money(disc_amt or ZERO)
+            fine_d = to_money(fine_amt or ZERO)
+            tot_d = to_money(tot_amt or ZERO)
+            paid_d = to_money(paid_amt or ZERO)
+            adj_d = to_money(adj_amt or ZERO)
+            settled_d = to_money(paid_d + adj_d)
+            rem_d = to_money(max(ZERO, tot_d - settled_d))
+            gross_d = to_money(sub_d + fine_d)
+
+            cls_res = classify_invoice_period(
+                as_of_date=local_today,
+                academic_year_id=inv_ay_id,
+                current_year_id=curr_active_sess["id"] if curr_active_sess else None,
+                current_year_start_date=curr_active_sess["start_date"] if curr_active_sess else None,
+                academic_year_start_date=ay_start,
+                academic_year_end_date=ay_end,
+                academic_year_status=ay_status,
+                billing_period=bp_code,
+                period_start_date=bp_start,
+                period_end_date=bp_end,
+            )
+            bucket = cls_res["period_bucket"]
+            ym = _inv_ym(bp_start, bp_code, issue_dt)
+
+            db_m = demand_by_ym.setdefault(
+                ym,
+                {"net_demand": ZERO, "settled": ZERO, "payable": ZERO, "upcoming": ZERO},
+            )
+            db_m["net_demand"] = to_money(db_m["net_demand"] + tot_d)
+            db_m["settled"] = to_money(db_m["settled"] + settled_d)
+            if rem_d > ZERO:
+                if bucket == PERIOD_BUCKET_UPCOMING:
+                    db_m["upcoming"] = to_money(db_m["upcoming"] + rem_d)
+                else:
+                    db_m["payable"] = to_money(db_m["payable"] + rem_d)
+
+            if view_mode == "MONTH_WISE" and billing_month_code and ym != billing_month_code:
+                continue
+
+            invoice_count += 1
+            gross_demand = to_money(gross_demand + gross_d)
+            total_concessions = to_money(total_concessions + disc_d)
+            net_demand = to_money(net_demand + tot_d)
+            total_fee_settled = to_money(total_fee_settled + settled_d)
+            settled_via_payments = to_money(settled_via_payments + paid_d)
+            settled_via_advance = to_money(settled_via_advance + adj_d)
+
+            if rem_d > ZERO:
+                total_outstanding = to_money(total_outstanding + rem_d)
+                stu_outstanding_ids.add(stu_id)
+                if bucket == PERIOD_BUCKET_UPCOMING:
+                    upcoming_outstanding = to_money(upcoming_outstanding + rem_d)
+                else:
+                    currently_payable_dues = to_money(currently_payable_dues + rem_d)
+                    stu_payable_ids.add(stu_id)
+                    if bucket == PERIOD_BUCKET_PREVIOUS:
+                        previous_dues_out = to_money(previous_dues_out + rem_d)
+                    else:
+                        curr_month_payable_out = to_money(curr_month_payable_out + rem_d)
+
+        # ------------------------------------------------------------------
+        # Aggregate Collections, Refunds, Reversals & Monthly Chart Trend
+        # ------------------------------------------------------------------
+        trend_map: dict[str, dict[str, Decimal]] = {}
+        for m in avail_months:
+            trend_map.setdefault(m["code"], {"gross": ZERO, "ref_rev": ZERO})
+
+        fresh_invoice_collections = ZERO
+        advance_deposits_collected = ZERO
+        distinct_payments: set[str] = set()
+        distinct_receipts: set[str] = set()
+        mode_map: dict[str, dict[str, Any]] = {}
+
+        def _in_tx_window(d_val: date) -> bool:
+            if tx_from is not None and d_val < tx_from:
+                return False
+            if tx_to is not None and d_val > tx_to:
+                return False
+            return True
+
+        for row in raw_dash["collection_slice_rows"]:
+            op_dt, pay_id, rct_id, mode, _inv_ym_code, alloc_amt, adv_amt = row
+            op_d = op_dt if isinstance(op_dt, date) else parse_iso_date(str(op_dt), "op_date")
+            alloc_d = to_money(alloc_amt or ZERO)
+            adv_d = to_money(adv_amt or ZERO)
+            tot_sl = to_money(alloc_d + adv_d)
+            ym = f"{op_d.year:04d}-{op_d.month:02d}"
+            tm = trend_map.setdefault(ym, {"gross": ZERO, "ref_rev": ZERO})
+            tm["gross"] = to_money(tm["gross"] + tot_sl)
+
+            if _in_tx_window(op_d):
+                fresh_invoice_collections = to_money(fresh_invoice_collections + alloc_d)
+                advance_deposits_collected = to_money(advance_deposits_collected + adv_d)
+                distinct_payments.add(pay_id)
+                if rct_id:
+                    distinct_receipts.add(rct_id)
+                mb = mode_map.setdefault(
+                    mode or "OTHER",
+                    {"gross": ZERO, "ref_rev": ZERO, "pay_ids": set()},
+                )
+                mb["gross"] = to_money(mb["gross"] + tot_sl)
+                mb["pay_ids"].add(pay_id)
+
+        refunds_amount = ZERO
+        reversals_amount = ZERO
+        bounced_amount = ZERO
+
+        for row in raw_dash["refund_rows"]:
+            op_dt, mode, _cnt, amt = row
+            op_d = op_dt if isinstance(op_dt, date) else parse_iso_date(str(op_dt), "op_date")
+            amt_d = to_money(amt or ZERO)
+            ym = f"{op_d.year:04d}-{op_d.month:02d}"
+            tm = trend_map.setdefault(ym, {"gross": ZERO, "ref_rev": ZERO})
+            tm["ref_rev"] = to_money(tm["ref_rev"] + amt_d)
+            if _in_tx_window(op_d):
+                refunds_amount = to_money(refunds_amount + amt_d)
+                mb = mode_map.setdefault(mode or "OTHER", {"gross": ZERO, "ref_rev": ZERO, "pay_ids": set()})
+                mb["ref_rev"] = to_money(mb["ref_rev"] + amt_d)
+
+        for row in raw_dash["reversal_rows"]:
+            op_dt, st, mode, amt = row
+            op_d = op_dt if isinstance(op_dt, date) else parse_iso_date(str(op_dt), "op_date")
+            amt_d = to_money(amt or ZERO)
+            ym = f"{op_d.year:04d}-{op_d.month:02d}"
+            tm = trend_map.setdefault(ym, {"gross": ZERO, "ref_rev": ZERO})
+            tm["ref_rev"] = to_money(tm["ref_rev"] + amt_d)
+            if _in_tx_window(op_d):
+                if st == "BOUNCED":
+                    bounced_amount = to_money(bounced_amount + amt_d)
+                else:
+                    reversals_amount = to_money(reversals_amount + amt_d)
+                mb = mode_map.setdefault(mode or "OTHER", {"gross": ZERO, "ref_rev": ZERO, "pay_ids": set()})
+                mb["ref_rev"] = to_money(mb["ref_rev"] + amt_d)
+
+        gross_collection = to_money(fresh_invoice_collections + advance_deposits_collected)
+        refunds_reversals_total = to_money(refunds_amount + reversals_amount + bounced_amount)
+        net_collection = to_money(gross_collection - refunds_reversals_total)
+
+        def _ym_label(ym: str) -> str:
+            try:
+                return date(int(ym[:4]), int(ym[5:7]), 1).strftime("%b %Y")
+            except Exception:
+                return ym
+
+        ordered_trend_yms = sorted(trend_map.keys())
+        monthly_trend = [
+            {
+                "month": ym,
+                "label": _ym_label(ym),
+                "gross_collection": money_str(trend_map[ym]["gross"]),
+                "refunds_reversals": money_str(trend_map[ym]["ref_rev"]),
+                "net_collection": money_str(to_money(trend_map[ym]["gross"] - trend_map[ym]["ref_rev"])),
+            }
+            for ym in ordered_trend_yms
+        ]
+
+        demand_yms_set = set(demand_by_ym.keys()) | {m["code"] for m in avail_months}
+        monthly_demand_vs_settled = [
+            {
+                "month": ym,
+                "label": _ym_label(ym),
+                "net_demand": money_str(demand_by_ym.get(ym, {}).get("net_demand", ZERO)),
+                "settled": money_str(demand_by_ym.get(ym, {}).get("settled", ZERO)),
+                "payable_outstanding": money_str(demand_by_ym.get(ym, {}).get("payable", ZERO)),
+                "upcoming_outstanding": money_str(demand_by_ym.get(ym, {}).get("upcoming", ZERO)),
+            }
+            for ym in sorted(demand_yms_set)
+        ]
+
+        mode_tot_base = sum(max(ZERO, to_money(v["gross"] - v["ref_rev"])) for v in mode_map.values())
+        payment_modes = []
+        for mode_code, mv in mode_map.items():
+            m_net = to_money(mv["gross"] - mv["ref_rev"])
+            pct = round(float((max(ZERO, m_net) / mode_tot_base) * Decimal("100")), 1) if mode_tot_base > ZERO else 0.0
+            payment_modes.append(
+                {
+                    "payment_mode": mode_code,
+                    "label": str(mode_code).replace("_", " ").title(),
+                    "payment_count": len(mv["pay_ids"]),
+                    "gross_amount": money_str(mv["gross"]),
+                    "net_amount": money_str(m_net),
+                    "share_pct": pct,
+                }
+            )
+        payment_modes.sort(key=lambda x: (-Decimal(x["net_amount"]), x["payment_mode"]))
+
+        prog_denom = net_demand if net_demand > ZERO else to_money(total_fee_settled + total_outstanding)
+        if prog_denom > ZERO:
+            settled_pct = round(float((total_fee_settled / prog_denom) * Decimal("100")), 1)
+            payable_pct = round(float((currently_payable_dues / prog_denom) * Decimal("100")), 1)
+            upcoming_pct = round(float((upcoming_outstanding / prog_denom) * Decimal("100")), 1)
+        else:
+            settled_pct = payable_pct = upcoming_pct = 0.0
+
+        recent_collections = []
+        for rr in raw_dash["recent_rows"]:
+            (
+                pid, rid, rno, pno, paid_at, op_dt, payer_nm, sid, sname, mode, tot_amt, is_fam, is_adv_only, st
+            ) = rr
+            recent_collections.append(
+                {
+                    "payment_id": pid,
+                    "receipt_id": rid,
+                    "receipt_no": rno,
+                    "payment_no": pno,
+                    "paid_at": paid_at.astimezone(timezone.utc).isoformat() if paid_at else None,
+                    "recognition_date": op_dt.isoformat() if isinstance(op_dt, date) else (str(op_dt) if op_dt else None),
+                    "payer_name": payer_nm,
+                    "student_id": sid,
+                    "student_name": sname,
+                    "payment_mode": mode,
+                    "total_amount": money_str(to_money(tot_amt or ZERO)),
+                    "is_family_payment": bool(is_fam),
+                    "is_advance_only": bool(is_adv_only),
+                    "status": st,
+                }
+            )
+
+        demand_scope_label = (
+            f"Billing Month: {billing_month_label}"
+            if (view_mode == "MONTH_WISE" and billing_month_label)
+            else (f"Session: {sel_sess['year_code']}" if sel_sess else "All Academic Sessions")
+        )
+        collection_scope_label = (
+            f"Today ({local_today.strftime('%d-%m-%Y')})"
+            if view_mode == "TODAY"
+            else (
+                f"Collected in {billing_month_label}"
+                if (view_mode == "MONTH_WISE" and billing_month_label)
+                else (
+                    f"{tx_from.strftime('%d-%m-%Y')} to {tx_to.strftime('%d-%m-%Y')}"
+                    if (tx_from and tx_to)
+                    else "All Recorded Dates"
+                )
+            )
+        )
+
+        return {
+            "scope": scope,
+            "portfolio_restricted": not include_portfolio,
+            "timezone": tz_name,
+            "school_local_today": local_today.isoformat(),
+            "filters_applied": {
+                "academic_year_id": eff_ay_id,
+                "academic_year_code": sel_sess["year_code"] if sel_sess else "ALL",
+                "academic_year_name": sel_sess["name"] if sel_sess else "All Academic Sessions",
+                "academic_year_status": sel_sess["status"] if sel_sess else None,
+                "session_start_date": sel_sess["start_date"].isoformat() if (sel_sess and sel_sess.get("start_date")) else None,
+                "session_end_date": sel_sess["end_date"].isoformat() if (sel_sess and sel_sess.get("end_date")) else None,
+                "view_mode": view_mode,
+                "billing_month": billing_month_code,
+                "billing_month_label": billing_month_label,
+                "tx_from_date": tx_from.isoformat() if tx_from else None,
+                "tx_to_date": tx_to.isoformat() if tx_to else None,
+                "demand_scope_label": demand_scope_label,
+                "collection_scope_label": collection_scope_label,
+            },
+            "available_sessions": [
+                {
+                    "id": s["id"],
+                    "year_code": s["year_code"],
+                    "name": s["name"],
+                    "start_date": s["start_date"].isoformat() if s.get("start_date") else None,
+                    "end_date": s["end_date"].isoformat() if s.get("end_date") else None,
+                    "status": s["status"],
+                    "is_current": s["is_current"],
+                }
+                for s in sessions
+            ],
+            "available_months": avail_months,
+            "cards": {
+                # Fee Demand (Stock/Generated bills)
+                "gross_generated_demand": money_str(gross_demand) if include_portfolio else None,
+                "total_concessions": money_str(total_concessions) if include_portfolio else None,
+                "net_generated_demand": money_str(net_demand) if include_portfolio else None,
+                "total_fee_settled": money_str(total_fee_settled) if include_portfolio else None,
+                "settled_via_payments": money_str(settled_via_payments) if include_portfolio else None,
+                "settled_via_advance_utilization": money_str(settled_via_advance) if include_portfolio else None,
+                "invoice_count": invoice_count if include_portfolio else None,
+                # Collections (Period-based payment date transactions)
+                "gross_collection": money_str(gross_collection),
+                "net_collection": money_str(net_collection),
+                "fresh_invoice_collections": money_str(fresh_invoice_collections),
+                "advance_deposits_collected": money_str(advance_deposits_collected),
+                "allocated_to_period_invoices": money_str(raw_dash["allocated_to_period_total"]) if billing_month_code else None,
+                "receipts_issued": len(distinct_receipts),
+                "payment_count": len(distinct_payments),
+                # Outstanding (Remaining balance on generated valid invoices)
+                "total_outstanding": money_str(total_outstanding) if include_portfolio else None,
+                "currently_payable_dues": money_str(currently_payable_dues) if include_portfolio else None,
+                "previous_dues_outstanding": money_str(previous_dues_out) if include_portfolio else None,
+                "current_month_payable_outstanding": money_str(curr_month_payable_out) if include_portfolio else None,
+                "upcoming_outstanding": money_str(upcoming_outstanding) if include_portfolio else None,
+                "students_with_outstanding": len(stu_outstanding_ids) if include_portfolio else None,
+                "students_with_currently_payable_dues": len(stu_payable_ids) if include_portfolio else None,
+                # Other Financial Activity
+                "pending_cheques_count": raw_dash["pending_cheque_count"],
+                "pending_cheques_amount": money_str(raw_dash["pending_cheque_amount"]),
+                "available_advance_balance": money_str(raw_dash["available_advance_balance"]) if include_portfolio else None,
+                "refunds_amount": money_str(refunds_amount),
+                "reversals_amount": money_str(reversals_amount),
+                "bounced_amount": money_str(bounced_amount),
+                "refunds_reversals_total": money_str(refunds_reversals_total),
+            },
+            "progress_bar": {
+                "net_demand": money_str(net_demand) if include_portfolio else None,
+                "settled_amount": money_str(total_fee_settled) if include_portfolio else None,
+                "currently_payable_dues": money_str(currently_payable_dues) if include_portfolio else None,
+                "upcoming_outstanding": money_str(upcoming_outstanding) if include_portfolio else None,
+                "settled_pct": settled_pct if include_portfolio else 0.0,
+                "payable_pct": payable_pct if include_portfolio else 0.0,
+                "upcoming_pct": upcoming_pct if include_portfolio else 0.0,
+            },
+            "charts": {
+                "monthly_trend": monthly_trend,
+                "monthly_demand_vs_settled": monthly_demand_vs_settled if include_portfolio else [],
+                "payment_modes": payment_modes,
+            },
+            "recent_collections": recent_collections,
+        }

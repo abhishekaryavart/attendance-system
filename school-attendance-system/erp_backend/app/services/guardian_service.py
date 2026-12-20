@@ -183,6 +183,24 @@ class GuardianService:
                 )
         return [serialize_guardian(r, minimal=minimal) for r in rows]
 
+    def list_guardian_links(
+        self,
+        school_id: str,
+        *,
+        is_active: bool | None = True,
+        actor_role: str = "TEACHER_ADMIN",
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        norm_school = parse_uuid(school_id, "school_id")
+        minimal = actor_role.strip().upper() == "CASHIER"
+        with self._db.connection() as conn:
+            with conn.cursor() as cur:
+                rows = self._repo.list_links_by_school(
+                    cur, norm_school, is_active=is_active, limit=limit, offset=offset
+                )
+        return [serialize_guardian_link(r, minimal=minimal) for r in rows]
+
     def get_guardian(self, *, school_id: str, guardian_id: str, actor_role: str = "TEACHER_ADMIN") -> dict[str, Any]:
         norm_school = parse_uuid(school_id, "school_id")
         norm_gid = parse_uuid(guardian_id, "guardian_id")

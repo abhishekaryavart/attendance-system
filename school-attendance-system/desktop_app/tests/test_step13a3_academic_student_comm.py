@@ -140,7 +140,9 @@ def test_student_admission_guardian_sibling_and_role_restrictions(client):
     _set_role_session(client, "TEACHER_ADMIN")
     page = client.get("/erp/students")
     assert page.status_code == 200
-    assert b"Admissions, Students, Guardians &amp; Promotion" in page.data
+    assert b"Admissions &amp; Student Records" in page.data
+    assert b"Guardians" in page.data
+    assert b"Annual Promotion" in page.data
 
     with patch("requests.post", return_value=_ok({"application": {"id": UUID_1, "application_code": "NGAS-ADM-001"}}, 201)):
         r_adm = client.post(

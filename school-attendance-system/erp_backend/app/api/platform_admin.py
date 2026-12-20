@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from flask import Blueprint, current_app, g, request
 
 from app.auth.decorators import require_permissions
 from app.repositories.school_registry_repository import SchoolRegistryRepository
+from app.services.subscription_service import SUBSCRIPTION_PLAN_CATALOG
 from app.utils.exceptions import ForbiddenError, ValidationError
 from app.utils.responses import get_request_id, success_response
 from app.utils.validators import parse_positive_int, parse_uuid, validate_json_body
@@ -56,7 +59,12 @@ def list_school_subscriptions(school_id: str):
     svc = current_app.extensions["subscription_service"]
     subs = svc.list_school_subscriptions(school_id, scope=scope)
     return success_response(
-        data={"school_id": school_id, "subscriptions": subs},
+        data={
+            "school_id": school_id,
+            "server_time_utc": datetime.now(timezone.utc).isoformat(),
+            "subscriptions": subs,
+            "plan_catalog": SUBSCRIPTION_PLAN_CATALOG,
+        },
         message="School subscriptions retrieved",
         status_code=200,
     )
@@ -99,6 +107,44 @@ def update_school_subscription(school_id: str, subscription_id: str):
     return success_response(
         data={"subscription": updated},
         message="School subscription updated",
+        status_code=200,
+    )
+
+
+@platform_bp.route("/schools/<school_id>/subscriptions/<subscription_id>/<action>", methods=["POST"])
+@require_permissions("platform:subscriptions:write", scope="platform")
+def lifecycle_school_subscription(school_id: str, subscription_id: str, action: str):
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ValidationError("Request body must be a JSON object.")
+    svc = current_app.extensions["subscription_service"]
+    updated = svc.perform_lifecycle_action(
+        school_id=school_id,
+        subscription_id=subscription_id,
+        action=action,
+        payload=data,
+        actor_id=g.erp_identity.user_id,
+        ip_address=request.remote_addr,
+        request_id=get_request_id(),
+    )
+    return success_response(
+        data={"subscription": updated},
+        message=f"School subscription {action} completed",
+        status_code=200,
+    )
+
+
+@platform_bp.route("/schools/<school_id>/subscription-history", methods=["GET"])
+@require_permissions("platform:subscriptions:read", scope="platform")
+def get_school_subscription_history(school_id: str):
+    limit = parse_positive_int(request.args.get("limit", 50), "limit", minimum=1, maximum=200)
+    svc = current_app.extensions["subscription_service"]
+    data = svc.get_school_subscription_history(school_id, limit=limit)
+    return success_response(
+        data=data,
+        message="School subscription history retrieved",
         status_code=200,
     )
 

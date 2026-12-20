@@ -347,7 +347,7 @@ class TestAcademicSessions:
         toks   = step6_env["tokens"]
 
         s1 = _create_session(client, toks["admin_a"]).get_json()["data"]["session"]
-        s2 = _create_session(client, toks["admin_a"]).get_json()["data"]["session"]
+        s2 = _create_session(client, toks["admin_a"], start_offset=400, end_offset=765).get_json()["data"]["session"]
 
         client.post(f"{_BASE}/sessions/{s1['id']}/activate", headers=_h(toks["admin_a"]))
 
@@ -1217,7 +1217,7 @@ class TestAdditionalStep6Coverage:
         toks = step6_env["tokens"]
 
         s1 = _create_session(client, toks["admin_a"]).get_json()["data"]["session"]
-        s2 = _create_session(client, toks["admin_a"]).get_json()["data"]["session"]
+        s2 = _create_session(client, toks["admin_a"], start_offset=400, end_offset=765).get_json()["data"]["session"]
         targets = [s1["id"], s2["id"], s1["id"], s2["id"], s1["id"]]
 
         def _hit(sid: str) -> int:

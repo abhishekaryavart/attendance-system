@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import date
+import re
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 from typing import Any
 
@@ -82,6 +84,23 @@ def canonical_obligation_key(
     if freq == "EXAM_SPECIFIC":
         return (f"EXAM:{bp_clean}{inst_suffix}", False)
     return (f"{freq}:{bp_clean}{inst_suffix}", False)
+
+
+def canonical_supplementary_obligation_key(
+    *,
+    billing_period_code: str,
+    preview_batch_id: str,
+) -> str:
+    """Build deterministic non-null obligation key in separate SUPP namespace.
+
+    Allows multiple legitimate supplementary charges in the same month across distinct
+    previews while preventing duplicate inserts from the same preview batch.
+    """
+    bp_clean = re.sub(r"[^A-Z0-9_-]", "", (billing_period_code or "MISC").strip().upper())[:24] or "MISC"
+    batch_hex = re.sub(r"[^A-F0-9]", "", (preview_batch_id or "").upper())[:32]
+    if not batch_hex:
+        raise ValidationError("preview_batch_id is required to generate supplementary obligation key.")
+    return f"SUPP:{bp_clean}:{batch_hex}"
 
 
 def compute_mid_session_amount(
@@ -244,3 +263,175 @@ def compute_line_concessions(
             break
 
     return running_disc, snapshots
+
+
+PERIOD_BUCKET_PREVIOUS = "PREVIOUS_DUES"
+PERIOD_BUCKET_CURRENT = "CURRENT_MONTH"
+PERIOD_BUCKET_UPCOMING = "UPCOMING"
+PERIOD_BUCKET_UNKNOWN = "UNKNOWN"
+_YM_PERIOD_RE = re.compile(r"^(\d{4})-(\d{2})$")
+
+
+def month_bounds_for_date(ref_date: date) -> tuple[date, date]:
+    """Return inclusive (month_start, month_end) dates for the calendar month of ref_date."""
+    last_day = monthrange(ref_date.year, ref_date.month)[1]
+    return date(ref_date.year, ref_date.month, 1), date(ref_date.year, ref_date.month, last_day)
+
+
+def parse_year_month_bounds(billing_period: str | None) -> tuple[date, date] | None:
+    """Derive exact calendar month (start_date, end_date) when billing_period is YYYY-MM."""
+    m = _YM_PERIOD_RE.match((billing_period or "").strip())
+    if not m:
+        return None
+    yr = int(m.group(1))
+    mo = int(m.group(2))
+    if yr < 1900 or mo < 1 or mo > 12:
+        return None
+    last_day = monthrange(yr, mo)[1]
+    return date(yr, mo, 1), date(yr, mo, last_day)
+
+
+def classify_invoice_period(
+    *,
+    as_of_date: date,
+    academic_year_id: str | None = None,
+    current_year_id: str | None = None,
+    current_year_start_date: date | None = None,
+    academic_year_start_date: date | None = None,
+    academic_year_end_date: date | None = None,
+    academic_year_status: str | None = None,
+    is_previous_session: bool | None = None,
+    billing_period: str | None = None,
+    period_start_date: date | None = None,
+    period_end_date: date | None = None,
+) -> dict[str, Any]:
+    """Classify an invoice into PREVIOUS_DUES, CURRENT_MONTH, UPCOMING, or UNKNOWN.
+
+    Uses school-local `as_of_date` and authoritative billing_periods start/end dates
+    (falling back to YYYY-MM period bounds when billing_period_id/dates are absent).
+    Never conflates due_date overdue status with billing-period horizon.
+    """
+    month_start, month_end = month_bounds_for_date(as_of_date)
+
+    eff_start = period_start_date
+    eff_end = period_end_date
+    if eff_start is None or eff_end is None:
+        ym_bounds = parse_year_month_bounds(billing_period)
+        if ym_bounds is not None:
+            eff_start = eff_start or ym_bounds[0]
+            eff_end = eff_end or ym_bounds[1]
+
+    # Resolve cross-session invoices deterministically before period fallback
+    ay_status_u = (academic_year_status or "").strip().upper()
+    different_session = bool(
+        (current_year_id and academic_year_id and academic_year_id != current_year_id)
+        or is_previous_session
+    )
+    is_future_session = bool(
+        ay_status_u == "UPCOMING"
+        or (academic_year_start_date is not None and academic_year_start_date > month_end)
+    )
+    is_past_session = bool(
+        not is_future_session
+        and (
+            is_previous_session
+            or ay_status_u == "CLOSED"
+            or (academic_year_end_date is not None and academic_year_end_date < month_start)
+            or (
+                different_session
+                and (
+                    current_year_start_date is None
+                    or academic_year_start_date is None
+                    or academic_year_start_date <= current_year_start_date
+                )
+            )
+        )
+    )
+
+    bucket = PERIOD_BUCKET_UNKNOWN
+    metadata_complete = False
+
+    if is_future_session:
+        if eff_end is not None and eff_end < month_start:
+            bucket = PERIOD_BUCKET_PREVIOUS
+        else:
+            bucket = PERIOD_BUCKET_UPCOMING
+        metadata_complete = True
+    elif is_past_session:
+        if eff_start is not None and eff_start > month_end:
+            bucket = PERIOD_BUCKET_UPCOMING
+        else:
+            bucket = PERIOD_BUCKET_PREVIOUS
+        metadata_complete = True
+    elif eff_start is not None and eff_end is not None:
+        if eff_end < month_start:
+            bucket = PERIOD_BUCKET_PREVIOUS
+        elif eff_start > month_end:
+            bucket = PERIOD_BUCKET_UPCOMING
+        else:
+            bucket = PERIOD_BUCKET_CURRENT
+        metadata_complete = True
+
+    return {
+        "period_bucket": bucket,
+        "is_previous_dues": bucket == PERIOD_BUCKET_PREVIOUS,
+        "is_current_month": bucket == PERIOD_BUCKET_CURRENT,
+        "is_upcoming": bucket == PERIOD_BUCKET_UPCOMING,
+        "metadata_complete": metadata_complete,
+        "effective_period_start": eff_start,
+        "effective_period_end": eff_end,
+    }
+
+
+def summarize_classified_invoices(
+    rows: list[dict[str, Any]],
+    *,
+    as_of_date: date,
+    current_year_id: str | None = None,
+    current_year_start_date: date | None = None,
+) -> dict[str, Any]:
+    """Aggregate unpaid balances across period buckets using strict Decimal precision."""
+    prev_dues = ZERO
+    curr_month = ZERO
+    upcoming = ZERO
+    unclassified = ZERO
+    unclassified_count = 0
+
+    for item in rows:
+        rem = to_money(item.get("remaining_amount"))
+        if rem <= ZERO:
+            continue
+        cls_res = classify_invoice_period(
+            as_of_date=as_of_date,
+            academic_year_id=item.get("academic_year_id"),
+            current_year_id=current_year_id,
+            current_year_start_date=current_year_start_date,
+            academic_year_start_date=item.get("academic_year_start_date"),
+            academic_year_end_date=item.get("academic_year_end_date"),
+            academic_year_status=item.get("academic_year_status"),
+            is_previous_session=item.get("is_previous_session"),
+            billing_period=item.get("billing_period"),
+            period_start_date=item.get("period_start_date"),
+            period_end_date=item.get("period_end_date"),
+        )
+        b = cls_res["period_bucket"]
+        if b == PERIOD_BUCKET_PREVIOUS:
+            prev_dues = to_money(prev_dues + rem)
+        elif b == PERIOD_BUCKET_CURRENT:
+            curr_month = to_money(curr_month + rem)
+        elif b == PERIOD_BUCKET_UPCOMING:
+            upcoming = to_money(upcoming + rem)
+        else:
+            unclassified = to_money(unclassified + rem)
+            unclassified_count += 1
+
+    total_payable = to_money(prev_dues + curr_month)
+    return {
+        "previous_dues_outstanding": prev_dues,
+        "current_month_outstanding": curr_month,
+        "total_payable_outstanding": total_payable,
+        "upcoming_outstanding": upcoming,
+        "unclassified_outstanding": unclassified,
+        "unclassified_count": unclassified_count,
+        "classification_complete": unclassified_count == 0,
+    }

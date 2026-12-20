@@ -46,6 +46,7 @@ def list_students():
         academic_year_id=request.args.get("academic_year_id"),
         class_id=request.args.get("class_id"),
         section_id=request.args.get("section_id"),
+        guardian_id=request.args.get("guardian_id"),
         sort_by=request.args.get("sort_by", "created_at"),
         sort_dir=request.args.get("sort_dir", "desc"),
         limit=limit,

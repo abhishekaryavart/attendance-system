@@ -1,0 +1,899 @@
+<style>
+    .fee-nav-bar { display:flex; gap:0.45rem; flex-wrap:wrap; margin-bottom:1rem; }
+    .fee-section { display:none; }
+    .fee-section.active { display:block; }
+    .fgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(165px,1fr)); gap:0.65rem; align-items:end; }
+    .fg { display:flex; flex-direction:column; gap:0.2rem; position:relative; }
+    .fg label { font-size:0.78rem; font-weight:600; color:#475569; }
+    .fg input, .fg select { padding:0.44rem 0.6rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.84rem; background:#fff; }
+    .cf-kpi-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:0.55rem; margin:0.75rem 0; }
+    .cf-kpi { background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:0.55rem 0.7rem; display:flex; flex-direction:column; gap:0.15rem; }
+    .cf-kpi small { font-size:0.73rem; color:#64748b; }
+    .cf-kpi strong { font-size:0.95rem; color:#0f172a; }
+    .picker-drop { display:none; position:absolute; top:100%; left:0; right:0; z-index:40; background:#fff; border:1px solid #cbd5e1; border-radius:6px; max-height:220px; overflow-y:auto; box-shadow:0 8px 20px rgba(15,23,42,0.12); }
+
+    /* Step 14.4G.19 Fee Dashboard Semantic Palette & Cards */
+    .dash-toolbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.6rem; margin-bottom:0.8rem; }
+    .dash-filter-bar { background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:0.75rem 0.9rem; margin-bottom:0.85rem; }
+    .dash-scope-note { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem; margin-top:0.55rem; padding-top:0.5rem; border-top:1px dashed #cbd5e1; font-size:0.76rem; color:#475569; }
+    .dash-group-hdr { font-size:0.75rem; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; color:#475569; margin:0.7rem 0 0.35rem; display:flex; justify-content:space-between; align-items:center; }
+    .dash-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:0.65rem; }
+    .dash-card { border-radius:10px; padding:0.72rem 0.85rem; border:1px solid #cbd5e1; background:#f8fafc; display:flex; flex-direction:column; justify-content:space-between; min-height:86px; transition:transform 0.12s ease, box-shadow 0.12s ease; }
+    .dash-card.clickable { cursor:pointer; }
+    .dash-card.clickable:hover { transform:translateY(-1px); box-shadow:0 6px 16px rgba(15,23,42,0.08); }
+    .dash-card-top { display:flex; justify-content:space-between; align-items:center; gap:0.4rem; margin-bottom:0.25rem; }
+    .dash-card-lbl { font-size:0.75rem; font-weight:600; color:#334155; }
+    .dash-card-ico { width:24px; height:24px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; font-size:0.8rem; font-weight:700; }
+    .dash-card-val { font-size:1.12rem; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.25; }
+    .dash-card-sub { font-size:0.71rem; color:#475569; margin-top:0.22rem; line-height:1.3; }
+
+    .dash-blue { background:#eff6ff; border-color:#bfdbfe; }
+    .dash-blue .dash-card-val { color:#2563eb; }
+    .dash-blue .dash-card-ico { background:#dbeafe; color:#2563eb; }
+    .dash-indigo { background:#eef2ff; border-color:#c7d2fe; }
+    .dash-indigo .dash-card-val { color:#4338ca; }
+    .dash-indigo .dash-card-ico { background:#e0e7ff; color:#4338ca; }
+    .dash-green { background:#ecfdf5; border-color:#a7f3d0; }
+    .dash-green .dash-card-val { color:#15803d; }
+    .dash-green .dash-card-ico { background:#d1fae5; color:#15803d; }
+    .dash-red { background:#fef2f2; border-color:#fecaca; }
+    .dash-red .dash-card-val { color:#dc2626; }
+    .dash-red .dash-card-ico { background:#fee2e2; color:#dc2626; }
+    .dash-amber { background:#fffbeb; border-color:#fde68a; }
+    .dash-amber .dash-card-val { color:#d97706; }
+    .dash-amber .dash-card-ico { background:#fef3c7; color:#d97706; }
+    .dash-purple { background:#faf5ff; border-color:#e9d5ff; }
+    .dash-purple .dash-card-val { color:#7e22ce; }
+    .dash-purple .dash-card-ico { background:#f3e8ff; color:#7e22ce; }
+    .dash-teal { background:#ecfeff; border-color:#a5f3fc; }
+    .dash-teal .dash-card-val { color:#0e7490; }
+    .dash-teal .dash-card-ico { background:#cffafe; color:#0e7490; }
+    .dash-slate { background:#f8fafc; border-color:#cbd5e1; }
+    .dash-slate .dash-card-val { color:#475569; }
+    .dash-slate .dash-card-ico { background:#e2e8f0; color:#475569; }
+
+    .dash-progress-wrap { background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:0.75rem 0.9rem; margin:0.85rem 0; }
+    .dash-progress-track { height:12px; background:#e2e8f0; border-radius:999px; overflow:hidden; display:flex; margin:0.45rem 0; }
+    .dash-progress-seg { height:100%; transition:width 0.2s ease; }
+    .dash-charts-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:0.85rem; margin:0.85rem 0 1rem; }
+    .dash-chart-box { background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:0.75rem 0.85rem; }
+    .dash-chart-canvas-wrap { position:relative; height:215px; width:100%; }
+</style>
+
+<div class="header-bar">
+    <div>
+        <h1 class="page-title" style="color: #1e3a8a;">School Fee Management</h1>
+        <p class="page-subtitle" style="color: #64748b;">Simple student &amp; family fee collection, setup, receipts, concessions, refunds &amp; daily collection (Manual counter recording only)</p>
+    </div>
+    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+        <span id="fee-cache-badge" class="badge" style="background:#e2e8f0; color:#334155;">Checking Directory Cache...</span>
+        <button type="button" id="fee-cache-refresh-btn" class="btn btn-secondary" style="font-size:0.8rem;" onclick="FeeUI.manualRefreshCache()">Refresh Directory Cache</button>
+    </div>
+</div>
+
+<div id="fee-offline-banner" style="display:none; padding:0.85rem 1rem; border-radius:8px; margin-bottom:1rem; background:#fef2f2; border:1px solid #fecaca; color:#991b1b; font-weight:600;">
+    <span id="fee-offline-detail">Backend fee server unavailable. Directory browsing uses cached metadata only; payment confirmation is disabled.</span>
+</div>
+<div id="fee-alert" style="display:none; padding:0.85rem 1rem; border-radius:8px; margin-bottom:1rem; font-weight:600;"></div>
+
+<div class="fee-nav-bar">
+    <button type="button" class="btn btn-secondary fee-nav-btn" data-sec="dashboard" onclick="FeeUI.switchFeeSection('dashboard', this)">Fee Dashboard</button>
+    {% if bill_caps.structures_write or bill_caps.heads_write or bill_caps.invoices_generate %}
+    <button type="button" class="btn btn-secondary fee-nav-btn" data-sec="setup" onclick="FeeUI.switchFeeSection('setup', this)">Fee Setup &amp; Bills</button>
+    {% endif %}
+    {% if pay_caps.collect %}
+    <button type="button" class="btn btn-secondary fee-nav-btn" data-sec="collect" onclick="FeeUI.switchFeeSection('collect', this)">Collect Fee</button>
+    {% endif %}
+    <button type="button" class="btn btn-secondary fee-nav-btn" data-sec="history" onclick="FeeUI.switchFeeSection('history', this)">Fee History</button>
+    <button type="button" class="btn btn-secondary fee-nav-btn" data-sec="receipts" onclick="FeeUI.switchFeeSection('receipts', this)">Fee Receipts</button>
+    <button type="button" class="btn btn-secondary fee-nav-btn" data-sec="dues" onclick="FeeUI.switchFeeSection('dues', this)">Due Fees</button>
+    {% if bill_caps.concessions_write or bill_caps.concessions_approve or bill_caps.assignments_write %}
+    <button type="button" class="btn btn-secondary fee-nav-btn" data-sec="concessions" onclick="FeeUI.switchFeeSection('concessions', this)">Discount &amp; Concession</button>
+    {% endif %}
+    {% if pay_caps.advance_utilize %}
+    <button type="button" class="btn btn-secondary fee-nav-btn" data-sec="advance" onclick="FeeUI.switchFeeSection('advance', this)">Advance Fees</button>
+    {% endif %}
+    <button type="button" class="btn btn-secondary fee-nav-btn" data-sec="exceptions" onclick="FeeUI.switchFeeSection('exceptions', this)">Refund &amp; Cancellation</button>
+    <button type="button" class="btn btn-secondary fee-nav-btn" data-sec="closing" onclick="FeeUI.switchFeeSection('closing', this)">Daily Collection</button>
+</div>
+
+<!-- 1. FEE DASHBOARD -->
+<section id="sec-dashboard" class="fee-section stat-card" style="background:#fff;">
+    <div class="dash-toolbar">
+        <div>
+            <h2 style="font-size:1.08rem; color:#1e3a8a; margin:0;">Fee Dashboard &amp; Financial Overview</h2>
+            <small id="dash_scope_subtitle" style="color:#475569; font-size:0.78rem;">Session &amp; month-wise billing, collections &amp; dues reconciliation</small>
+        </div>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+            {% if pay_caps.collect %}<button type="button" class="btn btn-primary" style="background:#2563eb; border-color:#2563eb;" onclick="FeeUI.switchFeeSection('collect')">+ Collect Fee</button>{% endif %}
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.openDueFeesFromDashboard()">View Due Fees</button>
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.switchFeeSection('closing')">Daily Closing</button>
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.loadFeeDashboard()">Refresh</button>
+        </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="dash-filter-bar">
+        <div class="fgrid">
+            <div class="fg">
+                <label>Academic Session</label>
+                <select id="dash_ay" onchange="FeeUI.onDashboardFilterChange('ay')"></select>
+            </div>
+            <div class="fg">
+                <label>Period View</label>
+                <select id="dash_view_mode" onchange="FeeUI.onDashboardFilterChange('mode')">
+                    <option value="FULL_SESSION">Full Session (Default)</option>
+                    <option value="MONTH_WISE">Month-wise</option>
+                    <option value="TODAY">Today</option>
+                    <option value="CUSTOM_RANGE">Custom Date Range</option>
+                </select>
+            </div>
+            <div class="fg" id="dash_month_wrap" style="display:none;">
+                <label>Month (From Session Range)</label>
+                <select id="dash_month" onchange="FeeUI.onDashboardFilterChange('month')"></select>
+            </div>
+            <div class="fg" id="dash_from_wrap" style="display:none;">
+                <label>Collection From Date</label>
+                <input type="date" id="dash_from_date" onchange="FeeUI.onDashboardFilterChange('range')">
+            </div>
+            <div class="fg" id="dash_to_wrap" style="display:none;">
+                <label>Collection To Date</label>
+                <input type="date" id="dash_to_date" onchange="FeeUI.onDashboardFilterChange('range')">
+            </div>
+            <div style="display:flex; gap:0.4rem;">
+                <button type="button" class="btn btn-primary" style="background:#2563eb; border-color:#2563eb;" onclick="FeeUI.loadFeeDashboard()">Apply</button>
+                <button type="button" class="btn btn-secondary" onclick="FeeUI.resetDashboardFilters()">Reset</button>
+            </div>
+        </div>
+        <div class="dash-scope-note">
+            <span id="dash_scope_clarifier">Demand &amp; Outstanding reflect valid generated invoices only (excluding ungenerated &amp; void bills).</span>
+            <span id="dash_scope_badges" style="font-weight:600; color:#1e3a8a;"></span>
+        </div>
+    </div>
+
+    <div id="dash_role_notice" style="display:none; padding:0.55rem 0.75rem; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; font-size:0.79rem; color:#475569; margin-bottom:0.6rem;">
+        Counter View: Showing your recorded collections, receipts, and pending cheques only. School-wide fee demand &amp; student dues portfolio require Administrator access.
+    </div>
+
+    <!-- Group A: Fee Demand -->
+    <div id="dash_demand_section">
+        <div class="dash-group-hdr">
+            <span>Fee Demand (Generated Bills Stock)</span>
+            <span id="dash_demand_scope_tag" style="font-weight:500;">Full Session</span>
+        </div>
+        <div class="dash-grid">
+            <div class="dash-card dash-blue">
+                <div class="dash-card-top"><span class="dash-card-lbl">Gross Generated Demand</span><span class="dash-card-ico" aria-hidden="true">B</span></div>
+                <div class="dash-card-val" id="dash_gross_demand">₹0.00</div>
+                <div class="dash-card-sub" id="dash_gross_demand_sub">Valid non-void bills + fine</div>
+            </div>
+            <div class="dash-card dash-amber" id="dash_card_concessions">
+                <div class="dash-card-top"><span class="dash-card-lbl">Total Concessions</span><span class="dash-card-ico" aria-hidden="true">%</span></div>
+                <div class="dash-card-val" id="dash_concessions">₹0.00</div>
+                <div class="dash-card-sub">Approved discounts &amp; waivers</div>
+            </div>
+            <div class="dash-card dash-indigo">
+                <div class="dash-card-top"><span class="dash-card-lbl">Net Generated Demand</span><span class="dash-card-ico" aria-hidden="true">N</span></div>
+                <div class="dash-card-val" id="dash_net_demand">₹0.00</div>
+                <div class="dash-card-sub" id="dash_net_demand_sub">Gross Demand minus Concessions</div>
+            </div>
+            <div class="dash-card dash-green">
+                <div class="dash-card-top"><span class="dash-card-lbl">Total Fee Settled</span><span class="dash-card-ico" aria-hidden="true">✓</span></div>
+                <div class="dash-card-val" id="dash_fee_settled">₹0.00</div>
+                <div class="dash-card-sub" id="dash_fee_settled_sub">Payments + Advance Adjusted</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Group B: Collections -->
+    <div class="dash-group-hdr">
+        <span>Collections (Period Transactions — Excludes Pending Cheques &amp; Advance Utilization)</span>
+        <span id="dash_collection_scope_tag" style="font-weight:500;">Period Total</span>
+    </div>
+    <div class="dash-grid">
+        <div class="dash-card dash-green">
+            <div class="dash-card-top"><span class="dash-card-lbl" id="dash_lbl_gross_col">Gross Collection</span><span class="dash-card-ico" aria-hidden="true">+</span></div>
+            <div class="dash-card-val" id="dash_today_gross">INR 0.00</div>
+            <div class="dash-card-sub" id="dash_gross_col_sub">Fresh bill payments + advance deposits</div>
+        </div>
+        <div class="dash-card dash-green">
+            <div class="dash-card-top"><span class="dash-card-lbl" id="dash_lbl_net_col">Net Collection</span><span class="dash-card-ico" aria-hidden="true">₹</span></div>
+            <div class="dash-card-val" id="dash_today_net">INR 0.00</div>
+            <div class="dash-card-sub" id="dash_net_col_sub">After refunds, reversals &amp; bounces</div>
+        </div>
+        <div class="dash-card dash-teal">
+            <div class="dash-card-top"><span class="dash-card-lbl">Receipts Issued</span><span class="dash-card-ico" aria-hidden="true">#</span></div>
+            <div class="dash-card-val" id="dash_today_count">0</div>
+            <div class="dash-card-sub" id="dash_receipts_sub">Distinct receipts in selected period</div>
+        </div>
+    </div>
+
+    <!-- Group C: Outstanding -->
+    <div id="dash_outstanding_section">
+        <div class="dash-group-hdr">
+            <span>Outstanding Balances (Click any card to open Due Fees)</span>
+            <span style="font-weight:500;">Ungenerated future fees excluded</span>
+        </div>
+        <div class="dash-grid">
+            <div class="dash-card dash-green clickable" id="dash_card_total_out" onclick="FeeUI.openDueFeesFromDashboard()">
+                <div class="dash-card-top"><span class="dash-card-lbl">Total Outstanding</span><span class="dash-card-ico" aria-hidden="true">!</span></div>
+                <div class="dash-card-val" id="dash_total_outstanding">₹0.00</div>
+                <div class="dash-card-sub" id="dash_total_out_sub">All clear (payable + upcoming)</div>
+            </div>
+            <div class="dash-card dash-green clickable" id="dash_card_payable_out" onclick="FeeUI.openDueFeesFromDashboard()">
+                <div class="dash-card-top"><span class="dash-card-lbl">Currently Payable Dues</span><span class="dash-card-ico" aria-hidden="true">₹</span></div>
+                <div class="dash-card-val" id="dash_payable_dues">₹0.00</div>
+                <div class="dash-card-sub" id="dash_payable_sub">Previous + current month due</div>
+            </div>
+            <div class="dash-card dash-slate clickable" id="dash_card_upcoming_out" onclick="FeeUI.openDueFeesFromDashboard()">
+                <div class="dash-card-top"><span class="dash-card-lbl">Upcoming Outstanding</span><span class="dash-card-ico" aria-hidden="true">◷</span></div>
+                <div class="dash-card-val" id="dash_upcoming_outstanding">₹0.00</div>
+                <div class="dash-card-sub">Generated future-period bills</div>
+            </div>
+            <div class="dash-card dash-green clickable" id="dash_card_stu_out" onclick="FeeUI.openDueFeesFromDashboard()">
+                <div class="dash-card-top"><span class="dash-card-lbl">Students With Outstanding</span><span class="dash-card-ico" aria-hidden="true">S</span></div>
+                <div class="dash-card-val" id="dash_due_count">0</div>
+                <div class="dash-card-sub">Distinct students with valid unpaid bills</div>
+            </div>
+            <div class="dash-card dash-green clickable" id="dash_card_stu_payable" onclick="FeeUI.openDueFeesFromDashboard()">
+                <div class="dash-card-top"><span class="dash-card-lbl">Students With Payable Dues</span><span class="dash-card-ico" aria-hidden="true">P</span></div>
+                <div class="dash-card-val" id="dash_payable_students">0</div>
+                <div class="dash-card-sub">Students owing previous or current dues</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Group D: Other Financial Activity -->
+    <div class="dash-group-hdr">
+        <span>Other Financial Activity</span>
+        <span style="font-weight:500;">Stock balances &amp; period adjustments</span>
+    </div>
+    <div class="dash-grid">
+        <div class="dash-card dash-slate" id="dash_card_cheques">
+            <div class="dash-card-top"><span class="dash-card-lbl">Pending Cheques</span><span class="dash-card-ico" aria-hidden="true">C</span></div>
+            <div class="dash-card-val" id="dash_pending_cheques">0</div>
+            <div class="dash-card-sub" id="dash_pending_cheques_sub">Uncleared cheques (excluded from settled)</div>
+        </div>
+        <div class="dash-card dash-purple" id="dash_card_adv_bal">
+            <div class="dash-card-top"><span class="dash-card-lbl">Available Advance Balance</span><span class="dash-card-ico" aria-hidden="true">A</span></div>
+            <div class="dash-card-val" id="dash_avail_advance">₹0.00</div>
+            <div class="dash-card-sub">Unutilized student advance stock</div>
+        </div>
+        <div class="dash-card dash-slate" id="dash_card_refunds">
+            <div class="dash-card-top"><span class="dash-card-lbl">Refunds / Reversals</span><span class="dash-card-ico" aria-hidden="true">↺</span></div>
+            <div class="dash-card-val" id="dash_refunds_reversals">₹0.00</div>
+            <div class="dash-card-sub" id="dash_refunds_sub">Processed refunds, reversals &amp; bounces</div>
+        </div>
+    </div>
+
+    <!-- Fee Recovery Progress Bar -->
+    <div id="dash_progress_wrap" class="dash-progress-wrap">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem;">
+            <strong style="font-size:0.84rem; color:#0f172a;">Fee Recovery Breakdown</strong>
+            <span id="dash_progress_summary_txt" style="font-size:0.78rem; color:#475569;">No generated net fee demand in selected scope yet.</span>
+        </div>
+        <div class="dash-progress-track" role="progressbar" aria-label="Fee recovery breakdown">
+            <div class="dash-progress-seg" id="dash_prog_settled" style="width:0%; background:#15803d;"></div>
+            <div class="dash-progress-seg" id="dash_prog_payable" style="width:0%; background:#dc2626;"></div>
+            <div class="dash-progress-seg" id="dash_prog_upcoming" style="width:0%; background:#d97706;"></div>
+        </div>
+        <div style="display:flex; gap:1rem; flex-wrap:wrap; font-size:0.75rem; color:#334155;">
+            <span><span style="display:inline-block; width:9px; height:9px; border-radius:2px; background:#15803d; margin-right:4px;"></span>Settled: <strong id="dash_prog_settled_lbl">₹0.00 (0%)</strong></span>
+            <span><span style="display:inline-block; width:9px; height:9px; border-radius:2px; background:#dc2626; margin-right:4px;"></span>Currently Payable: <strong id="dash_prog_payable_lbl">₹0.00 (0%)</strong></span>
+            <span><span style="display:inline-block; width:9px; height:9px; border-radius:2px; background:#d97706; margin-right:4px;"></span>Upcoming Generated: <strong id="dash_prog_upcoming_lbl">₹0.00 (0%)</strong></span>
+        </div>
+    </div>
+
+    <!-- Visual Analytics Charts (Chart.js) -->
+    <div class="dash-charts-grid">
+        <div class="dash-chart-box">
+            <div style="font-size:0.84rem; font-weight:700; color:#1e3a8a; margin-bottom:0.4rem;">Monthly Collection Trend</div>
+            <div class="dash-chart-canvas-wrap">
+                <canvas id="dash_chart_trend"></canvas>
+                <div id="dash_chart_trend_empty" style="display:none; position:absolute; inset:0; align-items:center; justify-content:center; color:#64748b; font-size:0.82rem; background:#f8fafc; border-radius:6px;">No collections recorded in selected session.</div>
+            </div>
+        </div>
+        <div class="dash-chart-box" id="dash_chart_demand_card">
+            <div style="font-size:0.84rem; font-weight:700; color:#1e3a8a; margin-bottom:0.4rem;">Month-wise Fee Demand vs Settled &amp; Due</div>
+            <div class="dash-chart-canvas-wrap">
+                <canvas id="dash_chart_demand"></canvas>
+                <div id="dash_chart_demand_empty" style="display:none; position:absolute; inset:0; align-items:center; justify-content:center; color:#64748b; font-size:0.82rem; background:#f8fafc; border-radius:6px;">No generated bills in selected session.</div>
+            </div>
+        </div>
+        <div class="dash-chart-box">
+            <div style="font-size:0.84rem; font-weight:700; color:#1e3a8a; margin-bottom:0.4rem;">Payment Mode Breakdown</div>
+            <div class="dash-chart-canvas-wrap">
+                <canvas id="dash_chart_modes"></canvas>
+                <div id="dash_chart_modes_empty" style="display:none; position:absolute; inset:0; align-items:center; justify-content:center; color:#64748b; font-size:0.82rem; background:#f8fafc; border-radius:6px;">No confirmed payment transactions in selected period.</div>
+            </div>
+        </div>
+    </div>
+
+    <h3 style="font-size:0.95rem; margin:0.9rem 0 0.5rem; color:#0f172a;">Recent Fee Collections</h3>
+    <div id="dash_recent_box" style="font-size:0.84rem;"></div>
+</section>
+
+<!-- 2. FEE SETUP & BILL GENERATION -->
+<section id="sec-setup" class="fee-section stat-card" style="background:#fff;">
+    <h2 style="font-size:1.05rem; color:#1e3a8a; margin-bottom:0.75rem;">First-Time School Fee Setup &amp; Class Fee Configuration</h2>
+    {% if bill_caps.structures_write and not erp_grace_read_only %}
+    <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:0.9rem; margin-bottom:1rem;">
+        <div class="fgrid" style="margin-bottom:0.75rem;">
+            <div class="fg"><label>Academic Session *</label><select id="wiz_ay" onchange="FeeUI.onWizardContextChange()"></select></div>
+            <div class="fg"><label>Class *</label><select id="wiz_cls" onchange="FeeUI.onWizardContextChange()"></select></div>
+            <div class="fg"><label>Fee Plan Title (Optional)</label><input id="wiz_name" placeholder="Auto-generated if left blank"></div>
+            <div class="fg"><label>Effective From (Optional)</label><input type="date" id="wiz_ef_from"></div>
+            <div class="fg"><label>Effective To (Optional)</label><input type="date" id="wiz_ef_to"></div>
+        </div>
+        <div id="wiz_existing_banner" style="display:none; margin-bottom:0.7rem;"></div>
+        <div id="wiz_form_wrap">
+            <div style="overflow-x:auto; margin-bottom:0.55rem;">
+                <table class="custom-table" style="width:100%; border-collapse:collapse; background:#fff;">
+                    <thead><tr style="background:#eff6ff; text-align:left;"><th style="padding:0.4rem;">Include</th><th style="padding:0.4rem;">Fee Head</th><th style="padding:0.4rem;">Frequency</th><th style="padding:0.4rem;">Amount (INR)</th><th style="padding:0.4rem;">Due Day</th><th style="padding:0.4rem;">Optional</th></tr></thead>
+                    <tbody id="wiz_presets_body"></tbody>
+                </table>
+            </div>
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                <button type="button" class="btn btn-secondary" onclick="FeeUI.addCustomWizardRow()">+ Add Custom Fee Row</button>
+                <button type="button" id="wiz_preview_btn" class="btn btn-secondary" onclick="FeeUI.previewGuidedSetup()">1. Preview Fee Setup</button>
+                <button type="button" id="wiz_save_draft_btn" class="btn btn-primary" onclick="FeeUI.saveGuidedSetup(false)">Save Draft Setup</button>
+                <button type="button" id="wiz_save_finalize_btn" class="btn btn-primary" style="background:#16a34a;" onclick="FeeUI.saveGuidedSetup(true)">Save &amp; Finalize</button>
+                <button type="button" id="wiz_cancel_edit_btn" class="btn btn-secondary" style="display:none;" onclick="FeeUI.cancelDraftEdit()">Cancel Draft Edit</button>
+            </div>
+            <div id="wiz-preview-box" style="display:none; margin-top:0.75rem;"></div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if bill_caps.heads_write and not erp_grace_read_only %}
+    <details style="margin-bottom:1rem; border:1px solid #e2e8f0; border-radius:8px; padding:0.75rem;">
+        <summary style="cursor:pointer; font-weight:600; color:#1e3a8a;">+ Add Custom Configurable Fee Head</summary>
+        <form onsubmit="FeeUI.createCustomFeeHead(event)" class="fgrid" style="margin-top:0.75rem;">
+            <div class="fg"><label>Code</label><input id="fh_code" placeholder="e.g. LAB_FEE"></div>
+            <div class="fg"><label>Fee Name *</label><input id="fh_name" placeholder="Science Lab Fee" required></div>
+            <div class="fg"><label>Category</label><select id="fh_cat"><option value="TUITION">TUITION</option><option value="ADMISSION">ADMISSION</option><option value="ANNUAL">ANNUAL</option><option value="EXAM">EXAM</option><option value="COMPUTER">COMPUTER</option><option value="TRANSPORT">TRANSPORT</option><option value="LAB">LAB</option><option value="LIBRARY">LIBRARY</option><option value="SPORTS">SPORTS</option><option value="DEVELOPMENT">DEVELOPMENT</option><option value="HOSTEL">HOSTEL</option><option value="OTHER">OTHER</option></select></div>
+            <div class="fg"><label>Frequency</label><select id="fh_freq"><option value="MONTHLY">MONTHLY</option><option value="QUARTERLY">QUARTERLY</option><option value="HALF_YEARLY">HALF_YEARLY</option><option value="ANNUAL">ANNUAL</option><option value="ONE_TIME">ONE_TIME</option><option value="EXAM_SPECIFIC">EXAM_SPECIFIC</option><option value="CUSTOM">CUSTOM</option></select></div>
+            <div class="fg"><label><input type="checkbox" id="fh_optional"> Optional Fee</label></div>
+            <button type="submit" class="btn btn-primary">Add Fee Head</button>
+        </form>
+    </details>
+    {% endif %}
+
+    <div style="display:grid; grid-template-columns:1fr 1.5fr; gap:1rem; margin-bottom:1rem;">
+        <div style="border:1px solid #e2e8f0; border-radius:8px; padding:0.75rem;">
+            <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Configured Fee Heads</h3>
+            <div id="fh-list" style="font-size:0.83rem;"></div>
+        </div>
+        <div style="border:1px solid #e2e8f0; border-radius:8px; padding:0.75rem;">
+            <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Class Fee Structures</h3>
+            <div id="fs-list" style="font-size:0.83rem;"></div>
+        </div>
+    </div>
+
+    {% if bill_caps.periods_write and not erp_grace_read_only %}
+    <details id="bp_details" style="margin-bottom:1rem; border:1px solid #e2e8f0; border-radius:8px; padding:0.75rem;">
+        <summary style="cursor:pointer; font-weight:600; color:#1e3a8a;">Billing Months / Periods &amp; Due Dates</summary>
+        <form id="bp_form" onsubmit="FeeUI.createBillingPeriod(event)" class="fgrid" style="margin-top:0.75rem;">
+            <div class="fg"><label>Session *</label><select id="bp_ay" onchange="FeeUI.onBillingPeriodFieldChange()" required></select></div>
+            <div class="fg">
+                <label>Period Type *</label>
+                <select id="bp_type" onchange="FeeUI.onBillingPeriodTypeChange()" required>
+                    <option value="MONTHLY" selected>Monthly</option>
+                    <option value="ANNUAL">Annual</option>
+                    <option value="QUARTERLY">Quarterly</option>
+                    <option value="HALF_YEARLY">Half-Yearly</option>
+                    <option value="EXAM_SPECIFIC">Exam Specific</option>
+                    <option value="CUSTOM">Custom</option>
+                </select>
+            </div>
+            <div class="fg" id="bp_month_wrap">
+                <label>Month *</label>
+                <select id="bp_month" onchange="FeeUI.onBillingPeriodFieldChange()">
+                    <option value="01">January</option>
+                    <option value="02">February</option>
+                    <option value="03">March</option>
+                    <option value="04">April</option>
+                    <option value="05">May</option>
+                    <option value="06">June</option>
+                    <option value="07">July</option>
+                    <option value="08">August</option>
+                    <option value="09">September</option>
+                    <option value="10">October</option>
+                    <option value="11">November</option>
+                    <option value="12">December</option>
+                </select>
+            </div>
+            <div class="fg" id="bp_year_wrap">
+                <label>Year *</label>
+                <select id="bp_year" onchange="FeeUI.onBillingPeriodFieldChange()"></select>
+            </div>
+            <div class="fg"><label>Period Code *</label><input id="bp_code" placeholder="2026-12" readonly required></div>
+            <div class="fg"><label>Display Name *</label><input id="bp_name" placeholder="December 2026" readonly required></div>
+            <div class="fg"><label>Start Date *</label><input type="date" id="bp_start" readonly required></div>
+            <div class="fg"><label>End Date *</label><input type="date" id="bp_end" readonly required></div>
+            <div class="fg"><label>Due Date *</label><input type="date" id="bp_due" required></div>
+            <button type="submit" id="bp_submit_btn" class="btn btn-primary">Add Billing Period</button>
+        </form>
+        <div id="bp_bounds_hint" style="margin-top:0.45rem; font-size:0.78rem; color:#64748b;"></div>
+        <div style="margin-top:0.55rem; display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+            <label style="font-size:0.78rem; color:#334155;">Quick Setup Monthly Due Day: <input type="number" id="bp_bulk_due_day" min="1" max="28" value="10" style="width:62px; padding:0.2rem 0.35rem; border:1px solid #cbd5e1; border-radius:4px;"></label>
+            <button type="button" id="bp_gen_all_btn" class="btn btn-secondary" style="font-size:0.78rem; padding:0.28rem 0.65rem;" onclick="FeeUI.generateAllSessionMonths()">Preview Missing Session Months</button>
+        </div>
+        <div id="bp_gen_preview_box" style="display:none; margin-top:0.55rem;"></div>
+        <div id="bp-list" style="margin-top:0.6rem; font-size:0.83rem;"></div>
+    </details>
+    {% endif %}
+
+    {% if bill_caps.policies_write and not erp_grace_read_only %}
+    <details id="pol_details" style="margin-bottom:1rem; border:1px solid #e2e8f0; border-radius:8px; padding:0.75rem;">
+        <summary style="cursor:pointer; font-weight:600; color:#1e3a8a;">School Billing Policy <span id="pol_status_badge" class="badge" style="margin-left:0.4rem; background:#e2e8f0; color:#334155;">Checking...</span></summary>
+        <form id="pol_form" onsubmit="FeeUI.saveBillingPolicy(event)" class="fgrid" style="margin-top:0.75rem;">
+            <div class="fg">
+                <label>Mid-Session / Newly Admitted Billing *</label>
+                <select id="pol_mid_session" required>
+                    <option value="FULL_PERIOD" selected>FULL_PERIOD (Charge full fee)</option>
+                    <option value="PRORATE_BY_DAYS">PRORATE_BY_DAYS (Prorate recurring fees)</option>
+                    <option value="NEXT_PERIOD">NEXT_PERIOD (Start from next month)</option>
+                </select>
+            </div>
+            <div class="fg">
+                <label>Rounding Mode</label>
+                <select id="pol_rounding">
+                    <option value="HALF_UP" selected>HALF_UP (Standard)</option>
+                    <option value="FLOOR">FLOOR</option>
+                    <option value="CEILING">CEILING</option>
+                </select>
+            </div>
+            <div class="fg">
+                <label>Grace Days</label>
+                <input type="number" id="pol_grace" min="0" max="60" value="0">
+            </div>
+            <button type="submit" id="pol_save_btn" class="btn btn-primary">Save Billing Policy</button>
+        </form>
+    </details>
+    {% endif %}
+
+    {% if bill_caps.invoices_generate and not erp_grace_read_only %}
+    <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:0.9rem; margin-bottom:1rem;">
+        <h3 style="font-size:0.95rem; margin-bottom:0.6rem;">Generate Monthly / Term Fee Bills (Duplicate-Safe)</h3>
+        <div class="fgrid">
+            <div class="fg"><label>Scope</label><select id="gen_mode" onchange="FeeUI.toggleGenScope()"><option value="single">Single Student</option>{% if bill_caps.invoices_bulk %}<option value="bulk">Class Wise (Bulk)</option><option value="section">Section Wise (Bulk)</option><option value="all">All Students (School Bulk)</option>{% endif %}</select></div>
+            <div class="fg" id="gen_stu_wrap">
+                <label>Student *</label>
+                <input id="gen_stu_id" type="hidden">
+                <input id="gen_stu_search" placeholder="Search code / Adm No / name" oninput="FeeUI.onGenStudentSearchInput()" autocomplete="off">
+                <div id="gen_picker_drop" class="picker-drop"></div>
+                <div id="gen_stu_selected_badge" style="display:none; margin-top:0.25rem; font-size:0.75rem; color:#166534; font-weight:600;"></div>
+            </div>
+            <div class="fg" id="gen_cls_wrap" style="display:none;"><label>Class *</label><select id="gen_cls" onchange="FeeUI.populateGenSectionDropdown(); FeeUI.refreshGenBillingContext()"></select></div>
+            <div class="fg" id="gen_sec_wrap" style="display:none;"><label>Section *</label><select id="gen_sec" onchange="FeeUI.refreshGenBillingContext()"></select></div>
+            <div class="fg"><label>Session *</label><select id="gen_ay" onchange="FeeUI.populateGenPeriodDropdown()"></select></div>
+            <div class="fg"><label>Primary Fee Period *</label><select id="gen_period" onchange="FeeUI.onGenPeriodChange(); FeeUI.refreshGenBillingContext()"></select></div>
+            <div id="gen_multi_periods_wrap" style="grid-column:1 / -1; background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:0.55rem 0.7rem;">
+                <div style="font-size:0.78rem; font-weight:600; color:#334155; margin-bottom:0.35rem;">Optional Multi-Period Selection <small style="font-weight:400; color:#64748b;">(check 1 or more configured periods to batch-generate across months; leave unchecked to use only Primary Fee Period above)</small></div>
+                <div id="gen_multi_periods" style="display:flex; gap:0.55rem; flex-wrap:wrap;"></div>
+            </div>
+            <div id="gen_progress_box" style="display:none; grid-column:1 / -1; padding:0.55rem 0.75rem; background:#eff6ff; border:1px solid #93c5fd; border-radius:6px; font-size:0.82rem; color:#1e3a8a;"></div>
+            <div class="fg"><label>Issue Date *</label><input type="date" id="gen_issue" onchange="FeeUI.onGenIssueDateChange()"></div>
+            <div class="fg"><label>Due Date *</label><input type="date" id="gen_due" onchange="FeeUI.onGenDueDateChange()"></div>
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.previewInvoiceGen()">1. Preview Bills</button>
+            <button type="button" id="gen_confirm_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="FeeUI.executeInvoiceGen()">2. Generate Fee Bills</button>
+        </div>
+        <div id="gen_date_hint" style="display:none; margin-top:0.45rem; padding:0.45rem 0.65rem; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:0.79rem; color:#92400e;"></div>
+        <div id="gen_opt_heads" style="margin-top:0.55rem;"></div>
+        <div id="gen_context_banner" style="display:none; margin-top:0.55rem;"></div>
+        <div id="gen-preview-box" style="margin-top:0.6rem;"></div>
+    </div>
+    {% endif %}
+
+    <div class="fgrid" style="margin-bottom:0.6rem;">
+        <div class="fg"><label>Filter Session</label><select id="inv_ay"><option value="">All Sessions</option></select></div>
+        <div class="fg"><label>Status</label><select id="inv_status"><option value="">All</option><option value="ISSUED">ISSUED</option><option value="PARTIAL">PARTIAL</option><option value="OVERDUE">OVERDUE</option><option value="PAID">PAID</option><option value="VOID">VOID</option></select></div>
+        <div class="fg"><label>Fee Period</label><input id="inv_period" placeholder="e.g. 2026-12"></div>
+        <button type="button" class="btn btn-primary" onclick="FeeUI.loadInvoices()">Filter Fee Bills</button>
+    </div>
+    <div style="overflow-x:auto;">
+        <table class="custom-table" style="width:100%; border-collapse:collapse;">
+            <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.45rem;">Bill No</th><th style="padding:0.45rem;">Student</th><th style="padding:0.45rem;">Session / Period</th><th style="padding:0.45rem;">Total Bill</th><th style="padding:0.45rem;">Cash/Online Paid</th><th style="padding:0.45rem;">Advance Adjusted</th><th style="padding:0.45rem;">Total Settled</th><th style="padding:0.45rem;">Outstanding</th><th style="padding:0.45rem;">Status</th><th style="padding:0.45rem; text-align:right;">Actions</th></tr></thead>
+            <tbody id="inv-tbody"></tbody>
+        </table>
+    </div>
+</section>
+
+<!-- 3. COLLECT FEE (UNIFIED STUDENT & GUARDIAN SEARCH + INDIVIDUAL & FAMILY PAYMENT) -->
+<section id="sec-collect" class="fee-section stat-card" style="background:#fff;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
+        <h2 style="font-size:1.05rem; color:#1e3a8a; margin:0;">Find Student or Family Guardian</h2>
+        <span id="cf_search_source" style="font-size:0.78rem; color:#475569;">Ready for instant search</span>
+    </div>
+
+    <div class="fgrid" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:0.75rem; margin-bottom:0.8rem;">
+        <div class="fg" style="grid-column: span 2;">
+            <label>Search Student ID / Adm No / Name / Guardian Name / Mobile (+91, spaces OK)</label>
+            <input id="cf_search_q" placeholder="Type name, admission no, student ID, or mobile..." oninput="FeeUI.scheduleCollectSearch(false)">
+        </div>
+        <div class="fg"><label>Session</label><select id="cf_filter_ay" onchange="FeeUI.scheduleCollectSearch(true)"></select></div>
+        <div class="fg"><label>Class</label><select id="cf_filter_cls" onchange="FeeUI.scheduleCollectSearch(true)"></select></div>
+        <div class="fg"><label>Section</label><select id="cf_filter_sec" onchange="FeeUI.scheduleCollectSearch(true)"></select></div>
+        <div class="fg"><label>Roll No</label><input id="cf_filter_roll" placeholder="Roll" oninput="FeeUI.scheduleCollectSearch(false)"></div>
+        <div class="fg"><label>Status</label><select id="cf_filter_status" onchange="FeeUI.scheduleCollectSearch(true)"><option value="">All</option><option value="ACTIVE" selected>ACTIVE</option><option value="WITHDRAWN">WITHDRAWN</option><option value="TRANSFERRED">TRANSFERRED</option><option value="GRADUATED">GRADUATED</option></select></div>
+        <button type="button" class="btn btn-primary" onclick="FeeUI.runCollectSearch(false)">Search</button>
+        <button type="button" class="btn btn-secondary" onclick="FeeUI.runCollectSearch(true)" title="Force paginated server lookup">Server Search</button>
+    </div>
+
+    <div id="cf_guardian_matches" style="display:none; margin-bottom:0.75rem;"></div>
+    <div id="cf_search_results" style="max-height:210px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px; margin-bottom:1rem; background:#fff;"></div>
+
+    <div id="cf-live-area">
+        <div id="cf-selected-card" style="display:none; border:1px solid #93c5fd; border-radius:8px; padding:0.9rem; background:#fcfdff;">
+            <div style="display:flex; gap:0.9rem; align-items:flex-start; flex-wrap:wrap; margin-bottom:0.65rem;">
+                <div style="width:66px; height:76px; border:1px solid #cbd5e1; border-radius:6px; overflow:hidden; background:#f1f5f9; flex-shrink:0; display:flex; align-items:center; justify-content:center;">
+                    <img id="cf_stu_photo" alt="Student Photo" style="width:100%; height:100%; object-fit:cover; display:none;">
+                    <span id="cf_stu_photo_fallback" style="font-size:0.7rem; color:#64748b; text-align:center;">No Photo</span>
+                </div>
+                <div id="cf_stu_summary" style="flex:1; min-width:260px;"></div>
+            </div>
+
+            <div id="cf_family_controls" style="display:none; padding:0.65rem; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; margin-bottom:0.65rem;"></div>
+            <div id="cf_dues_kpis" class="cf-kpi-grid"></div>
+
+            <div id="cf_fee_calendar" style="margin-bottom:0.85rem;"></div>
+
+            <div id="cf_zero_due_panel" style="display:none; margin-bottom:0.85rem;"></div>
+
+            <div id="cf_normal_collect_wrap">
+                <div style="background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:0.75rem 0.9rem; margin-bottom:0.65rem; display:flex; gap:0.9rem; align-items:end; flex-wrap:wrap;">
+                    <div class="fg" style="min-width:230px; flex:0 1 260px;">
+                        <label style="font-weight:700; color:#1e3a8a;">Amount Received (INR) *</label>
+                        <input id="cf_total_received" placeholder="0.00" inputmode="decimal" oninput="FeeUI.onPrimaryAmountInput()" style="font-size:1.05rem; font-weight:700; border:2px solid #2563eb; background:#fff;">
+                    </div>
+                    <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+                        <button type="button" id="cf_auto_alloc_btn" class="btn btn-primary" style="font-size:0.78rem; padding:0.38rem 0.7rem;" onclick="FeeUI.autoAllocateFromAmount()">Auto-Allocate Oldest Due First</button>
+                        <span id="cf_alloc_summary_bar" style="font-size:0.82rem; color:#0f172a;"></span>
+                    </div>
+                </div>
+
+                <div id="cf_quick_select_bar" style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center; margin-bottom:0.55rem;">
+                    <span style="font-size:0.8rem; font-weight:600; color:#475569;">Quick Select:</span>
+                    <button type="button" class="btn btn-secondary cf-qs-btn" data-qs="PAYABLE" style="font-size:0.76rem; padding:0.25rem 0.6rem;" onclick="FeeUI.quickSelectFees('PAYABLE')">Payable Now</button>
+                    <button type="button" class="btn btn-secondary cf-qs-btn" data-qs="PREV_DUES" style="font-size:0.76rem; padding:0.25rem 0.6rem;" onclick="FeeUI.quickSelectFees('PREV_DUES')">Previous Dues Only</button>
+                    <button type="button" class="btn btn-secondary cf-qs-btn" data-qs="CURR_MONTH" style="font-size:0.76rem; padding:0.25rem 0.6rem;" onclick="FeeUI.quickSelectFees('CURR_MONTH')">Current Month Only</button>
+                    <button type="button" class="btn btn-secondary cf-qs-btn" data-qs="ALL" style="font-size:0.76rem; padding:0.25rem 0.6rem;" onclick="FeeUI.quickSelectFees('ALL')">Include Upcoming (All)</button>
+                    <button type="button" class="btn btn-secondary cf-qs-btn" data-qs="CUSTOM" style="font-size:0.76rem; padding:0.25rem 0.6rem;" onclick="FeeUI.quickSelectFees('CUSTOM')">Custom Month Selection</button>
+                    <button type="button" class="btn btn-secondary cf-qs-btn" data-qs="CLEAR" style="font-size:0.76rem; padding:0.25rem 0.6rem;" onclick="FeeUI.quickSelectFees('CLEAR')">Clear Selection</button>
+                </div>
+
+                <div id="cf_custom_months_bar" style="display:none; margin-bottom:0.65rem; padding:0.65rem 0.75rem; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px;"></div>
+
+                <div id="cf_invoices_box" style="overflow-x:auto; margin-bottom:0.85rem;"></div>
+            </div>
+
+            {% if pay_caps.collect and not erp_grace_read_only %}
+            <div id="cf_normal_pay_form" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:0.9rem;">
+                <div class="fgrid">
+                    <div class="fg">
+                        <label>Payment Mode *</label>
+                        <select id="cf_mode" onchange="FeeUI.onPaymentModeChange()">
+                            {% for pm in payment_modes %}
+                            <option value="{{ pm.code }}">{{ pm.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="fg"><label>Paid By (Parent / Guardian) *</label><input id="cf_payer" placeholder="Name of payer" oninput="FeeUI.invalidatePaymentPreview()"></div>
+                    <div class="fg" id="cf_ref_wrap" style="display:none;"><label>Transaction / UTR Reference *</label><input id="cf_ref" placeholder="UTR / Ref No" oninput="FeeUI.invalidatePaymentPreview()"></div>
+                    <div class="fg" id="cf_bank_wrap" style="display:none;"><label>Bank Name</label><input id="cf_bank_name" placeholder="Bank name" oninput="FeeUI.invalidatePaymentPreview()"></div>
+                    <div class="fg" id="cf_other_wrap" style="display:none;"><label>Mode Description *</label><input id="cf_other_desc" placeholder="Describe mode" oninput="FeeUI.invalidatePaymentPreview()"></div>
+                    <div class="fg"><label>Counter Remarks (Optional)</label><input id="cf_remarks" placeholder="Optional note" oninput="FeeUI.invalidatePaymentPreview()"></div>
+                </div>
+
+                <div id="cf_cheque_wrap" class="fgrid" style="display:none; margin-top:0.65rem; padding-top:0.65rem; border-top:1px dashed #cbd5e1;">
+                    <div class="fg"><label>Cheque Number *</label><input id="cf_chq_num" placeholder="Cheque No" oninput="FeeUI.invalidatePaymentPreview()"></div>
+                    <div class="fg"><label>Cheque Date *</label><input type="date" id="cf_chq_date" onchange="FeeUI.invalidatePaymentPreview()"></div>
+                    <div class="fg"><label>Deposit Date (Optional)</label><input type="date" id="cf_chq_dep_date" onchange="FeeUI.invalidatePaymentPreview()"></div>
+                </div>
+
+                <div id="cf_advance_wrap" style="display:none; gap:0.75rem; align-items:center; flex-wrap:wrap; margin-top:0.65rem; padding:0.6rem; background:#fffbeb; border:1px solid #fde68a; border-radius:6px;">
+                    <span style="font-size:0.84rem;">Excess Amount as Advance: <strong id="cf_advance_amount_display">INR 0.00</strong></span>
+                    <div class="fg" style="min-width:240px;">
+                        <label>Credit Advance To Student *</label>
+                        <select id="cf_advance_student" onchange="FeeUI.invalidatePaymentPreview()"></select>
+                    </div>
+                    <label style="font-size:0.82rem; font-weight:600; color:#92400e;">
+                        <input type="checkbox" id="cf_advance_confirm" onchange="FeeUI.invalidatePaymentPreview()">
+                        Confirm recording excess payment as Student Advance Credit
+                    </label>
+                </div>
+
+                <div style="margin-top:0.75rem; display:flex; flex-direction:column; gap:0.55rem;">
+                    <label style="font-size:0.83rem; font-weight:600; color:#0f172a;">
+                        <input type="checkbox" id="cf_manual_verified">
+                        I confirm that money / cheque has been physically received at the school counter (manual ERP recording only — no gateway or bank API verification).
+                    </label>
+                    <div style="display:flex; gap:0.55rem; flex-wrap:wrap;">
+                        <button type="button" id="cf_preview_btn" class="btn btn-secondary" onclick="FeeUI.previewManualPayment()">1. Review &amp; Preview</button>
+                        <button type="button" id="cf_confirm_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="FeeUI.confirmManualPayment()">2. Confirm &amp; Issue Receipt</button>
+                        <button type="button" id="cf_reconcile_btn" class="btn btn-secondary" style="display:none;" onclick="FeeUI.reconcilePaymentStatus()">Check Transaction Status</button>
+                    </div>
+                </div>
+                <div id="cf-preview-box" style="margin-top:0.75rem;"></div>
+            </div>
+
+            <div id="cf_explicit_advance_box" style="display:none; background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:0.9rem; margin-top:0.75rem;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.6rem;">
+                    <div>
+                        <strong style="color:#92400e;">Separate Advance Fee Deposit</strong>
+                        <div style="font-size:0.78rem; color:#78350f;">Student has zero unpaid bills. Use this explicit workflow only if collecting an advance deposit for future bills.</div>
+                    </div>
+                    <button type="button" class="btn btn-secondary" style="font-size:0.76rem;" onclick="FeeUI.toggleZeroDueAdvanceForm(false)">Close</button>
+                </div>
+                <div class="fgrid">
+                    <div class="fg"><label>Student for Advance *</label><select id="cf_adv_only_student" onchange="FeeUI.invalidateAdvanceOnlyPreview()"></select></div>
+                    <div class="fg"><label>Advance Amount (INR) *</label><input id="cf_adv_only_amount" placeholder="0.00" inputmode="decimal" oninput="FeeUI.invalidateAdvanceOnlyPreview()"></div>
+                    <div class="fg">
+                        <label>Payment Mode *</label>
+                        <select id="cf_adv_only_mode" onchange="FeeUI.invalidateAdvanceOnlyPreview()">
+                            {% for pm in payment_modes %}
+                            <option value="{{ pm.code }}">{{ pm.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="fg"><label>Paid By *</label><input id="cf_adv_only_payer" placeholder="Parent / Guardian Name" oninput="FeeUI.invalidateAdvanceOnlyPreview()"></div>
+                    <div class="fg"><label>Reference / Remarks (Optional)</label><input id="cf_adv_only_ref" placeholder="UTR / Note" oninput="FeeUI.invalidateAdvanceOnlyPreview()"></div>
+                </div>
+                <div style="margin-top:0.6rem; display:flex; flex-direction:column; gap:0.45rem;">
+                    <label style="font-size:0.82rem; font-weight:600; color:#92400e;">
+                        <input type="checkbox" id="cf_adv_only_confirm" onchange="FeeUI.invalidateAdvanceOnlyPreview()">
+                        Confirm recording this payment strictly as Student Advance Credit (no fee bill settlement)
+                    </label>
+                    <label style="font-size:0.82rem; font-weight:600; color:#0f172a;">
+                        <input type="checkbox" id="cf_adv_only_verified">
+                        I confirm physical cash/transfer receipt at counter (manual ERP recording only).
+                    </label>
+                    <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                        <button type="button" id="cf_adv_only_preview_btn" class="btn btn-secondary" onclick="FeeUI.previewAdvanceOnlyDeposit()">1. Preview Advance Deposit</button>
+                        <button type="button" id="cf_adv_only_confirm_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="FeeUI.confirmAdvanceOnlyDeposit()">2. Confirm Advance Deposit</button>
+                    </div>
+                </div>
+                <div id="cf_adv_only_preview_box" style="margin-top:0.6rem;"></div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</section>
+
+<!-- 4. FEE HISTORY -->
+<section id="sec-history" class="fee-section stat-card" style="background:#fff;">
+    <div style="display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:0.65rem; margin-bottom:0.8rem;">
+        <div>
+            <h2 style="font-size:1.05rem; color:#1e3a8a; margin:0;">Fee History &amp; Annual Student Fee Statements</h2>
+            <p style="font-size:0.8rem; color:#64748b; margin:0.2rem 0 0;">Search by student name, ID, admission no, class, or guardian mobile. Filter by academic session, custom dates, or complete history since admission.</p>
+        </div>
+        <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.exportStudentStatement('pdf')">Statement PDF</button>
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.exportStudentStatement('xlsx')">Statement Excel</button>
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.exportStudentStatement('print')">Print Statement</button>
+        </div>
+    </div>
+    <div class="fgrid" style="margin-bottom:0.75rem; background:#f8fafc; padding:0.7rem; border:1px solid #e2e8f0; border-radius:8px;">
+        <div class="fg" style="position:relative;">
+            <label>Search Student (Name / Adm No / ID / Mobile)</label>
+            <input id="hist_stu_search" placeholder="Search student or guardian mobile" oninput="FeeUI.quickSearchPicker('hist_stu_search', 'hist_picker_drop', 'FeeUI.pickHistoryStudent')">
+            <div id="hist_picker_drop" class="picker-drop"></div>
+        </div>
+        <div class="fg"><label>Academic Session</label><select id="hist_ay" onchange="FeeUI.loadFeeHistory()"><option value="">All Sessions</option></select></div>
+        <div class="fg"><label>From Date</label><input type="date" id="hist_from" onchange="FeeUI.onHistDateFilterChange()"></div>
+        <div class="fg"><label>To Date</label><input type="date" id="hist_to" onchange="FeeUI.onHistDateFilterChange()"></div>
+        <div class="fg" style="justify-content:end;">
+            <label style="font-size:0.8rem;"><input type="checkbox" id="hist_since_admission" onchange="FeeUI.onHistSinceAdmissionToggle()"> Complete History Since Admission</label>
+        </div>
+        <div style="display:flex; gap:0.4rem; align-items:end;">
+            <button type="button" class="btn btn-primary" onclick="FeeUI.loadFeeHistory()">Apply / Statement</button>
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.clearHistoryStudent()">School Recent</button>
+        </div>
+    </div>
+    <div id="hist_statement_box" style="margin-bottom:0.85rem;"></div>
+    <div style="overflow-x:auto;">
+        <table class="custom-table" style="width:100%; border-collapse:collapse;">
+            <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.45rem;">Payment No</th><th style="padding:0.45rem;">Date</th><th style="padding:0.45rem;">Student / Payer</th><th style="padding:0.45rem;">Mode</th><th id="hist_amt_col" style="padding:0.45rem;">Amount / Breakdown</th><th style="padding:0.45rem;">Receipt No</th><th style="padding:0.45rem;">Status</th><th style="padding:0.45rem; text-align:right;">Receipt</th></tr></thead>
+            <tbody id="hist-tbody"></tbody>
+        </table>
+    </div>
+</section>
+
+<!-- 5. FEE RECEIPTS -->
+<section id="sec-receipts" class="fee-section stat-card" style="background:#fff;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+        <h2 style="font-size:1.05rem; color:#1e3a8a; margin:0;">Fee Receipts &amp; Reprints</h2>
+        <div style="display:flex; gap:0.5rem;">
+            <input id="rct_search" placeholder="Receipt No (e.g. RCP-...)" style="padding:0.4rem 0.6rem; border:1px solid #cbd5e1; border-radius:6px;">
+            <button type="button" class="btn btn-primary" onclick="FeeUI.loadReceipts()">Search Receipts</button>
+        </div>
+    </div>
+    <div style="overflow-x:auto;">
+        <table class="custom-table" style="width:100%; border-collapse:collapse;">
+            <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.45rem;">Receipt No</th><th style="padding:0.45rem;">Payment No</th><th style="padding:0.45rem;">Date</th><th style="padding:0.45rem;">Payer / Student</th><th style="padding:0.45rem;">Mode</th><th style="padding:0.45rem;">Total Received</th><th style="padding:0.45rem;">Status</th><th style="padding:0.45rem; text-align:right;">PDF</th></tr></thead>
+            <tbody id="rct-tbody"></tbody>
+        </table>
+    </div>
+</section>
+
+<!-- 6. DUE FEES -->
+<section id="sec-dues" class="fee-section stat-card" style="background:#fff;">
+    <div style="display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.8rem;">
+        <div class="fgrid" style="flex:1;">
+            <div class="fg"><label>Academic Session</label><select id="due_ay"><option value="">All Sessions</option></select></div>
+            <div class="fg"><label>Class</label><select id="due_cls"><option value="">All Classes</option></select></div>
+            <button type="button" class="btn btn-primary" onclick="FeeUI.loadDueFeesReport()">Load Due Fees</button>
+        </div>
+        <div style="display:flex; gap:0.4rem;">
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.exportDueReport('pdf')">Due List PDF</button>
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.exportDueReport('xlsx')">Due List Excel</button>
+        </div>
+    </div>
+    <div style="overflow-x:auto;">
+        <table class="custom-table" style="width:100%; border-collapse:collapse;">
+            <thead><tr style="background:#f8fafc; text-align:left;"><th style="padding:0.45rem;">Student</th><th style="padding:0.45rem;">Class</th><th style="padding:0.45rem;">Total Pending Due</th><th style="padding:0.45rem; text-align:right;">Action</th></tr></thead>
+            <tbody id="due-tbody"></tbody>
+        </table>
+    </div>
+</section>
+
+<!-- 7. DISCOUNT & CONCESSION -->
+<section id="sec-concessions" class="fee-section stat-card" style="background:#fff;">
+    <h2 style="font-size:1.05rem; color:#1e3a8a; margin-bottom:0.75rem;">Student Discounts, Concessions &amp; Fee Adjustments</h2>
+    <div class="fg" style="max-width:360px; margin-bottom:0.75rem;">
+        <label>Select Student *</label>
+        <input id="co_stu_search" placeholder="Search name / Adm No / Mobile" oninput="FeeUI.quickSearchPicker('co_stu_search', 'co_picker_drop', 'FeeUI.pickConcStudent')">
+        <div id="co_picker_drop" class="picker-drop"></div>
+        <small id="co_stu_label" style="color:#1e3a8a; font-weight:600;"></small>
+        <input id="as_stu_id" type="hidden"><input id="co_stu_id" type="hidden">
+    </div>
+
+    {% if bill_caps.concessions_write and not erp_grace_read_only %}
+    <form onsubmit="FeeUI.saveConcession(event)" class="fgrid" style="background:#f8fafc; padding:0.75rem; border:1px solid #cbd5e1; border-radius:8px; margin-bottom:0.9rem;">
+        <div class="fg"><label>Session *</label><select id="co_ay" required></select></div>
+        <div class="fg"><label>Category</label><select id="co_cat"><option value="SCHOLARSHIP">Scholarship</option><option value="SIBLING">Sibling Concession</option><option value="STAFF_CHILD">Staff Child</option><option value="EXEMPTION">Fee Exemption</option><option value="SPECIAL">Special Merit / Aid</option><option value="GENERAL">General</option></select></div>
+        <div class="fg"><label>Discount Type</label><select id="co_type"><option value="FIXED">Fixed INR</option><option value="PERCENTAGE">Percentage (%)</option></select></div>
+        <div class="fg"><label>Value *</label><input type="number" step="0.01" min="0.01" id="co_val" required></div>
+        <div class="fg"><label>Reason *</label><input id="co_reason" required placeholder="Reason for discount"></div>
+        <button type="submit" class="btn btn-primary">Record Concession</button>
+    </form>
+    {% endif %}
+
+    {% if bill_caps.assignments_write and not erp_grace_read_only %}
+    <form onsubmit="FeeUI.saveStudentAssignment(event)" class="fgrid" style="background:#f8fafc; padding:0.75rem; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:0.9rem;">
+        <div class="fg"><label>Session *</label><select id="as_ay" required></select></div>
+        <div class="fg"><label>Fee Head *</label><select id="as_head" required></select></div>
+        <div class="fg"><label>Student Rule</label><select id="as_type"><option value="OPT_IN">Opt In (Optional Fee)</option><option value="OVERRIDE">Custom Amount Override</option><option value="EXEMPT">Exempt From Fee Head</option></select></div>
+        <div class="fg"><label>Override Amount</label><input type="number" step="0.01" min="0" id="as_amt" placeholder="Only for Override"></div>
+        <button type="submit" class="btn btn-secondary">Save Fee Rule</button>
+    </form>
+    {% endif %}
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem;">
+        <div><h3 style="font-size:0.95rem; margin-bottom:0.45rem;">Concessions</h3><div id="conc-list" style="font-size:0.83rem;"></div></div>
+        <div><h3 style="font-size:0.95rem; margin-bottom:0.45rem;">Student Fee Overrides</h3><div id="assign-list" style="font-size:0.83rem;"></div></div>
+    </div>
+</section>
+
+<!-- 8. ADVANCE FEES -->
+<section id="sec-advance" class="fee-section stat-card" style="background:#fff;">
+    <h2 style="font-size:1.05rem; color:#1e3a8a; margin-bottom:0.75rem;">Apply Student Advance Credit to Unpaid Bills</h2>
+    <div class="fg" style="max-width:360px; margin-bottom:0.75rem;">
+        <label>Find Student *</label>
+        <input id="adv_stu_search" placeholder="Search name / Adm No / Mobile" oninput="FeeUI.quickSearchPicker('adv_stu_search', 'adv_picker_drop', 'FeeUI.pickAdvStudent')">
+        <div id="adv_picker_drop" class="picker-drop"></div>
+        <small id="adv_stu_label" style="color:#166534; font-weight:600; margin-top:0.25rem;"></small>
+    </div>
+    {% if pay_caps.advance_utilize and not erp_grace_read_only %}
+    <div class="fgrid" style="background:#f8fafc; padding:0.75rem; border:1px solid #cbd5e1; border-radius:8px;">
+        <div class="fg"><label>Available Advance Credit *</label><select id="adv_credit_sel"></select></div>
+        <div class="fg"><label>Target Unpaid Fee Bill *</label><select id="adv_inv_sel"></select></div>
+        <div class="fg"><label>Amount to Apply (INR) *</label><input id="adv_amt" placeholder="0.00" inputmode="decimal"></div>
+        <button type="button" class="btn btn-secondary" onclick="FeeUI.previewAdvanceUtil()">1. Preview Adjustment</button>
+        <button type="button" id="adv_confirm_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="FeeUI.confirmAdvanceUtil()">2. Apply Advance Credit</button>
+    </div>
+    {% endif %}
+</section>
+
+<!-- 9. REFUND & CANCELLATION / CHEQUE MANAGEMENT -->
+<section id="sec-exceptions" class="fee-section stat-card" style="background:#fff;">
+    <h2 style="font-size:1.05rem; color:#1e3a8a; margin-bottom:0.75rem;">Refunds, Cancellations (Reversals) &amp; Pending Cheques</h2>
+    <div class="fg" style="max-width:520px; margin-bottom:0.9rem;">
+        <label>Select Completed Payment (for Refund or Admin Cancellation)</label>
+        <select id="exc_pay_sel"></select>
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(275px, 1fr)); gap:1rem;">
+        <div style="border:1px solid #e2e8f0; border-radius:8px; padding:0.85rem;">
+            <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Refund Requests</h3>
+            {% if pay_caps.refund_request and not erp_grace_read_only %}
+            <form onsubmit="FeeUI.submitRefundRequest(event)" style="display:flex; flex-direction:column; gap:0.45rem; margin-bottom:0.75rem;">
+                <select id="rf_mode" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;"><option value="CASH">Cash</option><option value="UPI">UPI</option><option value="BANK_TRANSFER">Bank Transfer</option></select>
+                <input id="rf_amt" placeholder="Refund Amount (INR) *" inputmode="decimal" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                <input id="rf_reason" placeholder="Mandatory Reason *" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                <button type="submit" class="btn btn-primary" style="font-size:0.8rem;">Request Manual Refund</button>
+            </form>
+            {% endif %}
+            <div id="rf-list" style="font-size:0.82rem;"></div>
+        </div>
+
+        {% if pay_caps.reversal_manage %}
+        <div style="border:1px solid #e2e8f0; border-radius:8px; padding:0.85rem;">
+            <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Payment Cancellation / Reversal (Admin)</h3>
+            <form onsubmit="FeeUI.reversePaymentAction(event)" style="display:flex; flex-direction:column; gap:0.45rem;">
+                <input id="rv_reason" placeholder="Mandatory Cancellation Reason *" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                <label style="font-size:0.78rem;"><input type="checkbox" id="rv_confirm"> Confirm accounting reversal (voids receipt &amp; restores fee dues)</label>
+                <button type="submit" class="btn btn-secondary" style="font-size:0.8rem; color:#b91c1c;">Reverse Selected Payment</button>
+            </form>
+        </div>
+        {% endif %}
+
+        <div style="border:1px solid #e2e8f0; border-radius:8px; padding:0.85rem;">
+            <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Cheques (Clearance &amp; Bounce)</h3>
+            <div id="cq-list" style="font-size:0.82rem;"></div>
+        </div>
+    </div>
+</section>
+
+<!-- 10. DAILY COLLECTION & CASHIER CLOSING -->
+<section id="sec-closing" class="fee-section stat-card" style="background:#fff;">
+    <h2 style="font-size:1.05rem; color:#1e3a8a; margin-bottom:0.75rem;">Daily Collection &amp; Counter Cash Closing</h2>
+    <div style="display:grid; grid-template-columns:1fr 1.2fr; gap:1rem; margin-bottom:1.15rem;">
+        <div style="border:1px solid #cbd5e1; border-radius:8px; padding:0.85rem; background:#f8fafc;">
+            <div class="fgrid" style="margin-bottom:0.65rem;">
+                <div class="fg"><label>Business Date</label><input type="date" id="cl_date"></div>
+                <button type="button" class="btn btn-secondary" onclick="FeeUI.previewClosing()">Check Counter Cash</button>
+            </div>
+            <div id="cl-preview-box" style="font-size:0.83rem; margin-bottom:0.6rem;"></div>
+            {% if pay_caps.closings_submit and not erp_grace_read_only %}
+            <form onsubmit="FeeUI.submitClosing(event)" style="display:flex; flex-direction:column; gap:0.45rem;">
+                <input id="cl_opening" placeholder="Opening Cash Drawer (Optional)" inputmode="decimal" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                <input id="cl_actual" placeholder="Actual Counted Physical Cash *" inputmode="decimal" required style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                <input id="cl_remarks" placeholder="Remarks (Required if cash differs)" style="padding:0.4rem; border:1px solid #cbd5e1; border-radius:4px;">
+                <button type="submit" class="btn btn-primary">Submit Daily Closing</button>
+            </form>
+            {% endif %}
+        </div>
+        <div>
+            <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Submitted Daily Closings</h3>
+            <div id="cl-list" style="font-size:0.83rem;"></div>
+        </div>
+    </div>
+
+    <div style="border-top:1px solid #e2e8f0; padding-top:0.9rem;">
+        <div style="display:flex; gap:0.5rem; margin-bottom:0.7rem; flex-wrap:wrap; align-items:center;">
+            <select id="pr_name" style="padding:0.42rem; border:1px solid #cbd5e1; border-radius:6px;">
+                <option value="daily">Daily Collection</option>
+                <option value="mode_wise">Payment Mode Breakdown</option>
+                <option value="cashier_wise">Cashier-Wise Collection</option>
+                <option value="class_wise">Class-Wise Collection</option>
+                <option value="student_wise">Student-Wise Collection</option>
+                <option value="outstanding">Due Fees Report</option>
+                <option value="advances">Available Advance Balances</option>
+                <option value="exceptions">Refunds, Reversals &amp; Cheques</option>
+            </select>
+            <input type="date" id="pr_from" style="padding:0.42rem; border:1px solid #cbd5e1; border-radius:6px;">
+            <input type="date" id="pr_to" style="padding:0.42rem; border:1px solid #cbd5e1; border-radius:6px;">
+            <button type="button" class="btn btn-primary" onclick="FeeUI.runCollectionReport()">Run Report</button>
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.exportCollectionReport('pdf')">Export PDF</button>
+            <button type="button" class="btn btn-secondary" onclick="FeeUI.exportCollectionReport('xlsx')">Export Excel</button>
+        </div>
+        <div id="pr-summary" style="font-size:0.84rem; margin-bottom:0.6rem;"></div>
+        <div style="overflow-x:auto;"><table class="custom-table" style="width:100%; border-collapse:collapse;"><thead id="pr-thead"></thead><tbody id="pr-tbody"></tbody></table></div>
+    </div>
+</section>
+
+<!-- FEE STRUCTURE VIEW / REVISION / COPY MODAL -->
+<div id="fs-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:999; align-items:center; justify-content:center; padding:1rem;">
+    <div style="background:#fff; border-radius:10px; max-width:680px; width:100%; max-height:90vh; overflow-y:auto; padding:1.15rem; box-shadow:0 12px 30px rgba(15,23,42,0.22);">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:0.55rem; margin-bottom:0.8rem;">
+            <h3 id="fs_modal_title" style="margin:0; font-size:1.02rem; color:#1e3a8a;">Fee Structure</h3>
+            <button type="button" class="btn btn-secondary" style="font-size:0.76rem; padding:0.22rem 0.55rem;" onclick="FeeUI.closeStructureModal()">Close</button>
+        </div>
+        <div id="fs_modal_alert" style="display:none; padding:0.6rem; border-radius:6px; margin-bottom:0.75rem; font-size:0.82rem; font-weight:600;"></div>
+        <div id="fs_modal_body" style="font-size:0.84rem;"></div>
+    </div>
+</div>
+
+{% include '_erp_supplementary_charge_modal.html' %}
+{% include '_erp_receipt_share_modal.html' %}

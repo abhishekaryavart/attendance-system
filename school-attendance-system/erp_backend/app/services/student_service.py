@@ -24,6 +24,7 @@ from app.services.student_profile_helpers import (
     serialize_address_dict,
 )
 from app.utils.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.utils.timezone import school_today_date
 from app.utils.validators import parse_uuid, require_non_empty_str
 
 VALID_STUDENT_STATUSES = frozenset({"ACTIVE", "INACTIVE", "TC_ISSUED", "PASSED_OUT", "DROPPED"})
@@ -200,6 +201,7 @@ class StudentService:
         academic_year_id: str | None = None,
         class_id: str | None = None,
         section_id: str | None = None,
+        guardian_id: str | None = None,
         sort_by: str = "created_at",
         sort_dir: str = "desc",
         limit: int = 50,
@@ -219,26 +221,28 @@ class StudentService:
         norm_ay = parse_uuid(academic_year_id, "academic_year_id") if academic_year_id else None
         norm_cls = parse_uuid(class_id, "class_id") if class_id else None
         norm_sec = parse_uuid(section_id, "section_id") if section_id else None
+        norm_gid = parse_uuid(guardian_id, "guardian_id") if guardian_id else None
         role_upper = actor_role.strip().upper()
         teacher_scope = actor_id if role_upper == "TEACHER" else None
         minimal = role_upper in ("TEACHER", "CASHIER")
 
         with self._db.connection() as conn:
             with conn.cursor() as cur:
-                rows = self._repo.list_by_school(
-                    cur,
-                    norm_school,
-                    status=clean_status,
-                    search=search.strip() if search else None,
-                    academic_year_id=norm_ay,
-                    class_id=norm_cls,
-                    section_id=norm_sec,
-                    teacher_scope_id=teacher_scope,
-                    sort_by=clean_sort,
-                    sort_dir=clean_dir,
-                    limit=limit,
-                    offset=offset,
-                )
+                list_kwargs: dict[str, Any] = {
+                    "status": clean_status,
+                    "search": search.strip() if search else None,
+                    "academic_year_id": norm_ay,
+                    "class_id": norm_cls,
+                    "section_id": norm_sec,
+                    "teacher_scope_id": teacher_scope,
+                    "sort_by": clean_sort,
+                    "sort_dir": clean_dir,
+                    "limit": limit,
+                    "offset": offset,
+                }
+                if norm_gid is not None:
+                    list_kwargs["guardian_id"] = norm_gid
+                rows = self._repo.list_by_school(cur, norm_school, **list_kwargs)
                 enr_map: dict[str, EnrollmentRow] = {}
                 if rows and hasattr(self._enrollment_repo, "list_current_by_student_ids"):
                     try:
@@ -676,7 +680,7 @@ class StudentService:
             raise ValidationError("Unsupported lifecycle operation.")
         target_stu_status, target_enr_status, audit_action = op_map[op]
         reason = require_non_empty_str(payload.get("reason"), "reason", 255)
-        eff_date = parse_iso_date(payload["effective_date"], "effective_date") if payload.get("effective_date") else date.today()
+        eff_date = parse_iso_date(payload["effective_date"], "effective_date") if payload.get("effective_date") else school_today_date()
 
         try:
             with self._db.transaction() as conn:

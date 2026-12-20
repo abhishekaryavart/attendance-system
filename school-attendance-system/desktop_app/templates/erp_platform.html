@@ -106,14 +106,38 @@
                 </div>
 
                 <div id="school-governance-panel" style="display: none; border-top: 1px solid #e2e8f0; padding-top: 1.25rem;">
-                    <h3 style="font-size: 0.98rem; font-weight: 700; margin-bottom: 0.6rem;">Subscriptions <span id="sub-tz-badge" style="font-size:0.74rem;font-weight:600;color:#1d4ed8;background:#eff6ff;padding:2px 8px;border-radius:999px;margin-left:0.4rem;">School Timezone: Asia/Kolkata</span></h3>
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.6rem;">
+                        <h3 style="font-size: 0.98rem; font-weight: 700; margin: 0;">Subscriptions <span id="sub-tz-badge" style="font-size:0.74rem;font-weight:600;color:#1d4ed8;background:#eff6ff;padding:2px 8px;border-radius:999px;margin-left:0.4rem;">School Timezone: Asia/Kolkata</span></h3>
+                        <span id="sub-server-time-badge" style="font-size:0.74rem;font-weight:600;color:#0f766e;background:#f0fdfa;padding:2px 10px;border-radius:999px;border:1px solid #99f6e4;">Server Time (UTC): —</span>
+                    </div>
                     <div id="plat-subs-list" style="margin-bottom: 1rem; font-size: 0.88rem;"></div>
 
                     <div id="sub-form-header" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem;">
                         <strong id="sub-form-title" style="font-size:0.86rem;color:#1e3a8a;">Add New Subscription</strong>
                         <button type="button" id="sub_cancel_edit_btn" onclick="cancelEditSubscription()" class="btn btn-secondary" style="display:none;padding:0.25rem 0.65rem;font-size:0.78rem;">Cancel Edit</button>
                     </div>
-                    <form id="sub-manage-form" onsubmit="saveSchoolSubscription(event)" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; background: #f8fafc; padding: 0.9rem; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 1.25rem; align-items: end;">
+                    <form id="sub-manage-form" onsubmit="saveSchoolSubscription(event)" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.6rem; background: #f8fafc; padding: 0.9rem; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 1.25rem; align-items: end;">
+                        <div>
+                            <label style="font-size: 0.78rem; font-weight: 600;">Plan Tier Preset</label>
+                            <select id="sub_plan_preset" onchange="applyPlanPreset()" style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                                <option value="PROFESSIONAL">Professional Plan</option>
+                                <option value="ATTENDANCE">Attendance Plan</option>
+                                <option value="TESTING">Testing Plan (Trial)</option>
+                                <option value="CUSTOM">Custom Plan</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="font-size: 0.78rem; font-weight: 600;">Duration Preset</label>
+                            <select id="sub_duration_preset" onchange="applyDurationPreset()" style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                                <option value="1Y" selected>1 Year</option>
+                                <option value="7D">7 Days</option>
+                                <option value="15D">15 Days</option>
+                                <option value="30D">30 Days</option>
+                                <option value="3M">3 Months</option>
+                                <option value="6M">6 Months</option>
+                                <option value="CUSTOM">Custom Date-Time</option>
+                            </select>
+                        </div>
                         <div>
                             <label style="font-size: 0.78rem; font-weight: 600;">Scope</label>
                             <select id="sub_scope" style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
@@ -143,11 +167,11 @@
                         </div>
                         <div>
                             <label style="font-size: 0.78rem; font-weight: 600;">Plan Code *</label>
-                            <input type="text" id="sub_plan_code" value="ERP_PHASE1_STD" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                            <input type="text" id="sub_plan_code" value="PLAN_PROFESSIONAL" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
                         </div>
                         <div>
                             <label style="font-size: 0.78rem; font-weight: 600;">Plan Name *</label>
-                            <input type="text" id="sub_plan_name" value="Phase 1 Standard" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                            <input type="text" id="sub_plan_name" value="Professional Plan" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
                         </div>
                         <div>
                             <label style="font-size: 0.78rem; font-weight: 600;">School Timezone</label>
@@ -157,12 +181,12 @@
                             </select>
                         </div>
                         <div>
-                            <label style="font-size: 0.78rem; font-weight: 600;">Starts Date (Local) *</label>
-                            <input type="date" id="sub_starts_at" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                            <label style="font-size: 0.78rem; font-weight: 600;">Activation Date &amp; Time *</label>
+                            <input type="datetime-local" id="sub_starts_at" step="60" onchange="onCustomStartTimeChange()" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
                         </div>
                         <div>
-                            <label style="font-size: 0.78rem; font-weight: 600;">Ends Date (Local) *</label>
-                            <input type="date" id="sub_ends_at" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                            <label style="font-size: 0.78rem; font-weight: 600;">Expiry Date &amp; Time *</label>
+                            <input type="datetime-local" id="sub_ends_at" step="60" onchange="markCustomDuration()" required style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
                         </div>
                         <div>
                             <label style="font-size: 0.78rem; font-weight: 600;">Billing Cycle</label>
@@ -174,7 +198,7 @@
                             </select>
                         </div>
                         <div>
-                            <label style="font-size: 0.78rem; font-weight: 600;">Amount (INR)</label>
+                            <label style="font-size: 0.78rem; font-weight: 600;">Manual Amount (INR)</label>
                             <input type="number" id="sub_amount" value="0.00" min="0" step="0.01" style="width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 4px;">
                         </div>
                         <div>
@@ -201,7 +225,12 @@
 
                     <h3 style="font-size: 0.98rem; font-weight: 700; margin-bottom: 0.6rem;">Modules &amp; Features</h3>
                     <div id="plat-modules-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.75rem; margin-bottom: 1rem;"></div>
-                    <div id="plat-features-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.75rem;"></div>
+                    <div id="plat-features-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.75rem; margin-bottom: 1.25rem;"></div>
+
+                    <h3 style="font-size: 0.98rem; font-weight: 700; margin-bottom: 0.5rem;">School Subscription History &amp; Audit Records</h3>
+                    <div id="plat-sub-history" style="overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff;">
+                        <div style="padding: 0.85rem; color: #64748b; font-size: 0.84rem;">Load a school to inspect subscription lifecycle records and audit history.</div>
+                    </div>
                 </div>
             </div>
 
@@ -245,6 +274,14 @@
         let _loadedSubscriptions = [];
         let _editingSubscriptionId = null;
         let _subRequestBusy = false;
+        let _lastServerNowMs = null;
+
+        const PLAN_TIER_PRESETS = {
+            TESTING:      { plan_code: 'PLAN_TESTING',      plan_name: 'Testing Plan',      status: 'TRIAL',  billing_cycle: 'CUSTOM',  default_duration: '15D', default_scope: null },
+            ATTENDANCE:   { plan_code: 'PLAN_ATTENDANCE',   plan_name: 'Attendance Plan',   status: 'ACTIVE', billing_cycle: 'YEARLY',  default_duration: '1Y',  default_scope: 'ATTENDANCE' },
+            PROFESSIONAL: { plan_code: 'PLAN_PROFESSIONAL', plan_name: 'Professional Plan', status: 'ACTIVE', billing_cycle: 'YEARLY',  default_duration: '1Y',  default_scope: 'ERP' },
+            CUSTOM:       { plan_code: 'PLAN_CUSTOM',       plan_name: 'Custom Plan',       status: 'ACTIVE', billing_cycle: 'CUSTOM',  default_duration: 'CUSTOM', default_scope: null },
+        };
 
         function showPlatformBanner(msg, levelOrErr) {
             const level = typeof levelOrErr === 'string' ? levelOrErr : (levelOrErr ? 'error' : 'success');
@@ -292,6 +329,86 @@
             }
         }
 
+        function formatDateTimeLocalInputInTz(isoOrDate, tzName) {
+            if (!isoOrDate) return '';
+            const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+            if (Number.isNaN(d.getTime())) return '';
+            try {
+                const parts = new Intl.DateTimeFormat('en-CA', {
+                    timeZone: tzName || 'Asia/Kolkata',
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                }).formatToParts(d);
+                const m = Object.fromEntries(parts.map(p => [p.type, p.value]));
+                const hh = m.hour === '24' ? '00' : (m.hour || '00');
+                return `${m.year}-${m.month}-${m.day}T${hh}:${m.minute || '00'}`;
+            } catch (_e) {
+                return d.toISOString().slice(0, 16);
+            }
+        }
+
+        function computeDurationEndInput(startInputVal, preset) {
+            if (!startInputVal || !preset || preset === 'CUSTOM') return '';
+            const m = String(startInputVal).match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+            if (!m) return '';
+            const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
+            const hh = Number(m[4] || '0'), mm = Number(m[5] || '0');
+            const dt = new Date(Date.UTC(y, mo, d, hh, mm, 0));
+            if (preset === '7D') dt.setUTCDate(dt.getUTCDate() + 7);
+            else if (preset === '15D') dt.setUTCDate(dt.getUTCDate() + 15);
+            else if (preset === '30D') dt.setUTCDate(dt.getUTCDate() + 30);
+            else if (preset === '3M') dt.setUTCMonth(dt.getUTCMonth() + 3);
+            else if (preset === '6M') dt.setUTCMonth(dt.getUTCMonth() + 6);
+            else if (preset === '1Y') dt.setUTCFullYear(dt.getUTCFullYear() + 1);
+            return dt.toISOString().slice(0, 16);
+        }
+
+        function applyDurationPreset() {
+            const presetEl = document.getElementById('sub_duration_preset');
+            const startEl = document.getElementById('sub_starts_at');
+            const endEl = document.getElementById('sub_ends_at');
+            if (!presetEl || !startEl || !endEl) return;
+            const preset = presetEl.value;
+            if (preset === 'CUSTOM') return;
+            const computed = computeDurationEndInput(startEl.value, preset);
+            if (computed) endEl.value = computed;
+        }
+
+        function onCustomStartTimeChange() {
+            const presetEl = document.getElementById('sub_duration_preset');
+            if (presetEl && presetEl.value !== 'CUSTOM') {
+                applyDurationPreset();
+            }
+        }
+
+        function markCustomDuration() {
+            const presetEl = document.getElementById('sub_duration_preset');
+            if (presetEl) presetEl.value = 'CUSTOM';
+        }
+
+        function applyPlanPreset() {
+            const tierEl = document.getElementById('sub_plan_preset');
+            if (!tierEl) return;
+            const cfg = PLAN_TIER_PRESETS[tierEl.value];
+            if (!cfg) return;
+            document.getElementById('sub_plan_code').value = cfg.plan_code;
+            document.getElementById('sub_plan_name').value = cfg.plan_name;
+            if (!_editingSubscriptionId) {
+                document.getElementById('sub_status').value = cfg.status;
+                if (cfg.default_scope) document.getElementById('sub_scope').value = cfg.default_scope;
+            }
+            document.getElementById('sub_billing_cycle').value = cfg.billing_cycle;
+            const durEl = document.getElementById('sub_duration_preset');
+            if (durEl && cfg.default_duration) {
+                durEl.value = cfg.default_duration;
+                if (cfg.default_duration !== 'CUSTOM') applyDurationPreset();
+            }
+        }
+
         function formatDisplayDateTimeInTz(isoStr, tzName) {
             if (!isoStr) return '—';
             const d = new Date(isoStr);
@@ -313,15 +430,16 @@
 
         function setDefaultSubscriptionDates() {
             const tz = getSelectedTimezone();
-            const now = new Date();
+            const refNow = _lastServerNowMs ? new Date(_lastServerNowMs) : new Date();
             const startEl = document.getElementById('sub_starts_at');
             const endEl = document.getElementById('sub_ends_at');
             if (startEl && !startEl.value) {
-                startEl.value = formatDateInputInTz(now, tz);
+                startEl.value = formatDateTimeLocalInputInTz(refNow, tz);
             }
             if (endEl && !endEl.value) {
-                const oneYearLater = new Date(now.getTime() + 364 * 86400 * 1000);
-                endEl.value = formatDateInputInTz(oneYearLater, tz);
+                const dur = (document.getElementById('sub_duration_preset') && document.getElementById('sub_duration_preset').value) || '1Y';
+                endEl.value = computeDurationEndInput(startEl ? startEl.value : '', dur === 'CUSTOM' ? '1Y' : dur)
+                    || formatDateTimeLocalInputInTz(new Date(refNow.getTime() + 365 * 86400 * 1000), tz);
             }
         }
 
@@ -335,7 +453,7 @@
             if (sub.effective_state) return sub.effective_state;
             const st = String(sub.status || '').toUpperCase();
             if (!['ACTIVE', 'TRIAL', 'GRACE'].includes(st)) return st || 'EXPIRED';
-            const nowMs = Date.now();
+            const nowMs = _lastServerNowMs || Date.now();
             const startMs = Date.parse(sub.starts_at);
             const endMs = Date.parse(sub.ends_at);
             const graceMs = sub.grace_ends_at ? Date.parse(sub.grace_ends_at) : null;
@@ -385,8 +503,15 @@
             document.getElementById('sub_auto_renew').value = sub.auto_renew ? 'true' : 'false';
             document.getElementById('sub_timezone').value = tz;
             onSubTimezoneChange();
-            document.getElementById('sub_starts_at').value = sub.starts_at_local_date || formatDateInputInTz(sub.starts_at_local || sub.starts_at, tz);
-            document.getElementById('sub_ends_at').value = sub.ends_at_local_date || formatDateInputInTz(sub.ends_at_local || sub.ends_at, tz);
+            const presetEl = document.getElementById('sub_plan_preset');
+            if (presetEl) {
+                const clsKey = String(sub.plan_classification || '').toUpperCase();
+                presetEl.value = PLAN_TIER_PRESETS[clsKey] ? clsKey : 'CUSTOM';
+            }
+            const durEl = document.getElementById('sub_duration_preset');
+            if (durEl) durEl.value = 'CUSTOM';
+            document.getElementById('sub_starts_at').value = formatDateTimeLocalInputInTz(sub.starts_at, tz);
+            document.getElementById('sub_ends_at').value = formatDateTimeLocalInputInTz(sub.ends_at, tz);
             document.getElementById('sub_grace_days').value = String(sub.grace_days ?? 7);
             document.getElementById('sub_notes').value = sub.notes || '';
             document.getElementById('sub-form-title').textContent = `Edit ${sub.subscription_scope} Subscription (${sub.plan_code})`;
@@ -408,17 +533,20 @@
             document.getElementById('sub_scope').value = sub.subscription_scope;
             document.getElementById('sub_status').value = 'ACTIVE';
             document.getElementById('sub_grace_policy').value = sub.grace_policy || 'READ_ONLY';
-            document.getElementById('sub_plan_code').value = sub.plan_code || 'ERP_PHASE1_STD';
-            document.getElementById('sub_plan_name').value = sub.plan_name || 'Phase 1 Standard';
+            document.getElementById('sub_plan_code').value = sub.plan_code || 'PLAN_PROFESSIONAL';
+            document.getElementById('sub_plan_name').value = sub.plan_name || 'Professional Plan';
             document.getElementById('sub_billing_cycle').value = sub.billing_cycle || 'YEARLY';
             document.getElementById('sub_amount').value = sub.amount || '0.00';
             document.getElementById('sub_grace_days').value = String(sub.grace_days ?? 7);
             document.getElementById('sub_auto_renew').value = sub.auto_renew ? 'true' : 'false';
             document.getElementById('sub_timezone').value = tz;
             onSubTimezoneChange();
-            const now = new Date();
-            document.getElementById('sub_starts_at').value = formatDateInputInTz(now, tz);
-            document.getElementById('sub_ends_at').value = formatDateInputInTz(new Date(now.getTime() + 364 * 86400 * 1000), tz);
+            const durEl = document.getElementById('sub_duration_preset');
+            if (durEl) durEl.value = '1Y';
+            const refNow = _lastServerNowMs ? new Date(_lastServerNowMs) : new Date();
+            const startVal = formatDateTimeLocalInputInTz(refNow, tz);
+            document.getElementById('sub_starts_at').value = startVal;
+            document.getElementById('sub_ends_at').value = computeDurationEndInput(startVal, '1Y') || formatDateTimeLocalInputInTz(new Date(refNow.getTime() + 365 * 86400 * 1000), tz);
             document.getElementById('sub-form-title').textContent = `Renew ${sub.subscription_scope} Subscription (Preserves History)`;
             document.getElementById('sub-manage-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             if (window.showToast) {
@@ -429,9 +557,11 @@
         function extendEndDateDays(days) {
             const endsEl = document.getElementById('sub_ends_at');
             if (!endsEl || !endsEl.value) return;
-            const [y, m, d] = endsEl.value.split('-').map(Number);
-            const dt = new Date(Date.UTC(y, m - 1, d + days));
-            endsEl.value = dt.toISOString().slice(0, 10);
+            const m = String(endsEl.value).match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+            if (!m) return;
+            const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days, Number(m[4] || '23'), Number(m[5] || '59')));
+            endsEl.value = dt.toISOString().slice(0, 16);
+            markCustomDuration();
         }
 
         function cancelEditSubscription() {
@@ -457,21 +587,118 @@
             setDefaultSubscriptionDates();
         }
 
+        async function runSubscriptionLifecycleAction(schoolId, subId, action, payload, confirmTitle, confirmMsg) {
+            if (_subRequestBusy) return;
+            if (confirmTitle) {
+                const ok = await window.showConfirmDialog({
+                    title: confirmTitle,
+                    message: confirmMsg || 'Proceed with this subscription update?',
+                    confirmText: 'Confirm',
+                    danger: action === 'suspend',
+                });
+                if (!ok) return;
+            }
+            _subRequestBusy = true;
+            try {
+                const res = await fetch(
+                    `/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/subscriptions/${encodeURIComponent(subId)}/${encodeURIComponent(action)}`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload || {}),
+                    }
+                );
+                const body = await res.json();
+                if (res.ok && body.success) {
+                    await loadSchoolGovernance();
+                    showPlatformBanner(`Subscription action '${action.toUpperCase()}' completed.`, 'success');
+                } else {
+                    showPlatformBanner((body.error && body.error.message) || `Subscription ${action} failed.`, 'error');
+                }
+            } catch (_err) {
+                showPlatformBanner(`Network error during subscription ${action}.`, 'error');
+            } finally {
+                _subRequestBusy = false;
+            }
+        }
+
+        function renderSubscriptionHistory(historyPayload) {
+            const el = document.getElementById('plat-sub-history');
+            if (!el) return;
+            const auditRows = (historyPayload && historyPayload.audit_logs) || [];
+            const subs = (historyPayload && historyPayload.subscriptions) || [];
+            if (!auditRows.length && !subs.length) {
+                el.innerHTML = '<div style="padding:0.85rem;color:#64748b;font-size:0.84rem;">No subscription history recorded yet for this school.</div>';
+                return;
+            }
+            if (!auditRows.length) {
+                el.innerHTML = subs.map(s => `
+                    <div style="padding:0.55rem 0.85rem;border-bottom:1px solid #e2e8f0;font-size:0.82rem;display:flex;justify-content:space-between;gap:0.5rem;">
+                        <span><strong>${escHtml(s.subscription_scope)}</strong> · ${escHtml(s.plan_name)} (${escHtml(s.status)}) · Ref ${escHtml(s.id)}</span>
+                        <span style="color:#64748b;">${escHtml(formatDisplayDateTimeInTz(s.updated_at || s.created_at, s.timezone || 'Asia/Kolkata'))}</span>
+                    </div>
+                `).join('');
+                return;
+            }
+            el.innerHTML = `
+                <table class="custom-table" style="width:100%;border-collapse:collapse;font-size:0.81rem;">
+                    <thead>
+                        <tr style="background:#f8fafc;text-align:left;">
+                            <th style="padding:0.5rem 0.65rem;border-bottom:1px solid #cbd5e1;">Time (IST)</th>
+                            <th style="padding:0.5rem 0.65rem;border-bottom:1px solid #cbd5e1;">Action</th>
+                            <th style="padding:0.5rem 0.65rem;border-bottom:1px solid #cbd5e1;">Actor</th>
+                            <th style="padding:0.5rem 0.65rem;border-bottom:1px solid #cbd5e1;">Details</th>
+                            <th style="padding:0.5rem 0.65rem;border-bottom:1px solid #cbd5e1;">Result</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${auditRows.map(r => {
+                            const det = r.details || {};
+                            const summary = det.plan_name
+                                ? `${det.subscription_scope || ''} · ${det.plan_name} (${det.status || ''})`
+                                : (det.reason || r.target_code || r.target_id || '—');
+                            return `
+                                <tr>
+                                    <td style="padding:0.45rem 0.65rem;border-bottom:1px solid #e2e8f0;">${escHtml(formatDisplayDateTimeInTz(r.created_at, 'Asia/Kolkata'))}</td>
+                                    <td style="padding:0.45rem 0.65rem;border-bottom:1px solid #e2e8f0;"><strong>${escHtml(r.action)}</strong></td>
+                                    <td style="padding:0.45rem 0.65rem;border-bottom:1px solid #e2e8f0;">${escHtml(r.actor_user_code || r.actor_role)}</td>
+                                    <td style="padding:0.45rem 0.65rem;border-bottom:1px solid #e2e8f0;">${escHtml(summary)}</td>
+                                    <td style="padding:0.45rem 0.65rem;border-bottom:1px solid #e2e8f0;">${escHtml(r.result)}</td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </tbody>
+                </table>
+            `;
+        }
+
         async function loadSchoolGovernance() {
             const schoolId = (document.getElementById('plat_school_id').value || '').trim();
             if (!schoolId) {
                 showPlatformBanner('Select or enter a School UUID first.', 'warning');
                 return;
             }
-            const [accRes, subRes] = await Promise.all([
+            const [accRes, subRes, histRes] = await Promise.all([
                 fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/effective-access`, { cache: 'no-store' }),
-                fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/subscriptions`, { cache: 'no-store' })
+                fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/subscriptions`, { cache: 'no-store' }),
+                fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/subscription-history`, { cache: 'no-store' }).catch(() => null),
             ]);
             const accBody = await accRes.json();
             const subBody = await subRes.json();
+            let histBody = null;
+            if (histRes && histRes.ok) {
+                try { histBody = await histRes.json(); } catch (_e) { histBody = null; }
+            }
             if (!accRes.ok || !accBody.success) {
                 showPlatformBanner((accBody.error && accBody.error.message) || 'Failed to load school entitlements.', 'error');
                 return;
+            }
+            const srvUtc = (subBody.data && subBody.data.server_time_utc) || (accBody.data && accBody.data.server_time_utc);
+            if (srvUtc) {
+                const parsedMs = Date.parse(srvUtc);
+                if (!Number.isNaN(parsedMs)) _lastServerNowMs = parsedMs;
+                const srvBadge = document.getElementById('sub-server-time-badge');
+                if (srvBadge) srvBadge.textContent = `Server Time (IST): ${formatDisplayDateTimeInTz(srvUtc, 'Asia/Kolkata')} · UTC ${srvUtc}`;
             }
             document.getElementById('school-governance-panel').style.display = 'block';
             setDefaultSubscriptionDates();
@@ -488,21 +715,27 @@
                     const startLocal = formatDisplayDateTimeInTz(s.starts_at, subTz);
                     const endLocal = formatDisplayDateTimeInTz(s.ends_at, subTz);
                     const futureWarn = (s.status === 'ACTIVE' || s.status === 'TRIAL') && effState === 'NOT YET STARTED'
-                        ? `<div style="margin-top:0.35rem;font-size:0.78rem;color:#9a3412;background:#fff7ed;padding:0.3rem 0.55rem;border-radius:4px;border:1px solid #fdba74;">Status is ${escHtml(s.status)}, but effective start date is in the future (${escHtml(startLocal)} ${escHtml(subTz)}). Edit Start Date to activate immediately.</div>`
+                        ? `<div style="margin-top:0.35rem;font-size:0.78rem;color:#9a3412;background:#fff7ed;padding:0.3rem 0.55rem;border-radius:4px;border:1px solid #fdba74;">Status is ${escHtml(s.status)}, but effective start time is in the future (${escHtml(startLocal)} ${escHtml(subTz)}). Edit Activation Date-Time to activate immediately.</div>`
                         : '';
+                    const refNow = _lastServerNowMs || Date.now();
                     const remText = effState === 'ACTIVE'
-                        ? `${s.remaining_days ?? Math.max(0, Math.ceil((Date.parse(s.ends_at) - Date.now()) / 86400000))}d left`
+                        ? `${s.remaining_days ?? Math.max(0, Math.ceil((Date.parse(s.ends_at) - refNow) / 86400000))}d left`
                         : (effState === 'GRACE PERIOD' ? `Grace ${s.grace_remaining_days ?? 0}d left` : (effState === 'NOT YET STARTED' ? 'Not active yet' : 'No remaining validity'));
-                    const canRenew = ['EXPIRED', 'CANCELLED'].includes(String(s.status || '').toUpperCase()) || effState === 'EXPIRED';
+                    const upperSt = String(s.status || '').toUpperCase();
+                    const canSuspend = ['ACTIVE', 'TRIAL', 'GRACE'].includes(upperSt);
+                    const canReactivate = upperSt === 'SUSPENDED';
+                    const canExtend = ['ACTIVE', 'TRIAL', 'GRACE'].includes(upperSt);
+                    const canRenew = ['EXPIRED', 'CANCELLED', 'SUSPENDED'].includes(upperSt) || effState === 'EXPIRED';
+                    const tierLabel = s.plan_classification ? ` · Tier: ${s.plan_classification}` : '';
                     return `
                         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;padding:0.65rem 0.85rem;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:0.5rem;background:#fff;">
                             <div style="flex:1;">
                                 <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
                                     <strong>${escHtml(s.subscription_scope)}</strong>
-                                    <span>· ${escHtml(s.plan_name)} (${escHtml(s.plan_code)})</span>
+                                    <span>· ${escHtml(s.plan_name)} (${escHtml(s.plan_code)}${escHtml(tierLabel)})</span>
                                     ${stateBadgeHtml(effState)}
                                     <span style="font-size:0.74rem;color:#475569;font-weight:600;">${escHtml(remText)}</span>
-                                    <span style="font-size:0.74rem;color:#64748b;">DB Status: ${escHtml(s.status)}</span>
+                                    <span style="font-size:0.72rem;color:#64748b;">Ref: ${escHtml(s.id)}</span>
                                 </div>
                                 <div style="font-size:0.8rem;color:#475569;margin-top:0.25rem;">
                                     Valid (${escHtml(subTz)}): <strong>${escHtml(startLocal)}</strong> &rarr; <strong>${escHtml(endLocal)}</strong>
@@ -511,13 +744,19 @@
                                 </div>
                                 ${futureWarn}
                             </div>
-                            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+                            <div style="display:flex;gap:0.35rem;flex-wrap:wrap;justify-content:flex-end;">
+                                ${canExtend ? `<button type="button" class="btn btn-secondary" style="padding:0.3rem 0.6rem;font-size:0.76rem;white-space:nowrap;" onclick="runSubscriptionLifecycleAction('${escHtml(schoolId)}', '${escHtml(s.id)}', 'extend', {days:30})">+30d</button>` : ''}
+                                ${canExtend ? `<button type="button" class="btn btn-secondary" style="padding:0.3rem 0.6rem;font-size:0.76rem;white-space:nowrap;" onclick="runSubscriptionLifecycleAction('${escHtml(schoolId)}', '${escHtml(s.id)}', 'extend', {days:365})">+1y</button>` : ''}
+                                ${canSuspend ? `<button type="button" class="btn btn-secondary" style="padding:0.3rem 0.6rem;font-size:0.76rem;color:#991b1b;border-color:#fca5a5;white-space:nowrap;" onclick="runSubscriptionLifecycleAction('${escHtml(schoolId)}', '${escHtml(s.id)}', 'suspend', {reason:'Suspended by Platform Admin'}, 'Suspend ${escHtml(s.subscription_scope)} Subscription?', 'This will pause ${escHtml(s.subscription_scope)} access for the school until reactivated.')">Suspend</button>` : ''}
+                                ${canReactivate ? `<button type="button" class="btn btn-primary" style="padding:0.3rem 0.65rem;font-size:0.76rem;white-space:nowrap;" onclick="runSubscriptionLifecycleAction('${escHtml(schoolId)}', '${escHtml(s.id)}', 'reactivate', {reason:'Reactivated by Platform Admin'})">Reactivate</button>` : ''}
                                 ${canRenew ? `<button type="button" class="btn btn-primary" style="padding:0.3rem 0.7rem;font-size:0.78rem;white-space:nowrap;" onclick="startRenewSubscription('${escHtml(s.id)}')">Renew</button>` : ''}
                                 <button type="button" class="btn btn-secondary" style="padding:0.3rem 0.7rem;font-size:0.78rem;white-space:nowrap;" onclick="startEditSubscription('${escHtml(s.id)}')">Edit / Manage</button>
                             </div>
                         </div>
                     `;
                 }).join('');
+
+            renderSubscriptionHistory(histBody && histBody.success ? histBody.data : { subscriptions: subs, audit_logs: [] });
 
             const mods = Object.values((accBody.data && accBody.data.modules) || {});
             document.getElementById('plat-modules-grid').innerHTML = mods.map(m => `

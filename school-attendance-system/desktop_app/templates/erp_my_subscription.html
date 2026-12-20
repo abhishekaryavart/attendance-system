@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Subscription — IndicPro School ERP</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.umd.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/jspdf.plugin.autotable.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/erp_documents.js') }}"></script>
+    <style>
+        .sub-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+            gap: 1.15rem;
+            margin-bottom: 1.25rem;
+        }
+        .sub-card {
+            background: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-radius: 10px;
+            padding: 1.15rem 1.25rem;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+        }
+        .sub-meta-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.7rem;
+            margin: 0.85rem 0;
+        }
+        .sub-meta-box {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            padding: 0.55rem 0.7rem;
+        }
+        .sub-meta-label {
+            font-size: 0.72rem;
+            font-weight: 700;
+            color: #64748b;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+        .sub-meta-value {
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: #0f172a;
+            margin-top: 0.15rem;
+            word-break: break-word;
+        }
+        .sub-progress-track {
+            width: 100%;
+            height: 9px;
+            background: #e2e8f0;
+            border-radius: 999px;
+            overflow: hidden;
+            margin: 0.4rem 0 0.75rem;
+        }
+        .sub-progress-fill {
+            height: 100%;
+            border-radius: 999px;
+            transition: width 0.3s ease;
+        }
+        .pill-chip {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 0.74rem;
+            font-weight: 600;
+            border: 1px solid #cbd5e1;
+            background: #f8fafc;
+            color: #334155;
+            margin: 0.15rem 0.25rem 0.15rem 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        {% include '_sidebar.html' %}
+
+        <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">
+            <div class="header-bar">
+                <div>
+                    <h1 class="page-title" style="color: #1e3a8a;">My Subscription</h1>
+                    <p class="page-subtitle" style="color: #64748b;">Read-only view of school plan entitlements, server-verified validity, and Activation Certificate</p>
+                </div>
+                <div style="display: flex; gap: 0.5rem; align-items: center;">
+                    <button type="button" class="btn btn-secondary" onclick="refreshMySubscription()" style="font-size: 0.85rem;">Refresh Status</button>
+                </div>
+            </div>
+
+            <div id="my-sub-offline-banner" style="display: none; background: #fff7ed; border: 1px solid #f97316; color: #9a3412; padding: 0.85rem 1rem; border-radius: 8px; margin-bottom: 1rem; font-weight: 600; font-size: 0.88rem;"></div>
+            <div id="my-sub-reminder-banner" style="display: none; background: #fffbeb; border: 1px solid #f59e0b; color: #92400e; padding: 0.85rem 1rem; border-radius: 8px; margin-bottom: 1rem; font-weight: 600; font-size: 0.88rem;"></div>
+
+            <!-- School Identity & Server Time Bar -->
+            <div class="stat-card" style="background: #ffffff; margin-bottom: 1.15rem; padding: 0.95rem 1.2rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.85rem;">
+                    <div>
+                        <div style="font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Registered School</div>
+                        <div id="my-sub-school-name" style="font-size: 1.12rem; font-weight: 800; color: #0f172a;">—</div>
+                        <div id="my-sub-school-id" style="font-size: 0.82rem; color: #475569;">School ID: —</div>
+                    </div>
+                    <div style="text-align: right;">
+                        <div style="font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Authoritative Server Time</div>
+                        <div id="my-sub-server-time" style="font-size: 0.9rem; font-weight: 700; color: #0f766e;">—</div>
+                        <div id="my-sub-last-sync" style="font-size: 0.76rem; color: #64748b;">Last Synchronized: —</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Scope Cards: ERP and ATTENDANCE -->
+            <div id="my-sub-cards" class="sub-grid"></div>
+
+            <!-- Enabled Modules & Features (Read-Only) -->
+            <div class="stat-card" style="background: #ffffff; padding: 1.1rem 1.2rem;">
+                <h2 style="font-size: 1rem; font-weight: 700; color: #0f172a; margin-bottom: 0.55rem;">Enabled Modules &amp; Features (Managed by IndicPro Platform Admin)</h2>
+                <div id="my-sub-modules-list" style="margin-bottom: 0.75rem;"></div>
+                <div id="my-sub-features-list"></div>
+                <p style="font-size: 0.76rem; color: #64748b; margin-top: 0.75rem; margin-bottom: 0;">
+                    This screen is read-only. Subscription duration, plan upgrades, suspensions, and module changes can only be performed by an authorized IndicPro Platform Super Admin.
+                </p>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        let _mySubPayload = {{ subscription_data | tojson }};
+        const _initialVerification = {{ verification_status | tojson }};
+        const _initialError = {{ page_error | tojson }};
+        let _syncedServerMs = null;
+        let _syncedMonotonicMs = performance.now();
+
+        function esc(v) {
+            if (window.ErpDocs && window.ErpDocs.escHtml) return window.ErpDocs.escHtml(v);
+            return String(v == null ? '' : v)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        function fmtLocal(iso, tz) {
+            if (!iso) return '—';
+            if (window.ErpDocs && window.ErpDocs.formatSchoolDateTime) {
+                return window.ErpDocs.formatSchoolDateTime(iso, tz || 'Asia/Kolkata');
+            }
+            return String(iso);
+        }
+
+        function formatRemainingHuman(seconds) {
+            const s = Math.max(0, Math.floor(Number(seconds || 0)));
+            if (s <= 0) return 'Expired (0 remaining)';
+            const days = Math.floor(s / 86400);
+            const hrs = Math.floor((s % 86400) / 3600);
+            const mins = Math.floor((s % 3600) / 60);
+            if (days >= 1) return `${days} Day${days === 1 ? '' : 's'}, ${hrs} Hr${hrs === 1 ? '' : 's'}`;
+            if (hrs >= 1) return `${hrs} Hr${hrs === 1 ? '' : 's'}, ${mins} Min${mins === 1 ? '' : 's'}`;
+            return `${Math.max(1, mins)} Minute${mins === 1 ? '' : 's'}`;
+        }
+
+        function getMonotonicServerNowMs() {
+            if (!_syncedServerMs) return null;
+            return _syncedServerMs + Math.max(0, performance.now() - _syncedMonotonicMs);
+        }
+
+        function hasAuthoritativeTiming(sub, payload, isVerified) {
+            if (!isVerified || !payload || !payload.server_time_utc) return false;
+            const hasStart = Boolean(sub.activation_at || sub.starts_at);
+            const hasEnd = Boolean(sub.expires_at || sub.ends_at);
+            const hasDur = sub.total_duration_seconds != null || sub.total_duration_days != null;
+            return hasStart && hasEnd && hasDur;
+        }
+
+        function isMissingSubscription(sub) {
+            const eff = String(sub.effective_status || sub.effective_state || sub.status || '').toUpperCase();
+            if (eff === 'MISSING' || eff === 'NONE') return true;
+            const hasExplicitNegative = ['EXPIRED', 'SUSPENDED', 'CANCELLED'].includes(eff);
+            const hasIdOrPlan = Boolean(sub.subscription_id || sub.id || sub.plan_code || sub.plan_name);
+            return !hasIdOrPlan && !sub.is_valid && !hasExplicitNegative;
+        }
+
+        function statusVisuals(sub, isVerified) {
+            const eff = String(sub.effective_status || sub.effective_state || sub.status || '').toUpperCase();
+            const cls = String(sub.plan_classification || '').toUpperCase();
+            const remDays = Number(sub.remaining_days || 0);
+            const missing = isMissingSubscription(sub);
+
+            if (missing) {
+                return { bg: '#f1f5f9', fg: '#475569', bd: '#cbd5e1', bar: '#94a3b8', label: 'NOT CONFIGURED', stateKind: 'MISSING' };
+            }
+            if (['EXPIRED', 'SUSPENDED', 'CANCELLED'].includes(eff)) {
+                return { bg: '#fef2f2', fg: '#991b1b', bd: '#fca5a5', bar: '#dc2626', label: eff, stateKind: 'INACTIVE' };
+            }
+            if (!isVerified) {
+                if (sub.is_valid || sub.last_known_active || ['ACTIVE', 'TRIAL', 'GRACE'].includes(eff)) {
+                    return { bg: '#fffbeb', fg: '#92400e', bd: '#fcd34d', bar: '#d97706', label: 'LAST KNOWN ACTIVE', stateKind: 'UNVERIFIED_ACTIVE' };
+                }
+                return { bg: '#fff7ed', fg: '#9a3412', bd: '#fdba74', bar: '#ea580c', label: 'VALIDITY UNVERIFIED', stateKind: 'UNVERIFIED' };
+            }
+            if (!sub.is_valid) {
+                return { bg: '#fef2f2', fg: '#991b1b', bd: '#fca5a5', bar: '#dc2626', label: eff || 'EXPIRED', stateKind: 'INACTIVE' };
+            }
+            if (eff === 'GRACE' || eff === 'GRACE PERIOD' || (sub.expiry_reminder_days != null && remDays <= 7)) {
+                return { bg: '#fffbeb', fg: '#92400e', bd: '#fcd34d', bar: '#d97706', label: eff === 'GRACE' ? 'GRACE PERIOD' : 'EXPIRING SOON', stateKind: 'ACTIVE' };
+            }
+            if (cls === 'TESTING' || eff === 'TRIAL') {
+                return { bg: '#eff6ff', fg: '#1e40af', bd: '#93c5fd', bar: '#2563eb', label: 'TESTING / TRIAL', stateKind: 'ACTIVE' };
+            }
+            return { bg: '#dcfce7', fg: '#166534', bd: '#86efac', bar: '#16a34a', label: 'ACTIVE', stateKind: 'ACTIVE' };
+        }
+
+        function renderMySubscription(data) {
+            _mySubPayload = data || {};
+            const tz = _mySubPayload.school_timezone || 'Asia/Kolkata';
+            const school = _mySubPayload.school || {};
+            const verStatus = String(_mySubPayload.verification_status || _initialVerification || '').toUpperCase();
+            const isVerified = verStatus === 'VERIFIED' || (verStatus === '' && Boolean(_mySubPayload.server_time_utc));
+
+            if (isVerified && _mySubPayload.server_time_utc) {
+                const ms = Date.parse(_mySubPayload.server_time_utc);
+                if (!Number.isNaN(ms)) {
+                    _syncedServerMs = ms;
+                    _syncedMonotonicMs = performance.now();
+                }
+            } else {
+                _syncedServerMs = null;
+            }
+
+            const displayName = String(school.name || school.school_name || '').trim();
+            const displayCode = String(school.code || school.school_code || '').trim();
+            document.getElementById('my-sub-school-name').textContent = displayName || 'School Name Unavailable';
+            document.getElementById('my-sub-school-id').textContent = displayCode
+                ? `School Code: ${displayCode}`
+                : 'School Code: Unavailable';
+
+            const srvText = isVerified && _mySubPayload.server_time_utc
+                ? `${fmtLocal(_mySubPayload.server_time_utc, tz)} (${tz}) · UTC ${_mySubPayload.server_time_utc}`
+                : 'Validity Unverified (Server time unavailable)';
+            document.getElementById('my-sub-server-time').textContent = srvText;
+            const syncSource = _mySubPayload.last_verified_server_utc || (_mySubPayload.server_time_utc || null);
+            document.getElementById('my-sub-last-sync').textContent = syncSource
+                ? `Last Verified Server Sync: ${fmtLocal(syncSource, tz)}`
+                : 'Awaiting live server verification';
+
+            const offEl = document.getElementById('my-sub-offline-banner');
+            if (!isVerified) {
+                const friendlyMsg = _mySubPayload.verification_message || _initialError || 'Subscription verification is temporarily unavailable.';
+                offEl.style.display = 'block';
+                offEl.textContent = verStatus === 'ENDPOINT_UNAVAILABLE'
+                    ? `${friendlyMsg} Showing last authorized summary where available. Activation certificates are disabled until verified.`
+                    : `${friendlyMsg} Entitlements are shown as Validity Unverified; activation certificates are disabled until online verification succeeds.`;
+            } else {
+                offEl.style.display = 'none';
+            }
+
+            const subsMap = _mySubPayload.subscriptions || {};
+            const reminderHits = [];
+            if (isVerified) {
+                ['ERP', 'ATTENDANCE'].forEach((sc) => {
+                    const s = subsMap[sc];
+                    if (s && s.expiry_reminder_days && s.is_valid) {
+                        reminderHits.push(`${sc} expires within ${s.expiry_reminder_days} day(s)`);
+                    }
+                });
+            }
+            const remEl = document.getElementById('my-sub-reminder-banner');
+            if (reminderHits.length) {
+                remEl.style.display = 'block';
+                remEl.textContent = `Renewal Reminder: ${reminderHits.join(' · ')}. Contact IndicPro Administration to renew ahead of expiry.`;
+            } else {
+                remEl.style.display = 'none';
+            }
+
+            const modsObj = _mySubPayload.modules || {};
+            const allMods = Object.values(modsObj);
+
+            const cardsHtml = ['ERP', 'ATTENDANCE'].map((scopeKey) => {
+                const rawSub = subsMap[scopeKey];
+                const sub = rawSub ? Object.assign({}, rawSub) : {
+                    subscription_scope: scopeKey,
+                    status: 'MISSING',
+                    effective_status: 'MISSING',
+                    is_valid: false,
+                    plan_name: null,
+                };
+                const vis = statusVisuals(sub, isVerified);
+                const missing = vis.stateKind === 'MISSING';
+                const authTiming = hasAuthoritativeTiming(sub, _mySubPayload, isVerified);
+                const hasSubId = Boolean(sub.subscription_id || sub.id);
+                const canIssueCert = Boolean(isVerified && authTiming && hasSubId);
+                const scopeTitle = scopeKey === 'ERP' ? 'School ERP Subscription' : 'Attendance Platform Subscription';
+
+                let planTitle = sub.plan_name || (missing ? 'Not Configured' : (vis.stateKind === 'UNVERIFIED_ACTIVE' ? 'Plan Active (Details Pending)' : 'Plan Unavailable'));
+                let planClsText = sub.plan_classification ? String(sub.plan_classification) : (missing ? '—' : 'Not Provided');
+                let refText = (sub.subscription_id || sub.id) ? String(sub.subscription_id || sub.id) : (missing ? '—' : 'Unavailable');
+                let actText = (sub.activation_at || sub.starts_at) ? fmtLocal(sub.activation_at || sub.starts_at, sub.timezone || tz) : 'Unavailable';
+                let expText = (sub.expires_at || sub.ends_at) ? fmtLocal(sub.expires_at || sub.ends_at, sub.timezone || tz) : 'Unavailable';
+
+                let durDisplay = 'Unavailable';
+                if (missing) {
+                    actText = '—';
+                    expText = '—';
+                    durDisplay = '—';
+                } else if (sub.total_duration_days != null && Number(sub.total_duration_days) >= 1) {
+                    const dNum = Number(sub.total_duration_days);
+                    durDisplay = dNum === 1 ? '1 Day' : `${dNum} Days`;
+                } else if (sub.total_duration_seconds != null && Number(sub.total_duration_seconds) > 0) {
+                    durDisplay = `${Math.max(1, Math.round(Number(sub.total_duration_seconds) / 3600))} Hours`;
+                }
+
+                let remDisplay = 'Validity Unverified';
+                let pctDisplay = null;
+                if (missing) {
+                    remDisplay = 'No Subscription Configured';
+                } else if (vis.stateKind === 'INACTIVE') {
+                    remDisplay = 'Expired (0 remaining)';
+                    pctDisplay = 100;
+                } else if (authTiming && sub.is_valid) {
+                    const serverNow = getMonotonicServerNowMs();
+                    let remSec = sub.remaining_seconds != null ? Number(sub.remaining_seconds) : null;
+                    if (serverNow && (sub.expires_at || sub.ends_at)) {
+                        const expMs = Date.parse(sub.expires_at || sub.ends_at);
+                        if (!Number.isNaN(expMs)) remSec = Math.max(0, Math.floor((expMs - serverNow) / 1000));
+                    }
+                    remDisplay = remSec != null ? formatRemainingHuman(remSec) : 'Validity Unverified';
+                    if (sub.validity_progress_percent != null) {
+                        pctDisplay = Math.max(0, Math.min(100, Number(sub.validity_progress_percent)));
+                    }
+                } else if (vis.stateKind === 'UNVERIFIED_ACTIVE') {
+                    remDisplay = 'Validity Unverified';
+                }
+
+                const statusSubNote = missing
+                    ? `<div style="font-size:0.78rem;color:#64748b;margin-top:0.35rem;">No ${esc(scopeKey)} subscription record is configured for this school.</div>`
+                    : (!canIssueCert
+                        ? `<div style="font-size:0.76rem;color:#92400e;margin-top:0.35rem;">Live server verification is required to view full timing details and issue certificates.</div>`
+                        : '');
+
+                return `
+                    <div class="sub-card">
+                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;">
+                            <div>
+                                <div style="font-size:0.74rem;font-weight:700;color:#64748b;text-transform:uppercase;">${esc(scopeTitle)}</div>
+                                <h3 style="font-size:1.12rem;font-weight:800;color:#0f172a;margin:0.15rem 0 0;">${esc(planTitle)}</h3>
+                            </div>
+                            <span style="padding:3px 10px;border-radius:999px;font-size:0.74rem;font-weight:700;background:${vis.bg};color:${vis.fg};border:1px solid ${vis.bd};">${esc(vis.label)}</span>
+                        </div>
+
+                        ${statusSubNote}
+
+                        <div class="sub-meta-grid">
+                            <div class="sub-meta-box">
+                                <div class="sub-meta-label">Plan Classification</div>
+                                <div class="sub-meta-value">${esc(planClsText)}</div>
+                            </div>
+                            <div class="sub-meta-box">
+                                <div class="sub-meta-label">Subscription Reference</div>
+                                <div class="sub-meta-value" style="font-size:0.78rem;font-family:monospace;">${esc(refText)}</div>
+                            </div>
+                            <div class="sub-meta-box">
+                                <div class="sub-meta-label">Activation Date &amp; Time</div>
+                                <div class="sub-meta-value">${esc(actText)}</div>
+                            </div>
+                            <div class="sub-meta-box">
+                                <div class="sub-meta-label">Expiry Date &amp; Time</div>
+                                <div class="sub-meta-value">${esc(expText)}</div>
+                            </div>
+                            <div class="sub-meta-box">
+                                <div class="sub-meta-label">Total Duration</div>
+                                <div class="sub-meta-value">${esc(durDisplay)}</div>
+                            </div>
+                            <div class="sub-meta-box">
+                                <div class="sub-meta-label">Remaining Validity</div>
+                                <div class="sub-meta-value" id="rem-display-${esc(scopeKey)}">${esc(remDisplay)}</div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div style="display:flex;justify-content:space-between;font-size:0.75rem;color:#475569;font-weight:600;">
+                                <span>Validity Elapsed</span>
+                                <span>${pctDisplay != null ? pctDisplay.toFixed(1) + '% used' : 'Unverified'}</span>
+                            </div>
+                            <div class="sub-progress-track">
+                                <div class="sub-progress-fill" style="width:${pctDisplay != null ? pctDisplay : 0}%;background:${vis.bar};"></div>
+                            </div>
+                        </div>
+
+                        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem;">
+                            <button type="button" class="btn btn-primary" ${canIssueCert ? '' : 'disabled'} onclick="downloadCertificate('${esc(scopeKey)}', false)" style="font-size:0.82rem;padding:0.45rem 0.85rem;">Download Activation Certificate</button>
+                            <button type="button" class="btn btn-secondary" ${canIssueCert ? '' : 'disabled'} onclick="downloadCertificate('${esc(scopeKey)}', true)" style="font-size:0.82rem;padding:0.45rem 0.85rem;">Print Certificate</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            document.getElementById('my-sub-cards').innerHTML = cardsHtml;
+
+            const enabledMods = allMods.filter(m => m && m.effective_enabled);
+            document.getElementById('my-sub-modules-list').innerHTML = `
+                <div style="font-size:0.8rem;font-weight:700;color:#475569;margin-bottom:0.35rem;">Modules (${enabledMods.length} / ${allMods.length} active)</div>
+                ${allMods.map(m => {
+                    const st = m.effective_enabled
+                        ? 'background:#dcfce7;color:#166534;border-color:#86efac;'
+                        : 'background:#f1f5f9;color:#64748b;border-color:#cbd5e1;';
+                    return `<span class="pill-chip" style="${st}">${esc(m.module_key)}: ${m.effective_enabled ? 'ON' : 'OFF'}</span>`;
+                }).join('') || '<span style="color:#64748b;font-size:0.84rem;">No module metadata returned.</span>'}
+            `;
+
+            const allFeats = Object.values(_mySubPayload.features || {});
+            const activeFeats = allFeats.filter(f => f && f.effective_enabled);
+            document.getElementById('my-sub-features-list').innerHTML = activeFeats.length
+                ? `<div style="font-size:0.8rem;font-weight:700;color:#475569;margin-bottom:0.35rem;">Active Features (${activeFeats.length})</div>`
+                  + activeFeats.map(f => `<span class="pill-chip">${esc(f.feature_key)}</span>`).join('')
+                : '';
+        }
+
+        async function refreshMySubscription() {
+            try {
+                const res = await fetch('/api/desktop/erp/school/subscription', { cache: 'no-store' });
+                const body = await res.json();
+                if (res.ok && body.success && body.data) {
+                    renderMySubscription(body.data);
+                    const vStatus = String(body.data.verification_status || '').toUpperCase();
+                    if (window.showToast) {
+                        if (vStatus === 'VERIFIED') {
+                            window.showToast('Subscription status synchronized with server.', 'success');
+                        } else {
+                            window.showToast(body.data.verification_message || 'Subscription verification is temporarily unavailable.', 'warning');
+                        }
+                    }
+                } else {
+                    const errMsg = (body.error && body.error.message) || 'Subscription verification is temporarily unavailable.';
+                    renderMySubscription(Object.assign({}, _mySubPayload, { verification_status: 'UNVERIFIED_OFFLINE', verification_message: errMsg }));
+                    if (window.showToast) window.showToast(errMsg, 'warning');
+                }
+            } catch (_e) {
+                renderMySubscription(Object.assign({}, _mySubPayload, { verification_status: 'UNVERIFIED_OFFLINE', verification_message: 'Subscription verification is temporarily unavailable.' }));
+                if (window.showToast) window.showToast('Subscription verification is temporarily unavailable.', 'warning');
+            }
+        }
+
+        async function downloadCertificate(scopeKey, printMode) {
+            const verStatus = String(_mySubPayload.verification_status || _initialVerification || '').toUpperCase();
+            const isVerified = verStatus === 'VERIFIED' || (verStatus === '' && Boolean(_mySubPayload.server_time_utc));
+            const subs = _mySubPayload.subscriptions || {};
+            const sub = subs[scopeKey];
+            if (!sub || !hasAuthoritativeTiming(sub, _mySubPayload, isVerified) || !(sub.subscription_id || sub.id)) {
+                if (window.showToast) window.showToast('Activation certificate cannot be generated until live subscription verification is available.', 'warning');
+                return;
+            }
+            if (!window.ErpDocs || !window.ErpDocs.exportSubscriptionCertificatePDF) {
+                if (window.showToast) window.showToast('Certificate PDF generator is unavailable.', 'error');
+                return;
+            }
+            const mods = Object.values(_mySubPayload.modules || {})
+                .filter(m => m && m.effective_enabled && (m.subscription_scope === scopeKey || m.subscription_scope === 'SHARED'))
+                .map(m => m.module_key);
+            await window.ErpDocs.exportSubscriptionCertificatePDF(
+                {
+                    school: _mySubPayload.school || {},
+                    school_timezone: _mySubPayload.school_timezone || 'Asia/Kolkata',
+                    server_time_utc: _mySubPayload.server_time_utc,
+                    verification_status: 'VERIFIED',
+                    subscription: sub,
+                    enabled_modules: mods,
+                },
+                { printPreview: Boolean(printMode) }
+            );
+        }
+
+        // Single informational display tick once per 60s using server sync + monotonic performance.now()
+        setInterval(() => {
+            const serverNow = getMonotonicServerNowMs();
+            const verStatus = String(_mySubPayload.verification_status || _initialVerification || '').toUpperCase();
+            const isVerified = verStatus === 'VERIFIED' || (verStatus === '' && Boolean(_mySubPayload.server_time_utc));
+            if (!serverNow || !isVerified) return;
+            const subs = _mySubPayload.subscriptions || {};
+            ['ERP', 'ATTENDANCE'].forEach((sc) => {
+                const sub = subs[sc];
+                const el = document.getElementById(`rem-display-${sc}`);
+                if (!el || !sub || !sub.is_valid || !hasAuthoritativeTiming(sub, _mySubPayload, isVerified)) return;
+                const expMs = Date.parse(sub.expires_at || sub.ends_at);
+                if (!Number.isNaN(expMs)) {
+                    el.textContent = formatRemainingHuman(Math.max(0, Math.floor((expMs - serverNow) / 1000)));
+                }
+            });
+        }, 60000);
+
+        document.addEventListener('DOMContentLoaded', () => {
+            renderMySubscription(_mySubPayload);
+        });
+    </script>
+</body>
+</html>

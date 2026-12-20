@@ -30,6 +30,7 @@ from flask import (
 )
 
 from desktop_app.config import DesktopConfig
+from desktop_app.erp_cache import ERPCentralCache, MANUAL_PAYMENT_MODES
 from desktop_app.erp_client import (
     ACTIVE_ERP_WORKSPACES,
     PENDING_ERP_MODULES,
@@ -40,6 +41,11 @@ from desktop_app.erp_client import (
     scrub_sensitive_fields,
 )
 from desktop_app.image_utils import optimize_branding_image, optimize_student_photo
+from desktop_app.receipt_share_helper import (
+    detect_share_capabilities,
+    normalize_phone_number,
+    prepare_and_launch_share,
+)
 
 desktop_erp_bp = Blueprint("desktop_erp", __name__)
 
@@ -251,7 +257,7 @@ def erp_workspace():
     if guard is not None:
         return guard
 
-    erp_client.fetch_effective_access(force=True)
+    erp_client.fetch_effective_access()
     readiness = erp_client.fetch_readiness()
     identity = session.get("erp_identity") or session.get("admin_user") or {}
     return _no_store_html(
@@ -269,7 +275,13 @@ def refresh_desktop_effective_access():
     guard = _require_school_api_role(("TEACHER_ADMIN", "TEACHER", "CASHIER"))
     if guard is not None:
         return guard
+    csrf_err = _enforce_write_csrf()
+    if csrf_err is not None:
+        return csrf_err
+    erp_client.invalidate_access_cache()
     access = erp_client.fetch_effective_access(force=True)
+    if access:
+        erp_client.preload_central_cache(force=True, access=access)
     nav_ctx = build_erp_navigation_context()
     return _json_proxy_response(
         {
@@ -279,11 +291,129 @@ def refresh_desktop_effective_access():
                 "effective_access": access,
                 "erp_subscription_valid": nav_ctx["erp_subscription_valid"],
                 "active_module_count": len(nav_ctx["erp_active_nav_items"]),
+                "cache_status": ERPCentralCache.get_status(erp_client.get_cache_scope()),
             },
             "message": "ERP modules and permissions refreshed.",
             "error": None
             if access
             else {"code": "ERP_ACCESS_UNAVAILABLE", "message": "Unable to refresh ERP access rights right now."},
+        }
+    )
+
+
+@desktop_erp_bp.route("/api/desktop/erp/reconnect", methods=["POST"])
+def reconnect_desktop_erp():
+    guard = _require_school_api_role(("TEACHER_ADMIN", "TEACHER", "CASHIER"))
+    if guard is not None:
+        return guard
+    csrf_err = _enforce_write_csrf()
+    if csrf_err is not None:
+        return csrf_err
+    res = erp_client.reconnect_school_erp()
+    nav_ctx = build_erp_navigation_context()
+    data = dict(res.get("data") or {})
+    data["erp_state"] = nav_ctx["erp_state"]
+    data["erp_subscription_valid"] = nav_ctx["erp_subscription_valid"]
+    data["active_module_count"] = len(nav_ctx["erp_active_nav_items"])
+    data["cache_status"] = ERPCentralCache.get_status(erp_client.get_cache_scope())
+    return _json_proxy_response(
+        {
+            "ok": bool(res.get("ok")),
+            "status_code": int(res.get("status_code") or (200 if res.get("ok") else 503)),
+            "data": data,
+            "message": "ERP connection restored." if res.get("ok") else None,
+            "error": res.get("error"),
+        }
+    )
+
+
+@desktop_erp_bp.route("/api/desktop/erp/cache/status", methods=["GET"])
+def proxy_erp_cache_status():
+    guard = _require_school_api_role(("TEACHER_ADMIN", "TEACHER", "CASHIER"))
+    if guard is not None:
+        return guard
+    scope = erp_client.get_cache_scope()
+    return _json_proxy_response(
+        {
+            "ok": True,
+            "status_code": 200,
+            "data": {"cache_status": ERPCentralCache.get_status(scope)},
+            "error": None,
+        }
+    )
+
+
+@desktop_erp_bp.route("/api/desktop/erp/cache/master", methods=["GET"])
+def proxy_erp_cache_master():
+    guard = _require_school_api_role(("TEACHER_ADMIN", "TEACHER", "CASHIER"))
+    if guard is not None:
+        return guard
+    scope = erp_client.get_cache_scope()
+    if not ERPCentralCache.is_stage1_fresh(scope):
+        erp_client.preload_central_cache(force=False, async_stage1=False)
+    return _json_proxy_response(
+        {
+            "ok": True,
+            "status_code": 200,
+            "data": ERPCentralCache.get_master_bundle(scope),
+            "error": None,
+        }
+    )
+
+
+@desktop_erp_bp.route("/api/desktop/erp/cache/refresh", methods=["POST"])
+def proxy_erp_cache_refresh():
+    guard = _require_school_api_role(("TEACHER_ADMIN", "TEACHER", "CASHIER"))
+    if guard is not None:
+        return guard
+    csrf_err = _enforce_write_csrf()
+    if csrf_err is not None:
+        return csrf_err
+    scope = erp_client.get_cache_scope()
+    if scope is not None:
+        ERPCentralCache.invalidate(scope, categories=("all",))
+    status = erp_client.preload_central_cache(force=True)
+    return _json_proxy_response(
+        {
+            "ok": True,
+            "status_code": 200,
+            "data": {
+                "cache_status": status,
+                "master": ERPCentralCache.get_master_bundle(scope),
+            },
+            "message": "Central ERP desktop cache refreshed.",
+            "error": None,
+        }
+    )
+
+
+@desktop_erp_bp.route("/api/desktop/erp/cache/search", methods=["GET"])
+def proxy_erp_cache_search():
+    guard = _require_school_api_role(("TEACHER_ADMIN", "TEACHER", "CASHIER"))
+    if guard is not None:
+        return guard
+    scope = erp_client.get_cache_scope()
+    use_api_only = (request.args.get("source") or "").strip().lower() == "api"
+    if not use_api_only and not ERPCentralCache.is_stage2_fresh(scope):
+        erp_client.preload_central_cache(force=False)
+    result = ERPCentralCache.search_students_and_guardians(
+        None if use_api_only else scope,
+        query=request.args.get("q") or request.args.get("search") or "",
+        academic_year_id=request.args.get("academic_year_id") or "",
+        class_id=request.args.get("class_id") or "",
+        section_id=request.args.get("section_id") or "",
+        roll_no=request.args.get("roll_no") or "",
+        status=request.args.get("status") or "",
+        limit=int(request.args.get("limit") or 40) if str(request.args.get("limit") or "").isdigit() else 40,
+        erp_client=erp_client,
+        allow_api_fallback=True,
+    )
+    return _json_proxy_response(
+        {
+            "ok": True,
+            "status_code": 200,
+            "data": result,
+            "error": None,
         }
     )
 
@@ -411,6 +541,196 @@ def proxy_erp_school_settings():
     return _json_proxy_response(
         erp_client.request("PATCH", "/api/erp/school/settings", scope="school", json_body=payload)
     )
+
+
+def _build_subscription_fallback_payload(
+    *,
+    cached_access: dict[str, Any] | None,
+    verification_status: str,
+    verification_message: str,
+) -> dict[str, Any]:
+    """Assemble sanitized fallback snapshot without fabricating timing or plan fields."""
+    access = cached_access if isinstance(cached_access, dict) else {}
+    school_raw = access.get("school") if isinstance(access.get("school"), dict) else {}
+    admin_user = session.get("admin_user") if isinstance(session.get("admin_user"), dict) else {}
+    erp_ident = session.get("erp_identity") if isinstance(session.get("erp_identity"), dict) else {}
+
+    school_name = (
+        school_raw.get("school_name")
+        or school_raw.get("name")
+        or session.get("school_name")
+        or erp_ident.get("school_name")
+        or admin_user.get("school_name")
+        or ""
+    )
+    school_code = (
+        school_raw.get("school_code")
+        or school_raw.get("code")
+        or session.get("school_code")
+        or erp_ident.get("school_code")
+        or admin_user.get("school_code")
+        or ""
+    )
+
+    if not school_name or not school_code:
+        # Attempt read-only authorized school settings lookup when endpoint unavailable on older staging backend.
+        set_res = erp_client.request("GET", "/api/erp/school/settings", scope="school")
+        if set_res.get("ok") and isinstance(set_res.get("data"), dict):
+            settings_obj = set_res["data"].get("settings") if isinstance(set_res["data"].get("settings"), dict) else set_res["data"]
+            school_name = school_name or settings_obj.get("school_name") or settings_obj.get("name") or ""
+            school_code = school_code or settings_obj.get("school_code") or settings_obj.get("code") or ""
+
+    subs_in = access.get("subscriptions") if isinstance(access.get("subscriptions"), dict) else {}
+    subs_out: dict[str, Any] = {}
+    for scope_key in ("ERP", "ATTENDANCE"):
+        raw_sub = subs_in.get(scope_key)
+        if not isinstance(raw_sub, dict):
+            continue
+        sub_copy = dict(raw_sub)
+        eff_st = str(sub_copy.get("effective_status") or sub_copy.get("status") or "").upper()
+        has_sub_record = bool(
+            sub_copy.get("subscription_id")
+            or sub_copy.get("id")
+            or sub_copy.get("plan_code")
+            or sub_copy.get("plan_name")
+            or sub_copy.get("is_valid")
+        )
+        sub_copy["has_record"] = has_sub_record
+        sub_copy["last_known_active"] = bool(sub_copy.get("is_valid")) or eff_st in ("ACTIVE", "TRIAL", "GRACE")
+        subs_out[scope_key] = sub_copy
+
+    return {
+        "read_only": True,
+        "verification_status": verification_status,
+        "verification_message": verification_message,
+        "last_verified_server_utc": session.get("erp_access_last_verified_server_utc")
+        or access.get("server_time_utc"),
+        "server_time_utc": access.get("server_time_utc"),
+        "server_time_local": access.get("server_time_local"),
+        "school_timezone": access.get("school_timezone") or "Asia/Kolkata",
+        "school": {
+            "name": str(school_name or "").strip(),
+            "code": str(school_code or "").strip(),
+        },
+        "subscriptions": subs_out,
+        "modules": access.get("modules") or {},
+        "features": access.get("features") or {},
+    }
+
+
+def _sanitize_live_subscription_payload(raw_data: dict[str, Any]) -> dict[str, Any]:
+    """Ensure verified subscription payload carries school name/code and hides internal UUID from UI."""
+    payload = dict(raw_data)
+    school_raw = payload.get("school") if isinstance(payload.get("school"), dict) else {}
+    admin_user = session.get("admin_user") if isinstance(session.get("admin_user"), dict) else {}
+    payload["school"] = {
+        "name": str(
+            school_raw.get("school_name")
+            or school_raw.get("name")
+            or admin_user.get("school_name")
+            or ""
+        ).strip(),
+        "code": str(
+            school_raw.get("school_code")
+            or school_raw.get("code")
+            or admin_user.get("school_code")
+            or ""
+        ).strip(),
+    }
+    payload.setdefault("verification_status", "VERIFIED")
+    return payload
+
+
+@desktop_erp_bp.route("/erp/my-subscription", methods=["GET"])
+def my_subscription_page():
+    """Teacher Admin read-only My Subscription page and Activation Certificate view."""
+    guard = _require_school_role(("TEACHER_ADMIN",))
+    if guard is not None:
+        return guard
+
+    res = erp_client.request("GET", "/api/erp/school/subscription", scope="school")
+    readiness = erp_client.fetch_readiness()
+    sub_payload: dict[str, Any] = {}
+    verification_status = "VERIFIED"
+    page_error: str | None = None
+
+    if res["ok"] and isinstance(res.get("data"), dict):
+        sub_payload = _sanitize_live_subscription_payload(res["data"])
+        verification_status = str(sub_payload.get("verification_status") or "VERIFIED")
+        session["erp_access_verified"] = True
+        if sub_payload.get("server_time_utc"):
+            session["erp_access_last_verified_server_utc"] = sub_payload.get("server_time_utc")
+    else:
+        status_code = int(res.get("status_code") or 0)
+        page_error = "Subscription verification is temporarily unavailable."
+        if status_code == 404:
+            verification_status = "ENDPOINT_UNAVAILABLE"
+            cached_access = erp_client.fetch_effective_access() or session.get("erp_access")
+        else:
+            verification_status = "UNVERIFIED_OFFLINE"
+            session["erp_access_verified"] = False
+            cached_access = session.get("erp_access")
+
+        sub_payload = _build_subscription_fallback_payload(
+            cached_access=cached_access if isinstance(cached_access, dict) else None,
+            verification_status=verification_status,
+            verification_message=page_error,
+        )
+
+    return _no_store_html(
+        render_template(
+            "erp_my_subscription.html",
+            user=session.get("admin_user"),
+            subscription_data=sub_payload,
+            verification_status=verification_status,
+            readiness=readiness,
+            page_error=page_error,
+        )
+    )
+
+
+@desktop_erp_bp.route("/api/desktop/erp/school/subscription", methods=["GET"])
+def proxy_erp_school_subscription():
+    guard = _require_school_api_role(("TEACHER_ADMIN",))
+    if guard is not None:
+        return guard
+    res = erp_client.request("GET", "/api/erp/school/subscription", scope="school")
+    if res["ok"] and isinstance(res.get("data"), dict):
+        sanitized = _sanitize_live_subscription_payload(res["data"])
+        session["erp_access_verified"] = True
+        if sanitized.get("server_time_utc"):
+            session["erp_access_last_verified_server_utc"] = sanitized.get("server_time_utc")
+        return _json_proxy_response({"ok": True, "status_code": 200, "data": sanitized, "message": res.get("message")})
+
+    if int(res.get("status_code") or 0) == 404:
+        cached_access = erp_client.fetch_effective_access() or session.get("erp_access")
+        fallback = _build_subscription_fallback_payload(
+            cached_access=cached_access if isinstance(cached_access, dict) else None,
+            verification_status="ENDPOINT_UNAVAILABLE",
+            verification_message="Subscription verification is temporarily unavailable.",
+        )
+        return _json_proxy_response(
+            {
+                "ok": True,
+                "status_code": 200,
+                "data": fallback,
+                "message": "Subscription verification is temporarily unavailable.",
+            }
+        )
+
+    if res.get("status_code") not in (401, 403):
+        session["erp_access_verified"] = False
+        return _json_proxy_response(
+            {
+                "ok": False,
+                "status_code": res.get("status_code") or 503,
+                "error": {
+                    "code": (res.get("error") or {}).get("code") or "VERIFICATION_UNAVAILABLE",
+                    "message": "Subscription verification is temporarily unavailable.",
+                },
+            }
+        )
+    return _json_proxy_response(res)
 
 
 @desktop_erp_bp.route("/api/desktop/erp/school/settings/reset-legacy", methods=["POST"])
@@ -688,6 +1008,7 @@ def proxy_erp_logout_all():
     auth_source = session.get("auth_source")
     if auth_source == "ERP_CASHIER" and session.get("erp_jwt"):
         res = erp_client.request("POST", "/api/erp/auth/logout-all", scope="school")
+        erp_client.clear_school_erp_session()
         session.clear()
         return _json_proxy_response(res)
     if str(session.get("role", "")).upper() == "SUPER_ADMIN" and session.get("erp_platform_jwt"):
@@ -1008,6 +1329,7 @@ def proxy_platform_school_subscriptions(school_id: str):
     )
     if res["ok"]:
         erp_client.invalidate_access_cache()
+        ERPCentralCache.clear_school_or_user(school_id=uid)
     return _json_proxy_response(res)
 
 
@@ -1034,7 +1356,62 @@ def proxy_platform_update_subscription(school_id: str, subscription_id: str):
     )
     if res["ok"]:
         erp_client.invalidate_access_cache()
+        ERPCentralCache.clear_school_or_user(school_id=uid)
     return _json_proxy_response(res)
+
+
+@desktop_erp_bp.route(
+    "/api/desktop/erp/platform/schools/<school_id>/subscriptions/<subscription_id>/<action>",
+    methods=["POST"],
+)
+def proxy_platform_subscription_action(school_id: str, subscription_id: str, action: str):
+    guard = _require_platform_api()
+    if guard is not None:
+        return guard
+    uid = _valid_uuid(school_id)
+    if not uid:
+        return _bad_id_response("school_id")
+    sub_uid = _valid_uuid(subscription_id)
+    if not sub_uid:
+        return _bad_id_response("subscription_id")
+    clean_action = str(action or "").strip().lower()
+    if clean_action not in ("suspend", "reactivate", "extend", "renew"):
+        return _json_proxy_response(
+            {
+                "ok": False,
+                "status_code": 400,
+                "error": {"code": "INVALID_SUBSCRIPTION_ACTION", "message": "Unsupported subscription lifecycle action."},
+            }
+        )
+    payload = request.get_json(silent=True) or {}
+    res = erp_client.request(
+        "POST",
+        f"/api/erp/platform/schools/{uid}/subscriptions/{sub_uid}/{clean_action}",
+        scope="platform",
+        json_body=payload,
+    )
+    if res["ok"]:
+        erp_client.invalidate_access_cache()
+        ERPCentralCache.clear_school_or_user(school_id=uid)
+    return _json_proxy_response(res)
+
+
+@desktop_erp_bp.route("/api/desktop/erp/platform/schools/<school_id>/subscription-history", methods=["GET"])
+def proxy_platform_school_subscription_history(school_id: str):
+    guard = _require_platform_api()
+    if guard is not None:
+        return guard
+    uid = _valid_uuid(school_id)
+    if not uid:
+        return _bad_id_response("school_id")
+    return _json_proxy_response(
+        erp_client.request(
+            "GET",
+            f"/api/erp/platform/schools/{uid}/subscription-history",
+            scope="platform",
+            params={"limit": request.args.get("limit", "100")},
+        )
+    )
 
 
 @desktop_erp_bp.route("/api/desktop/erp/platform/schools/<school_id>/modules", methods=["GET"])
@@ -1067,6 +1444,7 @@ def proxy_platform_set_module(school_id: str, module_key: str):
     )
     if res["ok"]:
         erp_client.invalidate_access_cache()
+        ERPCentralCache.clear_school_or_user(school_id=uid)
     return _json_proxy_response(res)
 
 
@@ -1087,6 +1465,7 @@ def proxy_platform_set_feature(school_id: str, feature_key: str):
     )
     if res["ok"]:
         erp_client.invalidate_access_cache()
+        ERPCentralCache.clear_school_or_user(school_id=uid)
     return _json_proxy_response(res)
 
 
@@ -1135,6 +1514,30 @@ def _bad_id_response(label: str = "id"):
     )
 
 
+def _invalidate_cache_for_mutation(erp_path: str, method: str) -> None:
+    if method.upper() not in ("POST", "PUT", "PATCH", "DELETE"):
+        return
+    scope = erp_client.get_cache_scope()
+    if scope is None:
+        return
+    p = (erp_path or "").lower()
+    cats: list[str] = []
+    if p.startswith("/api/erp/academics/"):
+        cats.append("academics")
+    if p.startswith("/api/erp/admissions/") or p.startswith("/api/erp/students/import"):
+        cats.extend(("students", "guardians"))
+    elif p.startswith("/api/erp/students") or p.startswith("/api/erp/enrollments"):
+        cats.append("students")
+    if p.startswith("/api/erp/guardians") or "/guardians" in p:
+        cats.extend(("guardians", "students"))
+    if p.startswith("/api/erp/billing/fee-heads") or p.startswith("/api/erp/billing/fee-structures") or p.startswith("/api/erp/billing/billing-periods"):
+        cats.append("fee_config")
+    if p.startswith("/api/erp/school/settings"):
+        cats.append("access")
+    if cats:
+        ERPCentralCache.invalidate(scope, categories=tuple(dict.fromkeys(cats)))
+
+
 def _forward_school_json(
     allowed_roles: tuple[str, ...],
     erp_path: str,
@@ -1147,9 +1550,15 @@ def _forward_school_json(
         return guard
 
     if request.method in ("GET", "DELETE"):
-        return _json_proxy_response(
-            erp_client.request("GET" if request.method == "GET" else "DELETE", erp_path, scope="school", params=request.args)
+        res = erp_client.request(
+            "GET" if request.method == "GET" else "DELETE",
+            erp_path,
+            scope="school",
+            params=request.args,
         )
+        if request.method == "DELETE" and res.get("ok"):
+            _invalidate_cache_for_mutation(erp_path, request.method)
+        return _json_proxy_response(res)
 
     payload = request.get_json(silent=True)
     if payload is None:
@@ -1169,17 +1578,18 @@ def _forward_school_json(
     if idem:
         extra_hdrs["Idempotency-Key"] = idem
 
-    return _json_proxy_response(
-        erp_client.request(
-            request.method,
-            erp_path,
-            scope="school",
-            params=request.args if request.args else None,
-            json_body=payload,
-            extra_headers=extra_hdrs or None,
-            bulk=bulk,
-        )
+    res = erp_client.request(
+        request.method,
+        erp_path,
+        scope="school",
+        params=request.args if request.args else None,
+        json_body=payload,
+        extra_headers=extra_hdrs or None,
+        bulk=bulk,
     )
+    if res.get("ok"):
+        _invalidate_cache_for_mutation(erp_path, request.method)
+    return _json_proxy_response(res)
 
 
 def _stream_school_binary(allowed_roles: tuple[str, ...], erp_path: str):
@@ -1257,7 +1667,19 @@ def erp_students_view():
                 "documents_manage": "students:documents:manage" in perms,
                 "import_execute": "students:import:execute" in perms,
                 "promotion_execute": "students:promotion:execute" in perms,
+                "classes_manage": "academics:classes:manage" in perms,
                 "lifecycle_manage": "students:lifecycle:manage" in perms,
+                "fee_structures_read": "fees:structures:read" in perms,
+                "fee_policies_read": "fees:policies:read" in perms,
+                "billing_periods_read": "billing:periods:read" in perms,
+                "fee_heads_read": "fees:heads:read" in perms,
+                "invoices_preview": "billing:invoices:preview" in perms,
+                "invoices_generate": "billing:invoices:generate" in perms,
+                "supplementary_charges": (
+                    "billing:supplementary_charges:preview" in perms
+                    and "billing:supplementary_charges:create" in perms
+                ),
+                "payments_collect": "payments:collect" in perms,
             },
         )
     )
@@ -1631,14 +2053,15 @@ def proxy_student_photo_upload(student_id: str):
         )
     except ValueError as exc:
         return _json_proxy_response({"ok": False, "status_code": 400, "error": {"code": "INVALID_IMAGE", "message": str(exc)}})
-    return _json_proxy_response(
-        erp_client.request(
-            "POST",
-            f"/api/erp/students/{uid}/photo",
-            scope="school",
-            files={"file": (opt_name, opt_bytes, opt_mime)},
-        )
+    res = erp_client.request(
+        "POST",
+        f"/api/erp/students/{uid}/photo",
+        scope="school",
+        files={"file": (opt_name, opt_bytes, opt_mime)},
     )
+    if res.get("ok"):
+        ERPCentralCache.invalidate(erp_client.get_cache_scope(), categories=("students",))
+    return _json_proxy_response(res)
 
 
 @desktop_erp_bp.route("/api/desktop/erp/students/<student_id>/documents", methods=["GET", "POST"])
@@ -1676,6 +2099,11 @@ def proxy_guardians():
     return _forward_school_json(roles, "/api/erp/guardians")
 
 
+@desktop_erp_bp.route("/api/desktop/erp/guardians/links", methods=["GET"])
+def proxy_guardian_links():
+    return _forward_school_json(("TEACHER_ADMIN", "CASHIER"), "/api/erp/guardians/links")
+
+
 @desktop_erp_bp.route("/api/desktop/erp/guardians/<guardian_id>", methods=["GET", "PATCH"])
 def proxy_guardian_detail(guardian_id: str):
     uid = _valid_uuid(guardian_id)
@@ -1690,7 +2118,7 @@ def proxy_private_file_download(file_id: str):
     uid = _valid_uuid(file_id)
     if not uid:
         return _bad_id_response("file_id")
-    return _stream_school_binary(("TEACHER_ADMIN", "TEACHER", "CASHIER"), f"/api/erp/files/{uid}/download")
+    return _stream_school_binary(("TEACHER_ADMIN", "TEACHER"), f"/api/erp/files/{uid}/download")
 
 
 @desktop_erp_bp.route("/api/desktop/erp/enrollments", methods=["GET", "POST"])
@@ -1828,37 +2256,63 @@ _PAYMENT_REPORT_NAMES = frozenset({"daily", "mode_wise", "class_wise", "cashier_
 _REFUND_ACTIONS = frozenset({"approve", "reject", "cancel", "complete"})
 
 
+def _fee_management_context(initial_section: str) -> dict[str, Any]:
+    erp_client.fetch_effective_access()
+    readiness = erp_client.fetch_readiness()
+    role = str(session.get("role") or "").upper()
+    perms = ROLE_DESKTOP_PERMISSIONS.get(role, frozenset())
+    scope = erp_client.get_cache_scope()
+    if not ERPCentralCache.is_stage1_fresh(scope):
+        erp_client.preload_central_cache(force=False, async_stage1=True)
+    return {
+        "user": session.get("admin_user"),
+        "readiness": readiness,
+        "initial_section": initial_section,
+        "cache_status": ERPCentralCache.get_status(scope),
+        "payment_modes": list(MANUAL_PAYMENT_MODES),
+        "bill_caps": {
+            "heads_write": "fees:heads:write" in perms,
+            "structures_write": "fees:structures:write" in perms,
+            "assignments_write": "fees:assignments:write" in perms,
+            "concessions_write": "fees:concessions:write" in perms,
+            "concessions_approve": "fees:concessions:approve" in perms,
+            "policies_write": "fees:policies:write" in perms,
+            "periods_write": "billing:periods:write" in perms,
+            "late_fees_write": "billing:late_fees:write" in perms,
+            "late_fees_apply": "billing:late_fees:apply" in perms,
+            "invoices_generate": "billing:invoices:generate" in perms,
+            "invoices_bulk": "billing:invoices:bulk_generate" in perms,
+            "invoices_void": "billing:invoices:void" in perms,
+            "supplementary_charges": (
+                "billing:supplementary_charges:preview" in perms
+                and "billing:supplementary_charges:create" in perms
+            ),
+            "reports_finance": "reports:finance:read" in perms,
+        },
+        "pay_caps": {
+            "collect": "payments:collect" in perms,
+            "advance_utilize": "payments:advance:utilize" in perms,
+            "refund_request": "payments:refunds:request" in perms,
+            "refund_approve": "payments:refunds:approve" in perms,
+            "refund_complete": "payments:refunds:complete" in perms,
+            "reversal_manage": "payments:reversals:manage" in perms,
+            "cheque_collect": "payments:cheques:collect" in perms,
+            "cheque_manage": "payments:cheques:manage" in perms,
+            "reports_read": "payments:reports:read" in perms,
+            "closings_submit": "payments:closings:submit" in perms,
+            "closings_approve": "payments:closings:approve" in perms,
+            "files_read": "files:read" in perms,
+        },
+    }
+
+
 @desktop_erp_bp.route("/erp/billing")
 def erp_billing_view():
     guard = _require_school_role(("TEACHER_ADMIN", "CASHIER"))
     if guard is not None:
         return guard
-    erp_client.fetch_effective_access()
-    readiness = erp_client.fetch_readiness()
-    role = str(session.get("role") or "").upper()
-    perms = ROLE_DESKTOP_PERMISSIONS.get(role, frozenset())
-    return _no_store_html(
-        render_template(
-            "erp_billing.html",
-            user=session.get("admin_user"),
-            readiness=readiness,
-            bill_caps={
-                "heads_write": "fees:heads:write" in perms,
-                "structures_write": "fees:structures:write" in perms,
-                "assignments_write": "fees:assignments:write" in perms,
-                "concessions_write": "fees:concessions:write" in perms,
-                "concessions_approve": "fees:concessions:approve" in perms,
-                "policies_write": "fees:policies:write" in perms,
-                "periods_write": "billing:periods:write" in perms,
-                "late_fees_write": "billing:late_fees:write" in perms,
-                "late_fees_apply": "billing:late_fees:apply" in perms,
-                "invoices_generate": "billing:invoices:generate" in perms,
-                "invoices_bulk": "billing:invoices:bulk_generate" in perms,
-                "invoices_void": "billing:invoices:void" in perms,
-                "reports_finance": "reports:finance:read" in perms,
-            },
-        )
-    )
+    ctx = _fee_management_context("setup" if "fees:structures:write" in ROLE_DESKTOP_PERMISSIONS.get(str(session.get("role") or "").upper(), frozenset()) else "dues")
+    return _no_store_html(render_template("erp_billing.html", **ctx))
 
 
 @desktop_erp_bp.route("/erp/payments")
@@ -1866,30 +2320,8 @@ def erp_payments_view():
     guard = _require_school_role(("TEACHER_ADMIN", "CASHIER"))
     if guard is not None:
         return guard
-    erp_client.fetch_effective_access()
-    readiness = erp_client.fetch_readiness()
-    role = str(session.get("role") or "").upper()
-    perms = ROLE_DESKTOP_PERMISSIONS.get(role, frozenset())
-    return _no_store_html(
-        render_template(
-            "erp_payments.html",
-            user=session.get("admin_user"),
-            readiness=readiness,
-            pay_caps={
-                "collect": "payments:collect" in perms,
-                "advance_utilize": "payments:advance:utilize" in perms,
-                "refund_request": "payments:refunds:request" in perms,
-                "refund_approve": "payments:refunds:approve" in perms,
-                "refund_complete": "payments:refunds:complete" in perms,
-                "reversal_manage": "payments:reversals:manage" in perms,
-                "cheque_collect": "payments:cheques:collect" in perms,
-                "cheque_manage": "payments:cheques:manage" in perms,
-                "reports_read": "payments:reports:read" in perms,
-                "closings_submit": "payments:closings:submit" in perms,
-                "closings_approve": "payments:closings:approve" in perms,
-            },
-        )
-    )
+    ctx = _fee_management_context("collect")
+    return _no_store_html(render_template("erp_payments.html", **ctx))
 
 
 # ==============================================================================
@@ -2014,6 +2446,11 @@ def proxy_bill_invoice_detail(invoice_id: str):
     return _forward_school_json(("TEACHER_ADMIN", "CASHIER"), f"/api/erp/billing/invoices/{uid}")
 
 
+@desktop_erp_bp.route("/api/desktop/erp/billing/prerequisites", methods=["GET"])
+def proxy_bill_prerequisites():
+    return _forward_school_json(("TEACHER_ADMIN", "CASHIER"), "/api/erp/billing/prerequisites")
+
+
 @desktop_erp_bp.route("/api/desktop/erp/billing/invoices/preview", methods=["POST"])
 def proxy_bill_invoice_preview():
     return _forward_school_json(("TEACHER_ADMIN", "CASHIER"), "/api/erp/billing/invoices/preview")
@@ -2022,6 +2459,16 @@ def proxy_bill_invoice_preview():
 @desktop_erp_bp.route("/api/desktop/erp/billing/invoices/generate", methods=["POST"])
 def proxy_bill_invoice_generate():
     return _forward_school_json(("TEACHER_ADMIN", "CASHIER"), "/api/erp/billing/invoices/generate")
+
+
+@desktop_erp_bp.route("/api/desktop/erp/billing/invoices/supplementary/preview", methods=["POST"])
+def proxy_bill_supplementary_preview():
+    return _forward_school_json(("TEACHER_ADMIN", "CASHIER"), "/api/erp/billing/invoices/supplementary/preview")
+
+
+@desktop_erp_bp.route("/api/desktop/erp/billing/invoices/supplementary/generate", methods=["POST"])
+def proxy_bill_supplementary_generate():
+    return _forward_school_json(("TEACHER_ADMIN", "CASHIER"), "/api/erp/billing/invoices/supplementary/generate")
 
 
 @desktop_erp_bp.route("/api/desktop/erp/billing/invoices/bulk-preview", methods=["POST"])
@@ -2146,6 +2593,71 @@ def proxy_receipt_doc_data(receipt_id: str):
     return _forward_school_json(("TEACHER_ADMIN", "CASHIER"), f"/api/erp/payments/receipts/{uid}/document-data")
 
 
+@desktop_erp_bp.route("/api/desktop/erp/payments/receipts/<receipt_id>/share-contacts", methods=["GET"])
+def proxy_receipt_share_contacts(receipt_id: str):
+    uid = _valid_uuid(receipt_id)
+    if not uid:
+        return _bad_id_response("receipt_id")
+    return _forward_school_json(("TEACHER_ADMIN", "CASHIER"), f"/api/erp/payments/receipts/{uid}/share-contacts")
+
+
+@desktop_erp_bp.route("/api/desktop/erp/receipts/share-capabilities", methods=["GET"])
+def receipt_share_capabilities():
+    guard = _require_school_api_role(("TEACHER_ADMIN", "CASHIER"))
+    if guard is not None:
+        return guard
+    return _json_proxy_response({"ok": True, "status_code": 200, "data": detect_share_capabilities()})
+
+
+@desktop_erp_bp.route("/api/desktop/erp/receipts/normalize-phone", methods=["POST"])
+def receipt_normalize_phone():
+    guard = _require_school_api_role(("TEACHER_ADMIN", "CASHIER"))
+    if guard is not None:
+        return guard
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return _json_proxy_response(
+            {"ok": False, "status_code": 400, "error": {"code": "VALIDATION_ERROR", "message": "Invalid JSON body."}}
+        )
+    res = normalize_phone_number(body.get("phone"))
+    return _json_proxy_response(
+        {
+            "ok": bool(res.get("ok")),
+            "status_code": 200 if res.get("ok") else 400,
+            "data": res if res.get("ok") else None,
+            "error": None if res.get("ok") else {"code": "INVALID_PHONE", "message": res.get("error") or "Invalid phone number."},
+        }
+    )
+
+
+@desktop_erp_bp.route("/api/desktop/erp/receipts/prepare-share", methods=["POST"])
+def receipt_prepare_share():
+    guard = _require_school_api_role(("TEACHER_ADMIN", "CASHIER"))
+    if guard is not None:
+        return guard
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _json_proxy_response(
+            {"ok": False, "status_code": 400, "error": {"code": "VALIDATION_ERROR", "message": "Request body must be a JSON object."}}
+        )
+    try:
+        result = prepare_and_launch_share(
+            channel=str(body.get("channel") or ""),
+            receipt_no=str(body.get("receipt_no") or ""),
+            pdf_base64=str(body.get("pdf_base64") or ""),
+            recipient=body.get("recipient"),
+            message=str(body.get("message") or ""),
+            subject=str(body.get("subject") or ""),
+            confirm_recipient=bool(body.get("confirm_recipient")),
+            reveal_file=bool(body.get("reveal_file")),
+        )
+    except ValueError as exc:
+        return _json_proxy_response(
+            {"ok": False, "status_code": 400, "error": {"code": "SHARE_VALIDATION_ERROR", "message": str(exc)}}
+        )
+    return _json_proxy_response({"ok": True, "status_code": 200, "data": result, "message": result.get("message") or "OK"})
+
+
 @desktop_erp_bp.route("/api/desktop/erp/payments/<payment_id>/refund-eligibility", methods=["GET"])
 def proxy_payment_refund_eligibility(payment_id: str):
     uid = _valid_uuid(payment_id)
@@ -2215,6 +2727,11 @@ def proxy_cheque_action(payment_id: str, action: str):
     if action not in ("clear", "bounce"):
         return _json_proxy_response({"ok": False, "status_code": 400, "error": {"code": "INVALID_ACTION", "message": "Unsupported cheque action."}})
     return _forward_school_json(("TEACHER_ADMIN",), f"/api/erp/payments/cheques/{uid}/{action}")
+
+
+@desktop_erp_bp.route("/api/desktop/erp/payments/dashboard-summary", methods=["GET"])
+def proxy_fee_dashboard_summary():
+    return _forward_school_json(("TEACHER_ADMIN", "CASHIER"), "/api/erp/payments/dashboard-summary")
 
 
 @desktop_erp_bp.route("/api/desktop/erp/payments/reports/<report_name>", methods=["GET"])

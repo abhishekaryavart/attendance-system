@@ -283,6 +283,9 @@ def test_enrollment_repository_prioritizes_current_active_upcoming_without_requi
     assert "(ay.status = 'UPCOMING') DESC" in captured[1][0]
     assert "se.academic_year_id = %s" in captured[2][0]
 
+    crepo.list_by_school(None, SCHOOL_ID, limit=100, offset=0)
+    assert ", se.id ASC" in captured[3][0]
+
 
 def test_student_photo_replacement_preserves_original_admission_photo_and_merges_documents(tmp_path):
     adm_photo = _make_file_row(ADM_PHOTO_ID, "ADMISSION", APP_ID, "PHOTO")

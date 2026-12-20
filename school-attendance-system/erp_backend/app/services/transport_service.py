@@ -11,6 +11,7 @@ from app.repositories.audit_repository import AuditRepository
 from app.repositories.transport_repository import TransportRepository
 from app.services.id_generator import IDGenerator
 from app.utils.exceptions import ConflictError, NotFoundError, ValidationError
+from app.utils.timezone import school_today_date
 from app.utils.validators import parse_decimal_amount, parse_positive_int, parse_uuid, require_non_empty_str
 
 VALID_VEHICLE_TYPES = frozenset({"BUS", "VAN", "MINIBUS", "OTHER"})
@@ -632,7 +633,7 @@ class TransportService:
             if payload.get("custom_monthly_fee") is not None
             else None
         )
-        effective_from = _parse_iso_date(payload.get("effective_from") or date.today(), "effective_from", required=True)
+        effective_from = _parse_iso_date(payload.get("effective_from") or school_today_date(), "effective_from", required=True)
         assert effective_from is not None
         effective_to = _parse_iso_date(payload.get("effective_to"), "effective_to")
         if effective_to and effective_to < effective_from:

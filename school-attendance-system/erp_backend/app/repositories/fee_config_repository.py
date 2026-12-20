@@ -441,6 +441,35 @@ class FeeStructureRepository(BaseRepository):
         )
         return [self._to_set(r) for r in rows]
 
+    def find_overlapping_live_sets(
+        self,
+        cur,
+        school_id: str,
+        academic_year_id: str,
+        class_id: str,
+        *,
+        effective_from: date | None = None,
+        effective_to: date | None = None,
+        exclude_set_id: str | None = None,
+    ) -> list[FeeStructureSetRow]:
+        clauses = [
+            "fss.school_id = %s",
+            "fss.academic_year_id = %s",
+            "fss.class_id = %s",
+            "fss.status IN ('ACTIVE', 'FINALIZED')",
+            "daterange(COALESCE(fss.effective_from, '1900-01-01'::date), COALESCE(fss.effective_to, '2999-12-31'::date), '[]') && daterange(COALESCE(%s, '1900-01-01'::date), COALESCE(%s, '2999-12-31'::date), '[]')",
+        ]
+        params: list[Any] = [school_id, academic_year_id, class_id, effective_from, effective_to]
+        if exclude_set_id:
+            clauses.append("fss.id <> %s")
+            params.append(exclude_set_id)
+        rows = self.fetch_all(
+            cur,
+            f"{self._SET_SELECT} WHERE {' AND '.join(clauses)} ORDER BY fss.version_no DESC;",
+            tuple(params),
+        )
+        return [self._to_set(r) for r in rows]
+
     def next_version_no(self, cur, school_id: str, academic_year_id: str, class_id: str) -> int:
         row = self.fetch_one(
             cur,

@@ -37,6 +37,8 @@
         .photo-preview-lg { width: 96px; height: 96px; border-radius: 10px; object-fit: cover; border: 1px solid #cbd5e1; background: #f8fafc; }
         .cam-stage { position: relative; width: 280px; height: 280px; margin: 0 auto; border-radius: 12px; overflow: hidden; border: 2px solid #cbd5e1; background: #0f172a; }
         .cam-stage video, .cam-stage img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .cam-stage.cam-stage-doc { width: 100%; max-width: 440px; height: auto; aspect-ratio: 4 / 3; }
+        .cam-stage.cam-stage-doc video, .cam-stage.cam-stage-doc img { object-fit: contain; background: #0f172a; }
         .cam-guide { position: absolute; inset: 0; pointer-events: none; display: flex; align-items: center; justify-content: center; }
         .cam-guide svg { width: 100%; height: 100%; }
         .inline-err { border: 1px solid #fca5a5; background: #fef2f2; color: #991b1b; padding: 0.7rem 0.9rem; border-radius: 8px; font-size: 0.86rem; font-weight: 600; margin-bottom: 0.8rem; }
@@ -141,6 +143,7 @@
                         <button type="button" class="btn btn-secondary btn-xs" onclick="clearPendingFollowups()">Dismiss &amp; Start Fresh</button>
                     </div>
                 </div>
+                <div id="adm-fee-after-box" style="display:none; margin-bottom:0.9rem;"></div>
 
                 <form id="admission-form" onsubmit="submitAdmission(event)">
                     <!-- Mode & Admission Register Identity -->
@@ -157,17 +160,18 @@
                                     {% endif %}
                                 </select>
                             </div>
-                            <div class="fg"><label>Academic Session *</label><select id="adm_ay" required></select></div>
-                            <div class="fg"><label>Applying Class *</label><select id="adm_cls" required onchange="refreshAdmissionSections()"></select></div>
+                            <div class="fg"><label>Academic Session *</label><select id="adm_ay" required onchange="refreshAdmissionFeePreview()"></select></div>
+                            <div class="fg"><label>Applying Class *</label><select id="adm_cls" required onchange="refreshAdmissionSections(); refreshAdmissionFeePreview();"></select></div>
                             <div class="fg"><label>Admission Type *</label><select id="adm_type"><option value="NEW">NEW</option><option value="TRANSFER">TRANSFER</option></select></div>
                         </div>
+                        <div id="adm_fee_preview_box" style="display:none; margin-top:0.7rem;"></div>
 
                         <div id="adm-direct-fields" class="form-grid" style="margin-top:0.75rem; display:none; padding-top:0.75rem; border-top:1px dashed #cbd5e1;">
                             <div class="fg">
                                 <label>Admission Number * <small style="color:#64748b; font-weight:400;">(leading zeros &amp; text preserved)</small></label>
                                 <input id="adm_no" maxlength="40" placeholder="e.g. 00142 or ADM-2026-014">
                             </div>
-                            <div class="fg"><label>Admission Date</label><input type="date" id="adm_date"></div>
+                            <div class="fg"><label>Admission Date</label><input type="date" id="adm_date" onchange="refreshAdmissionFeePreview()"></div>
                             <div class="fg"><label>Section (Optional)</label><select id="adm_section_id"><option value="">-- Unassigned --</option></select></div>
                             <div class="fg"><label>Roll Number (Optional)</label><input id="adm_roll_no" maxlength="20" placeholder="e.g. 12"></div>
                         </div>
@@ -340,7 +344,10 @@
                                 </select>
                             </div>
                             <div class="fg"><label>Choose File (PDF/JPG/PNG/WEBP)</label><input type="file" id="adm_doc_file" accept=".pdf,image/jpeg,image/png,image/webp"></div>
-                            <div class="fg"><button type="button" class="btn btn-secondary" onclick="queueAdmDocument()">Add to Upload Queue</button></div>
+                            <div class="fg" style="display:flex; flex-direction:row; gap:0.45rem; align-items:end;">
+                                <button type="button" id="adm_doc_open_cam_btn" class="btn btn-primary" onclick="openStudentCamera('admission_doc', 'DOCUMENT')">Open Camera</button>
+                                <button type="button" class="btn btn-secondary" onclick="queueAdmDocument()">Add to Upload Queue</button>
+                            </div>
                         </div>
                         <div id="adm-doc-queue-list" style="margin-top:0.5rem; font-size:0.84rem; color:#475569;">No supporting documents queued yet.</div>
                     </div>
@@ -448,7 +455,7 @@
                     <div class="fg"><label>Source Academic Session *</label><select id="pro_from_ay"></select></div>
                     <div class="fg"><label>Target Academic Session *</label><select id="pro_to_ay"></select></div>
                     <div class="fg"><label>Source Class (Optional)</label><select id="pro_from_cls"><option value="">All Classes</option></select></div>
-                    <div class="fg"><button type="button" class="btn btn-primary" onclick="previewPromotion()">Preview Promotion Plan</button></div>
+                    <div class="fg"><button type="button" id="pro_preview_btn" class="btn btn-primary" onclick="previewPromotion()">Preview Promotion Plan</button></div>
                 </div>
                 <div id="pro-preview-box"></div>
             </div>
@@ -466,13 +473,14 @@
         </div>
         <div id="conv-err" class="inline-err" style="display:none;"></div>
         <div id="conv-summary" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:0.7rem; font-size:0.85rem; margin-bottom:0.85rem;"></div>
-        <form onsubmit="submitConvertApplication(event)">
+        <div id="conv_fee_preview_box" style="display:none; margin-bottom:0.85rem;"></div>
+        <form id="conv_form" onsubmit="submitConvertApplication(event)">
             <div class="form-grid">
                 <div class="fg">
                     <label>Admission Number * <small style="color:#64748b; font-weight:400;">(string, unique)</small></label>
                     <input id="conv_adm_no" required maxlength="40" placeholder="e.g. 00142 or ADM-2026-014">
                 </div>
-                <div class="fg"><label>Admission Date</label><input type="date" id="conv_adm_date"></div>
+                <div class="fg"><label>Admission Date</label><input type="date" id="conv_adm_date" onchange="refreshConvertFeePreview()"></div>
                 <div class="fg"><label>Section (Optional)</label><select id="conv_sec_id"><option value="">-- Unassigned --</option></select></div>
                 <div class="fg"><label>Roll Number (Optional)</label><input id="conv_roll_no" maxlength="20" placeholder="e.g. 12"></div>
                 <div class="fg">
@@ -498,6 +506,7 @@
                 <button type="submit" id="conv_submit_btn" class="btn btn-primary">Confirm Enrollment &amp; Generate Student ID</button>
             </div>
         </form>
+        <div id="conv_after_enroll_box" style="display:none;"></div>
     </div>
 </div>
 
@@ -536,31 +545,36 @@
     </div>
 </div>
 
-<!-- STUDENT PHOTO WEBCAM MODAL -->
+<!-- STUDENT PHOTO / DOCUMENT WEBCAM MODAL -->
 <div id="studentCameraModal" class="modal-bg" onclick="if(event.target===this) cancelStudentCamera()">
     <div class="modal-box modal-box-sm">
         <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:0.65rem; margin-bottom:0.85rem;">
             <div>
-                <h2 style="margin:0; font-size:1.05rem; color:#1e3a8a;">Student Passport Photo Camera</h2>
-                <small style="color:#64748b;">Align face &amp; shoulders inside the guide (cropped 1:1, max 400×400 JPEG)</small>
+                <h2 id="cam_modal_title" style="margin:0; font-size:1.05rem; color:#1e3a8a;">Student Passport Photo Camera</h2>
+                <small id="cam_modal_sub" style="color:#64748b;">Align face &amp; shoulders inside the guide (cropped 1:1, max 400×400 JPEG)</small>
             </div>
             <button type="button" class="btn btn-secondary btn-xs" onclick="cancelStudentCamera()">Close</button>
         </div>
         <div id="cam-err" class="inline-err" style="display:none;"></div>
-        <div class="cam-stage">
+        <div id="cam_stage_box" class="cam-stage">
             <video id="cam_video" autoplay playsinline muted></video>
-            <img id="cam_preview_img" alt="Captured Student Photo" style="display:none;">
+            <img id="cam_preview_img" alt="Captured Preview" style="display:none;">
             <div id="cam_guide_overlay" class="cam-guide" aria-hidden="true">
-                <svg viewBox="0 0 280 280" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <svg id="cam_guide_photo_svg" viewBox="0 0 280 280" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <rect x="14" y="14" width="252" height="252" rx="10" stroke="rgba(255,255,255,0.65)" stroke-width="2" stroke-dasharray="6 5"/>
                     <ellipse cx="140" cy="112" rx="52" ry="66" stroke="rgba(96,165,250,0.9)" stroke-width="2.2" stroke-dasharray="5 4"/>
                     <path d="M58 258 C66 208 98 192 140 192 C182 192 214 208 222 258" stroke="rgba(96,165,250,0.85)" stroke-width="2.2" stroke-dasharray="5 4"/>
+                </svg>
+                <svg id="cam_guide_doc_svg" viewBox="0 0 400 300" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:none;">
+                    <rect x="18" y="18" width="364" height="264" rx="8" stroke="rgba(255,255,255,0.8)" stroke-width="2.2" stroke-dasharray="8 5"/>
+                    <path d="M18 46 V18 H46 M354 18 H382 V46 M18 254 V282 H46 M354 282 H382 V254" stroke="rgba(96,165,250,0.95)" stroke-width="3.5"/>
                 </svg>
             </div>
         </div>
         <div id="cam-meta" style="text-align:center; font-size:0.82rem; color:#475569; margin-top:0.65rem;">Initializing webcam preview...</div>
         <div style="margin-top:0.95rem; display:flex; justify-content:center; gap:0.6rem; flex-wrap:wrap;">
             <button type="button" id="cam_capture_btn" class="btn btn-primary" onclick="captureStudentCameraPhoto()">Capture Photo</button>
+            <button type="button" id="cam_rotate_btn" class="btn btn-secondary" style="display:none;" onclick="rotateStudentCameraPhoto()">Rotate 90°</button>
             <button type="button" id="cam_retake_btn" class="btn btn-secondary" style="display:none;" onclick="retakeStudentCameraPhoto()">Retake</button>
             <button type="button" id="cam_use_btn" class="btn btn-primary" style="display:none; background:#16a34a;" onclick="confirmStudentCameraPhoto()">Use Photo</button>
             <button type="button" id="cam_cancel_btn" class="btn btn-secondary" onclick="cancelStudentCamera()">Cancel</button>
@@ -610,7 +624,16 @@ const CAPS = {
     documents_manage: {{ 'true' if stu_caps.documents_manage else 'false' }},
     import_execute: {{ 'true' if stu_caps.import_execute else 'false' }},
     promotion_execute: {{ 'true' if stu_caps.promotion_execute else 'false' }},
+    classes_manage: {{ 'true' if stu_caps.get('classes_manage') else 'false' }},
     lifecycle_manage: {{ 'true' if stu_caps.lifecycle_manage else 'false' }},
+    fee_structures_read: {{ 'true' if stu_caps.get('fee_structures_read') else 'false' }},
+    fee_policies_read: {{ 'true' if stu_caps.get('fee_policies_read') else 'false' }},
+    billing_periods_read: {{ 'true' if stu_caps.get('billing_periods_read') else 'false' }},
+    fee_heads_read: {{ 'true' if stu_caps.get('fee_heads_read') else 'false' }},
+    invoices_preview: {{ 'true' if stu_caps.get('invoices_preview') else 'false' }},
+    invoices_generate: {{ 'true' if stu_caps.get('invoices_generate') else 'false' }},
+    supplementary_charges: {{ 'true' if stu_caps.get('supplementary_charges') else 'false' }},
+    payments_collect: {{ 'true' if stu_caps.get('payments_collect') else 'false' }},
     read_only: {{ 'true' if erp_grace_read_only else 'false' }},
 };
 
@@ -632,11 +655,18 @@ const stuState = {
     admQueuedDocs: [],
     pendingFollowup: null,
     eaStagedPhotoFile: null,
+    eaStagedDocFile: null,
     spStagedPhotoFile: null,
+    spStagedDocFile: null,
     cameraTarget: null,
+    cameraMode: 'PHOTO',
+    cameraRotationDeg: 0,
+    cameraRawSnapshotCanvas: null,
     cameraStream: null,
     cameraCapturedFile: null,
     cameraPreviewUrl: null,
+    _lastAlertKey: '',
+    _lastAlertTs: 0,
 };
 
 function esc(v) { return (window.ErpDocs && window.ErpDocs.escHtml) ? window.ErpDocs.escHtml(v) : String(v ?? ''); }
@@ -672,14 +702,65 @@ async function apiJson(url, opts) {
     return body.data !== undefined ? body.data : body;
 }
 
+/**
+ * Bounded sequential pagination helper obeying backend limit <= 100 without duplicates or unbounded memory.
+ */
+async function fetchAllPaginated(baseUrl, listKey, options) {
+    const opts = Object.assign({ limit: 100, maxPages: 50 }, options || {});
+    const pageLimit = Math.max(1, Math.min(100, Number(opts.limit) || 100));
+    const maxPages = Math.max(1, Number(opts.maxPages) || 50);
+    const items = [];
+    const seenIds = new Set();
+    let offset = 0;
+    let truncated = false;
+    const sep = baseUrl.includes('?') ? '&' : '?';
+
+    for (let page = 0; page < maxPages; page++) {
+        const d = await apiJson(`${baseUrl}${sep}limit=${pageLimit}&offset=${offset}`);
+        const batch = Array.isArray(d && d[listKey]) ? d[listKey] : [];
+        if (!batch.length) break;
+        for (const row of batch) {
+            if (row && row.id) {
+                if (seenIds.has(row.id)) continue;
+                seenIds.add(row.id);
+            }
+            items.push(row);
+        }
+        if (batch.length < pageLimit) break;
+        offset += pageLimit;
+        if (page === maxPages - 1) truncated = true;
+    }
+    return { items, truncated };
+}
+
 function showStuAlert(msg, isErr) {
+    const now = Date.now();
+    const level = isErr === 'warning' || isErr === 'warn' ? 'warning' : (isErr ? 'error' : 'success');
+    const key = `${level}:${msg}`;
+    if (key === stuState._lastAlertKey && (now - stuState._lastAlertTs) < 800) {
+        return;
+    }
+    stuState._lastAlertKey = key;
+    stuState._lastAlertTs = now;
     const el = document.getElementById('stu-alert');
-    el.style.display = 'block';
-    el.style.background = isErr ? '#fef2f2' : '#f0fdf4';
-    el.style.border = `1px solid ${isErr ? '#fca5a5' : '#86efac'}`;
-    el.style.color = isErr ? '#991b1b' : '#166534';
-    el.textContent = msg;
-    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (el) {
+        el.style.display = 'block';
+        if (level === 'warning') {
+            el.style.background = '#fffbeb';
+            el.style.border = '1px solid #fde68a';
+            el.style.color = '#92400e';
+        } else if (level === 'error') {
+            el.style.background = '#fef2f2';
+            el.style.border = '1px solid #fca5a5';
+            el.style.color = '#991b1b';
+        } else {
+            el.style.background = '#f0fdf4';
+            el.style.border = '1px solid #86efac';
+            el.style.color = '#166534';
+        }
+        el.textContent = msg;
+        if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
 }
 
 function showAdmFormError(msg) {
@@ -739,7 +820,11 @@ function readAddressGroup(prefix) {
 
 async function initStudentsPage() {
     try {
-        const cfg = await apiJson('/api/desktop/erp/academics/configuration');
+        const master = window.ErpCentralCache ? await window.ErpCentralCache.getMaster() : {};
+        const cachedOk = (master.academic_sessions || []).length > 0 && (master.classes || []).length > 0;
+        const cfg = cachedOk
+            ? { sessions: master.academic_sessions, classes: master.classes, sections: master.sections || [] }
+            : await apiJson('/api/desktop/erp/academics/configuration');
         stuState.sessions = cfg.sessions || [];
         stuState.classes = cfg.classes || [];
         stuState.sections = cfg.sections || [];
@@ -762,6 +847,58 @@ async function initStudentsPage() {
         }
         const admDateEl = document.getElementById('adm_date');
         if (admDateEl && !admDateEl.value) admDateEl.value = new Date().toISOString().slice(0, 10);
+
+        const qs = new URLSearchParams(window.location.search || '');
+        const reqFromAy = qs.get('from_ay') || '';
+        const reqToAy = qs.get('to_ay') || '';
+        const reqFromCls = qs.get('from_cls') || '';
+        const reqAy = qs.get('ay') || '';
+        const reqCls = qs.get('cls') || '';
+        const reqTab = String(qs.get('tab') || '').trim().toLowerCase();
+
+        const proFromEl = document.getElementById('pro_from_ay');
+        const proToEl = document.getElementById('pro_to_ay');
+        const proClsEl = document.getElementById('pro_from_cls');
+        if (proFromEl && reqFromAy && Array.from(proFromEl.options).some(o => o.value === reqFromAy)) {
+            proFromEl.value = reqFromAy;
+            if (!reqToAy && proToEl) {
+                const srcSess = stuState.sessions.find(s => String(s.id) === String(reqFromAy));
+                const laterSess = stuState.sessions
+                    .filter(s => String(s.id) !== String(reqFromAy) && (!srcSess || !s.start_date || s.start_date >= srcSess.start_date))
+                    .sort((a, b) => String(a.start_date || '').localeCompare(String(b.start_date || '')))[0];
+                if (laterSess) proToEl.value = laterSess.id;
+            }
+        }
+        if (proToEl && reqToAy && Array.from(proToEl.options).some(o => o.value === reqToAy)) {
+            proToEl.value = reqToAy;
+            if (!reqFromAy && proFromEl) {
+                const tgtSess = stuState.sessions.find(s => String(s.id) === String(reqToAy));
+                const priorSess = stuState.sessions
+                    .filter(s => String(s.id) !== String(reqToAy) && (!tgtSess || !s.start_date || s.start_date < tgtSess.start_date))
+                    .sort((a, b) => String(b.start_date || '').localeCompare(String(a.start_date || '')))[0];
+                if (priorSess) proFromEl.value = priorSess.id;
+            }
+        }
+        const effProCls = reqFromCls || reqCls;
+        if (proClsEl && effProCls && Array.from(proClsEl.options).some(o => o.value === effProCls)) {
+            proClsEl.value = effProCls;
+        }
+        if (reqAy) {
+            if (admAy && Array.from(admAy.options).some(o => o.value === reqAy)) admAy.value = reqAy;
+            const dirAyEl = document.getElementById('dir_ay');
+            if (dirAyEl && Array.from(dirAyEl.options).some(o => o.value === reqAy)) dirAyEl.value = reqAy;
+        }
+        if (reqCls) {
+            if (admCls && Array.from(admCls.options).some(o => o.value === reqCls)) {
+                admCls.value = reqCls;
+                refreshAdmissionSections();
+            }
+            const dirClsEl = document.getElementById('dir_cls');
+            if (dirClsEl && Array.from(dirClsEl.options).some(o => o.value === reqCls)) dirClsEl.value = reqCls;
+        }
+        if (reqTab && document.querySelector(`.tab-btn[data-tab="${reqTab}"]`)) {
+            showStuTab(reqTab);
+        }
     } catch (_) {}
     loadStudentDirectory();
 }
@@ -907,13 +1044,26 @@ function clearAdmPhoto() {
     if (statusEl) statusEl.textContent = 'Recommended before Direct Admission or upload later from profile.';
 }
 
-function queueAdmDocument() {
+async function queueAdmDocument() {
     const cat = document.getElementById('adm_doc_cat').value;
     const fInput = document.getElementById('adm_doc_file');
     const f = fInput.files && fInput.files[0];
     if (!f) { showStuAlert('Choose a document file first.', true); return; }
     if (f.size > 10 * 1024 * 1024) { showAdmFormError('Document exceeds 10 MB limit.'); return; }
-    stuState.admQueuedDocs.push({ category: cat, file: f });
+    let finalFile = f;
+    if (f.type && f.type.startsWith('image/') && window.ErpDocs && window.ErpDocs.captureAndCompressDocumentCanvas) {
+        try {
+            finalFile = await window.ErpDocs.captureAndCompressDocumentCanvas(f, {
+                maxLongSide: 1800,
+                targetMaxBytes: 480 * 1024,
+                filename: f.name || `${cat.toLowerCase()}.jpg`,
+            });
+        } catch (err) {
+            showAdmFormError('Could not process selected document image: ' + err.message);
+            return;
+        }
+    }
+    stuState.admQueuedDocs.push({ category: cat, file: finalFile });
     fInput.value = '';
     renderAdmDocQueue();
 }
@@ -1268,6 +1418,16 @@ async function submitAdmission(e) {
                 : `Admission saved cleanly: ${refLabel} (${app.admission_status || 'APPLIED'}).`,
             false
         );
+        if (isDirect && data.student_id && CAPS.invoices_preview && CAPS.invoices_generate && !CAPS.read_only) {
+            await renderPostAdmissionBillingPanel('adm-fee-after-box', {
+                student_id: data.student_id,
+                student_code: data.student_code,
+                admission_no: data.admission_no || admNo,
+                academic_year_id: payload.academic_year_id,
+                class_id: payload.applied_class_id,
+                admission_date: payload.admission_date || new Date().toISOString().slice(0, 10),
+            });
+        }
         loadStudentDirectory();
         if (CAPS.admissions_read) loadApplications();
     } catch (err) {
@@ -1375,10 +1535,232 @@ async function openConvertModal(appId) {
             });
         } catch (_) {}
     }
+    const cf = document.getElementById('conv_form');
+    if (cf) cf.style.display = 'block';
+    const afterBox = document.getElementById('conv_after_enroll_box');
+    if (afterBox) { afterBox.style.display = 'none'; afterBox.innerHTML = ''; }
     document.getElementById('convertModal').classList.add('open');
+    await refreshConvertFeePreview();
 }
 
 function closeConvertModal() { document.getElementById('convertModal').classList.remove('open'); }
+
+async function loadAdmissionClassFeeSummary(ayId, clsId, boxId, admDateVal) {
+    const box = document.getElementById(boxId);
+    if (!box) return null;
+    if (!CAPS.fee_structures_read || !ayId || !clsId) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return null;
+    }
+    try {
+        const [fsRes, polRes] = await Promise.all([
+            safeOptionalApi(apiJson(`/api/desktop/erp/billing/fee-structures?academic_year_id=${encodeURIComponent(ayId)}&class_id=${encodeURIComponent(clsId)}&include_items=true&limit=20`)),
+            CAPS.fee_policies_read
+                ? safeOptionalApi(apiJson('/api/desktop/erp/billing/policy'))
+                : Promise.resolve({ ok: false, data: {} }),
+        ]);
+        const sets = (fsRes.ok && fsRes.data && fsRes.data.fee_structures) || [];
+        const dt = admDateVal || new Date().toISOString().slice(0, 10);
+        const live = sets.find((s) =>
+            (s.status === 'FINALIZED' || s.status === 'ACTIVE') &&
+            (!s.effective_from || s.effective_from <= dt) &&
+            (!s.effective_to || s.effective_to >= dt)
+        ) || sets.find((s) => s.status === 'FINALIZED' || s.status === 'ACTIVE') || null;
+        const draft = sets.find((s) => s.status === 'DRAFT') || null;
+        const policy = (polRes.ok && polRes.data && polRes.data.policy) || null;
+
+        if (!live) {
+            box.style.display = 'block';
+            box.innerHTML = `<div style="padding:0.6rem 0.75rem; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:0.81rem; color:#92400e;">
+                <strong>Pending Fee Setup Warning:</strong> No finalized class/session fee structure exists yet${draft ? ` (a ${esc(draft.status)} structure '${esc(draft.name)}' exists and must be finalized first)` : ''}. Admission will succeed without blocking; configure/finalize fees in School Fee Setup before billing.
+            </div>`;
+            return { live: null, policy };
+        }
+        const items = Array.isArray(live.items) ? live.items : [];
+        const polTxt = policy ? ` · Policy: ${esc(policy.mid_session_policy || 'FULL_PERIOD')}` : '';
+        const listHtml = items.map((it) => {
+            const freq = String(it.head_frequency || 'MONTHLY').toUpperCase();
+            const cat = String(it.head_category || '').toUpperCase();
+            const tag = it.is_optional
+                ? 'Optional (opt-in)'
+                : ((freq === 'ONE_TIME' || cat === 'ADMISSION') ? 'Admission One-Time' : (freq === 'ANNUAL' ? 'Annual (once/session)' : freq));
+            return `<li>${esc(it.head_name || it.fee_head_name)} (${esc(tag)}): <strong>INR ${esc(it.amount)}</strong></li>`;
+        }).join('');
+        box.style.display = 'block';
+        box.innerHTML = `<div style="padding:0.65rem 0.8rem; background:#f0fdf4; border:1px solid #86efac; border-radius:6px; font-size:0.81rem; color:#166534;">
+            <strong>Applicable Class Fee Plan:</strong> ${esc(live.name)} (${esc(live.status)} · Adm Date: ${esc(dt)}${polTxt})
+            <ul style="margin:0.35rem 0 0 1.2rem; color:#334155;">${listHtml}</ul>
+        </div>`;
+        return { live, policy };
+    } catch (_) {
+        box.style.display = 'none';
+        return null;
+    }
+}
+
+async function refreshAdmissionFeePreview() {
+    const ayId = document.getElementById('adm_ay')?.value || '';
+    const clsId = document.getElementById('adm_cls')?.value || '';
+    const admDt = document.getElementById('adm_date')?.value || new Date().toISOString().slice(0, 10);
+    await loadAdmissionClassFeeSummary(ayId, clsId, 'adm_fee_preview_box', admDt);
+}
+
+async function refreshConvertFeePreview() {
+    const app = stuState.convertApp;
+    if (!app) return;
+    const admDt = document.getElementById('conv_adm_date')?.value || new Date().toISOString().slice(0, 10);
+    await loadAdmissionClassFeeSummary(app.academic_year_id, app.applied_class_id, 'conv_fee_preview_box', admDt);
+}
+
+async function renderPostAdmissionBillingPanel(boxId, ctx) {
+    const box = document.getElementById(boxId);
+    if (!box || !ctx || !ctx.student_id) return;
+    box.style.display = 'block';
+    box.innerHTML = '<div style="padding:0.7rem; background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; font-size:0.83rem;">Loading admission fee bill options...</div>';
+
+    const [fsRes, bpRes] = await Promise.all([
+        CAPS.fee_structures_read
+            ? safeOptionalApi(apiJson(`/api/desktop/erp/billing/fee-structures?academic_year_id=${encodeURIComponent(ctx.academic_year_id)}&class_id=${encodeURIComponent(ctx.class_id)}&include_items=true&limit=20`))
+            : Promise.resolve({ ok: false, data: {} }),
+        CAPS.billing_periods_read
+            ? safeOptionalApi(apiJson(`/api/desktop/erp/billing/billing-periods?academic_year_id=${encodeURIComponent(ctx.academic_year_id)}&limit=100`))
+            : Promise.resolve({ ok: false, data: {} }),
+    ]);
+    const sets = (fsRes.ok && fsRes.data && fsRes.data.fee_structures) || [];
+    const live = sets.find((s) => s.status === 'FINALIZED' || s.status === 'ACTIVE') || null;
+    const periods = ((bpRes.ok && bpRes.data && bpRes.data.billing_periods) || []).filter((p) => p.is_active !== false);
+
+    if (!live) {
+        box.innerHTML = `<div style="padding:0.75rem; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; font-size:0.83rem; color:#92400e;">
+            <strong>Enrolled (${esc(ctx.student_code || '')} / ${esc(ctx.admission_no || '')}) — Pending Fee Setup:</strong>
+            No finalized class/session fee structure was found. Configure &amp; finalize fees in <em>School Fee Management</em>, then generate the student's bill.
+            ${boxId === 'conv_after_enroll_box' ? '<div style="margin-top:0.5rem;"><button type="button" class="btn btn-primary btn-xs" onclick="closeConvertModal()">Done / Close</button></div>' : ''}
+        </div>`;
+        stuState.postAdmBillCtx = null;
+        return;
+    }
+
+    const optItems = (live.items || []).filter((it) => !!it.is_optional);
+    const defBp = periods.find((p) => p.start_date && p.end_date && p.start_date <= ctx.admission_date && p.end_date >= ctx.admission_date) || periods[0] || null;
+    const defDue = (defBp && defBp.due_date && defBp.due_date >= ctx.admission_date) ? defBp.due_date : ctx.admission_date;
+    stuState.postAdmBillCtx = Object.assign({}, ctx, { liveStructure: live, periods, preview: null, idemKey: newIdemKey() });
+
+    const pOpts = periods.length
+        ? periods.map((p) => `<option value="${esc(p.id)}" data-code="${esc(p.period_code)}" ${defBp && defBp.id === p.id ? 'selected' : ''}>${esc(p.name || p.period_code)} (${esc(p.period_code)})</option>`).join('')
+        : '<option value="">-- No Billing Period Configured --</option>';
+
+    box.innerHTML = `
+        <div style="padding:0.85rem; background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; font-size:0.83rem;">
+            <strong style="color:#1e3a8a;">Enrolled: ${esc(ctx.student_code || '')} (${esc(ctx.admission_no || '')}) — Optional Admission Fee Bill Generation</strong>
+            <div style="color:#475569; margin:0.25rem 0 0.6rem;">Preview and generate an official fee bill using finalized structure <strong>${esc(live.name)}</strong> (no payment is recorded automatically).</div>
+            <div class="form-grid" style="margin-bottom:0.55rem;">
+                <div class="fg"><label>Billing Period *</label><select id="${esc(boxId)}_bp">${pOpts}</select></div>
+                <div class="fg"><label>Issue Date *</label><input type="date" id="${esc(boxId)}_issue" value="${esc(ctx.admission_date)}"></div>
+                <div class="fg"><label>Due Date *</label><input type="date" id="${esc(boxId)}_due" value="${esc(defDue)}"></div>
+            </div>
+            ${optItems.length ? `<div style="margin-bottom:0.55rem;">Optional Fees: ${optItems.map((it) => `<label style="margin-right:0.65rem;"><input type="checkbox" class="${esc(boxId)}-opt" value="${esc(it.fee_head_id)}"> ${esc(it.head_name)} (INR ${esc(it.amount)})</label>`).join('')}</div>` : ''}
+            <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
+                <button type="button" class="btn btn-secondary btn-xs" onclick="previewPostAdmissionInvoice('${esc(boxId)}')">Preview Admission Bill</button>
+                <button type="button" id="${esc(boxId)}_gen_btn" class="btn btn-primary btn-xs" style="background:#16a34a; display:none;" onclick="generatePostAdmissionInvoice('${esc(boxId)}')">Confirm &amp; Generate Bill</button>
+                <button type="button" class="btn btn-secondary btn-xs" onclick="${boxId === 'conv_after_enroll_box' ? 'closeConvertModal()' : `document.getElementById('${esc(boxId)}').style.display='none'`}">Skip / Close</button>
+            </div>
+            <div id="${esc(boxId)}_prev" style="margin-top:0.55rem;"></div>
+        </div>`;
+}
+
+async function previewPostAdmissionInvoice(boxId) {
+    const ctx = stuState.postAdmBillCtx;
+    if (!ctx) return;
+    const prevEl = document.getElementById(`${boxId}_prev`);
+    const genBtn = document.getElementById(`${boxId}_gen_btn`);
+    const bpSel = document.getElementById(`${boxId}_bp`);
+    const issueEl = document.getElementById(`${boxId}_issue`);
+    const dueEl = document.getElementById(`${boxId}_due`);
+    const optSel = bpSel && bpSel.options ? bpSel.options[bpSel.selectedIndex] : null;
+    const bpId = bpSel ? bpSel.value : '';
+    const bpCode = (optSel && optSel.dataset && optSel.dataset.code) || '';
+    const issueDate = (issueEl && issueEl.value) || ctx.admission_date;
+    const dueDate = (dueEl && dueEl.value) || issueDate;
+    if (!bpId && !bpCode) {
+        if (prevEl) prevEl.innerHTML = '<div class="inline-err">Create a Billing Period for this session in School Fee Management first.</div>';
+        return;
+    }
+    if (dueDate < issueDate) {
+        if (prevEl) prevEl.innerHTML = `<div class="inline-err">Due date (${esc(dueDate)}) cannot precede Issue date (${esc(issueDate)}).</div>`;
+        return;
+    }
+    const optIds = Array.from(document.querySelectorAll(`.${boxId}-opt:checked`)).map((el) => el.value);
+    try {
+        const payload = {
+            student_id: ctx.student_id,
+            academic_year_id: ctx.academic_year_id,
+            issue_date: issueDate,
+            due_date: dueDate,
+        };
+        if (bpId) payload.billing_period_id = bpId;
+        if (bpCode) payload.billing_period = bpCode;
+        if (optIds.length) payload.selected_optional_head_ids = optIds;
+
+        const data = await apiJson('/api/desktop/erp/billing/invoices/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        ctx.preview = data;
+        ctx.idemKey = newIdemKey();
+        const cand = (data.candidates && data.candidates[0]) || null;
+        if (!cand) {
+            const skipReason = (data.skipped && data.skipped[0] && data.skipped[0].message) || 'No eligible fee items for this period.';
+            if (genBtn) genBtn.style.display = 'none';
+            if (prevEl) prevEl.innerHTML = `<div class="inline-warn">${esc(skipReason)}</div>`;
+            return;
+        }
+        if (genBtn) genBtn.style.display = 'inline-block';
+        if (prevEl) {
+            prevEl.innerHTML = `<div style="padding:0.55rem; background:#fff; border:1px solid #86efac; border-radius:6px;">
+                <strong>Official Bill Preview (${esc(bpCode || '')}) · Total: INR ${esc(cand.total_amount)}</strong>
+                <ul style="margin:0.3rem 0 0 1.15rem;">
+                    ${(cand.items || []).map((it) => `<li>${esc(it.fee_head_name)} (${esc(it.fee_frequency)}): INR ${esc(it.net_amount)}</li>`).join('')}
+                </ul>
+            </div>`;
+        }
+    } catch (err) {
+        if (genBtn) genBtn.style.display = 'none';
+        if (prevEl) prevEl.innerHTML = `<div class="inline-err">${esc(err.message)}</div>`;
+    }
+}
+
+async function generatePostAdmissionInvoice(boxId) {
+    const ctx = stuState.postAdmBillCtx;
+    if (!ctx || !ctx.preview) return;
+    const genBtn = document.getElementById(`${boxId}_gen_btn`);
+    const prevEl = document.getElementById(`${boxId}_prev`);
+    if (genBtn) genBtn.disabled = true;
+    try {
+        const res = await apiJson('/api/desktop/erp/billing/invoices/generate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                preview_id: ctx.preview.preview_id,
+                preview_hash: ctx.preview.preview_hash,
+                idempotency_key: ctx.idemKey,
+            }),
+        });
+        const inv = (res.invoices && res.invoices[0]) || {};
+        if (genBtn) genBtn.style.display = 'none';
+        if (prevEl) {
+            prevEl.innerHTML = `<div style="padding:0.55rem; background:#dcfce7; border:1px solid #22c55e; border-radius:6px; color:#166534;">
+                <strong>Fee Bill Generated:</strong> ${esc(inv.invoice_no || 'Issued')} · Total: <strong>INR ${esc(inv.total_amount || '0.00')}</strong> (${esc(inv.status || 'ISSUED')}). Collect payment in School Fee Management when ready.
+            </div>`;
+        }
+        showStuAlert(`Admission bill ${inv.invoice_no || ''} generated successfully.`, false);
+    } catch (err) {
+        if (prevEl) prevEl.innerHTML += `<div class="inline-err">${esc(err.message)}</div>`;
+    } finally {
+        if (genBtn) genBtn.disabled = false;
+    }
+}
 
 async function submitConvertApplication(e) {
     e.preventDefault();
@@ -1419,10 +1801,23 @@ async function submitConvertApplication(e) {
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(payload),
         });
-        closeConvertModal();
         showStuAlert(`Enrolled successfully: Student ID ${res.student_code || ''} | Admission No ${res.admission_no || admNo}.`, false);
         loadApplications();
         loadStudentDirectory();
+        if (res.student_id && CAPS.invoices_preview && CAPS.invoices_generate && !CAPS.read_only) {
+            const cf = document.getElementById('conv_form');
+            if (cf) cf.style.display = 'none';
+            await renderPostAdmissionBillingPanel('conv_after_enroll_box', {
+                student_id: res.student_id,
+                student_code: res.student_code,
+                admission_no: res.admission_no || admNo,
+                academic_year_id: stuState.convertApp.academic_year_id,
+                class_id: stuState.convertApp.applied_class_id,
+                admission_date: admDt || new Date().toISOString().slice(0, 10),
+            });
+        } else {
+            closeConvertModal();
+        }
     } catch (err) {
         errEl.textContent = err.message;
         errEl.style.display = 'block';
@@ -1558,6 +1953,11 @@ async function openApplicationModal(appId) {
                     </div>
                     ${docsHtml}
                     ${CAPS.documents_manage && !CAPS.read_only ? `
+                    <div id="ea_doc_preview_wrap" style="display:none; align-items:center; gap:0.65rem; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:0.45rem 0.6rem; margin-top:0.55rem;">
+                        <img id="ea_doc_preview_img" style="width:54px; height:42px; object-fit:contain; border:1px solid #cbd5e1; border-radius:4px; background:#fff;" alt="Captured Doc Preview">
+                        <div style="font-size:0.78rem; color:#334155; flex:1;" id="ea_doc_preview_meta">Captured document ready to save.</div>
+                        <button type="button" class="btn btn-secondary btn-xs" onclick="clearStagedDoc('ea')">Discard</button>
+                    </div>
                     <div style="margin-top:0.65rem; padding-top:0.65rem; border-top:1px dashed #cbd5e1; display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
                         <select id="ea_doc_cat" style="padding:0.3rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.8rem;">
                             <option value="PHOTO">Student Photo</option>
@@ -1567,9 +1967,11 @@ async function openApplicationModal(appId) {
                             <option value="PREVIOUS_MARKSHEET">Marksheet</option>
                             <option value="ADDRESS_PROOF">Address Proof</option>
                             <option value="DOCUMENT">Document</option>
+                            <option value="OTHER">Other</option>
                         </select>
-                        <input type="file" id="ea_doc_file" style="max-width:190px; font-size:0.8rem;">
-                        <button type="button" id="ea_upload_doc_btn" class="btn btn-primary btn-xs" onclick="uploadApplicationDoc()">Upload / Save Photo</button>
+                        <input type="file" id="ea_doc_file" accept=".pdf,image/jpeg,image/png,image/webp" style="max-width:190px; font-size:0.8rem;">
+                        <button type="button" id="ea_doc_open_cam_btn" class="btn btn-secondary btn-xs" onclick="openStudentCamera('application_doc', (document.getElementById('ea_doc_cat')?.value === 'PHOTO') ? 'PHOTO' : 'DOCUMENT')">Open Camera</button>
+                        <button type="button" id="ea_upload_doc_btn" class="btn btn-primary btn-xs" onclick="uploadApplicationDoc()">Save / Upload Document</button>
                     </div>` : ''}
                     ${(app.pen_number_masked || app.apaar_id_masked) ? `<div style="margin-top:0.75rem; font-size:0.8rem; color:#475569;"><strong>Identifiers:</strong> PEN ${esc(app.pen_number_masked || '—')} | APAAR ${esc(app.apaar_id_masked || '—')}</div>` : ''}
                 </div>
@@ -1597,6 +1999,7 @@ async function openApplicationModal(appId) {
 function closeApplicationModal() {
     releaseStudentCamera();
     stuState.eaStagedPhotoFile = null;
+    stuState.eaStagedDocFile = null;
     stuState.activeApp = null;
     document.getElementById('applicationModal').classList.remove('open');
 }
@@ -1708,14 +2111,21 @@ async function saveApplicationEdit(e) {
 async function uploadApplicationDoc() {
     if (!stuState.activeApp || !stuState.activeApp.id) return;
     const cat = document.getElementById('ea_doc_cat').value;
-    const f = document.getElementById('ea_doc_file').files[0] || (cat === 'PHOTO' ? stuState.eaStagedPhotoFile : null);
+    const fileInputEl = document.getElementById('ea_doc_file');
+    const chosen = fileInputEl && fileInputEl.files && fileInputEl.files[0];
+    const staged = cat === 'PHOTO' ? (stuState.eaStagedPhotoFile || stuState.eaStagedDocFile) : stuState.eaStagedDocFile;
+    const f = chosen || staged;
     if (!f) { showStuAlert('Choose or capture a file first.', true); return; }
     const btn = document.getElementById('ea_upload_doc_btn');
     if (btn) btn.disabled = true;
     try {
         let uploadFile = f;
-        if (cat === 'PHOTO' && f !== stuState.eaStagedPhotoFile) {
-            uploadFile = await window.ErpDocs.cropAndCompressSquareCanvas(f, { maxSize: 400, targetMaxBytes: 80 * 1024 });
+        if (chosen) {
+            if (cat === 'PHOTO') {
+                uploadFile = await window.ErpDocs.cropAndCompressSquareCanvas(f, { maxSize: 400, targetMaxBytes: 80 * 1024 });
+            } else if (f.type && f.type.startsWith('image/')) {
+                uploadFile = await window.ErpDocs.captureAndCompressDocumentCanvas(f, { maxLongSide: 1800, targetMaxBytes: 480 * 1024 });
+            }
         }
         const fd = new FormData();
         fd.append('file', uploadFile);
@@ -1725,6 +2135,7 @@ async function uploadApplicationDoc() {
             : `/api/desktop/erp/admissions/applications/${encodeURIComponent(stuState.activeApp.id)}/documents`;
         await apiJson(targetUrl, { method: 'POST', body: fd });
         if (cat === 'PHOTO') stuState.eaStagedPhotoFile = null;
+        stuState.eaStagedDocFile = null;
         showStuAlert(`Uploaded admission ${cat} document.`, false);
         openApplicationModal(stuState.activeApp.id);
     } catch (err) { showStuAlert(err.message, true); }
@@ -1797,6 +2208,14 @@ async function openStudentProfile(studentId) {
 
         let html = `
             <div id="sp-inline-err" class="inline-err" style="display:none;"></div>
+            ${(CAPS.supplementary_charges || CAPS.payments_collect) ? `
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.8rem; padding:0.55rem 0.75rem; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px;">
+                <span style="font-size:0.82rem; font-weight:600; color:#1e3a8a;">Student Fee Actions</span>
+                <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+                    ${CAPS.supplementary_charges && !CAPS.read_only && stu.status === 'ACTIVE' ? '<button type="button" id="sp_add_supp_btn" class="btn btn-primary btn-xs" onclick="openActiveStudentSupplementaryCharge()">+ Add Additional Charge</button>' : ''}
+                    ${CAPS.payments_collect ? `<button type="button" id="sp_open_collect_btn" class="btn btn-secondary btn-xs" onclick="openActiveStudentInFeeCollection()">Open in Fee Collection</button>` : ''}
+                </div>
+            </div>` : ''}
             <!-- Profile & Address Edit -->
             <form onsubmit="saveStudentProfileEdit(event)" class="stu-sec-box" style="margin-top:0;">
                 <div class="stu-sec-title">
@@ -1936,12 +2355,20 @@ async function openStudentProfile(studentId) {
                         <small id="sp_photo_status" style="color:#64748b; display:block; margin-top:0.2rem;">Preview updates immediately; click Save Photo or Save Profile Changes to persist.</small>
                     </div>
                     <div>
-                        <select id="sp_doc_cat" style="padding:0.3rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.8rem;">
-                            <option value="BIRTH_CERT">Birth Cert</option><option value="TC">TC</option><option value="ID_PROOF">ID Proof</option>
-                            <option value="PREVIOUS_MARKSHEET">Marksheet</option><option value="ADDRESS_PROOF">Address Proof</option><option value="DOCUMENT">Document</option><option value="OTHER">Other</option>
-                        </select>
-                        <input type="file" id="sp_doc_file" accept=".pdf,image/*" style="max-width:200px; font-size:0.8rem;">
-                        <button type="button" id="sp_upload_doc_btn" class="btn btn-secondary btn-xs" onclick="uploadActiveStudentDoc()">Upload Doc</button>
+                        <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
+                            <select id="sp_doc_cat" style="padding:0.3rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.8rem;">
+                                <option value="BIRTH_CERT">Birth Cert</option><option value="TC">TC</option><option value="ID_PROOF">ID Proof</option>
+                                <option value="PREVIOUS_MARKSHEET">Marksheet</option><option value="ADDRESS_PROOF">Address Proof</option><option value="DOCUMENT">Document</option><option value="OTHER">Other</option>
+                            </select>
+                            <input type="file" id="sp_doc_file" accept=".pdf,image/jpeg,image/png,image/webp" style="max-width:190px; font-size:0.8rem;">
+                            <button type="button" id="sp_doc_open_cam_btn" class="btn btn-primary btn-xs" onclick="openStudentCamera('student_doc', 'DOCUMENT')">Open Camera</button>
+                            <button type="button" id="sp_upload_doc_btn" class="btn btn-secondary btn-xs" onclick="uploadActiveStudentDoc()">Save / Upload Doc</button>
+                        </div>
+                        <div id="sp_doc_preview_wrap" style="display:none; align-items:center; gap:0.65rem; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:0.45rem 0.6rem; margin-top:0.45rem;">
+                            <img id="sp_doc_preview_img" style="width:54px; height:42px; object-fit:contain; border:1px solid #cbd5e1; border-radius:4px; background:#fff;" alt="Captured Document Preview">
+                            <div style="font-size:0.78rem; color:#334155; flex:1;" id="sp_doc_preview_meta">Captured document ready to save.</div>
+                            <button type="button" class="btn btn-secondary btn-xs" onclick="clearStagedDoc('sp')">Discard</button>
+                        </div>
                     </div>
                 </div>` : ''}
                 ${stuDocsListHtml}
@@ -1980,10 +2407,43 @@ async function openStudentProfile(studentId) {
 function closeStudentModal() {
     releaseStudentCamera();
     stuState.spStagedPhotoFile = null;
+    stuState.spStagedDocFile = null;
     stuState.activeStudentBundle = null;
     document.getElementById('studentModal').classList.remove('open');
 }
-function printActiveStudentPDF() { if (stuState.activeStudentBundle) window.ErpDocs.exportStudentProfilePDF(stuState.activeStudentBundle); }
+function printActiveStudentPDF() {
+    if (!stuState.activeStudentBundle) return;
+    return window.ErpDocs.exportStudentProfilePDF(stuState.activeStudentBundle).then((res) => {
+        if (res && res.photoWarning) {
+            showStuAlert(`Profile PDF generated without saved photo (${res.photoWarning}).`, true);
+        }
+    });
+}
+
+function openActiveStudentInFeeCollection() {
+    const stu = stuState.activeStudentBundle && stuState.activeStudentBundle.student;
+    if (!stu || !stu.id) return;
+    window.location.href = `/erp/payments?student_id=${encodeURIComponent(stu.id)}`;
+}
+
+async function openActiveStudentSupplementaryCharge() {
+    const bundle = stuState.activeStudentBundle;
+    const stu = bundle && bundle.student;
+    if (!stu || !stu.id || !window.ErpSuppChargeModal) return;
+    const enrs = bundle.enrollments || [];
+    const enrCur = stu.current_enrollment || (enrs.find((x) => x.enrollment_status === 'ACTIVE') || enrs[0] || null);
+    const stuObj = Object.assign({}, stu, { current_enrollment: enrCur || stu.current_enrollment || {} });
+    await window.ErpSuppChargeModal.open({
+        student: stuObj,
+        sessions: stuState.sessions || [],
+        academicYearId: enrCur ? enrCur.academic_year_id : '',
+        showOpenCollectAfterConfirm: !!CAPS.payments_collect,
+        onConfirmed: (data) => {
+            const inv = (data && (data.invoice || (data.invoices && data.invoices[0]))) || {};
+            showStuAlert(`Additional charge bill ${inv.invoice_no || ''} issued for ${stu.full_name || 'student'}.`, false);
+        },
+    });
+}
 
 async function saveStudentProfileEdit(e) {
     e.preventDefault();
@@ -2160,19 +2620,38 @@ async function uploadActiveStudentPhoto() {
     finally { if (btn) btn.disabled = false; }
 }
 
+function clearStagedDoc(prefix) {
+    if (prefix === 'ea') stuState.eaStagedDocFile = null;
+    if (prefix === 'sp') stuState.spStagedDocFile = null;
+    const wrap = document.getElementById(`${prefix}_doc_preview_wrap`);
+    const img = document.getElementById(`${prefix}_doc_preview_img`);
+    if (wrap) wrap.style.display = 'none';
+    if (img) img.src = '';
+}
+
 async function uploadActiveStudentDoc() {
-    const stu = stuState.activeStudentBundle.student;
-    const raw = document.getElementById('sp_doc_file').files[0];
+    const stu = stuState.activeStudentBundle && stuState.activeStudentBundle.student;
+    if (!stu || !stu.id) return;
+    const rawChosen = document.getElementById('sp_doc_file')?.files[0] || null;
+    const raw = rawChosen || stuState.spStagedDocFile;
     const cat = document.getElementById('sp_doc_cat').value;
-    if (!raw) { showStuAlert('Select a document file first.', true); return; }
-    const fd = new FormData();
-    fd.append('file', raw);
-    fd.append('category', cat);
+    if (!raw) { showStuAlert('Choose or capture a document first.', true); return; }
+    const btn = document.getElementById('sp_upload_doc_btn');
+    if (btn) btn.disabled = true;
     try {
+        let uploadFile = raw;
+        if (rawChosen && raw.type && raw.type.startsWith('image/')) {
+            uploadFile = await window.ErpDocs.captureAndCompressDocumentCanvas(raw, { maxLongSide: 1800, targetMaxBytes: 480 * 1024 });
+        }
+        const fd = new FormData();
+        fd.append('file', uploadFile);
+        fd.append('category', cat);
         await apiJson(`/api/desktop/erp/students/${encodeURIComponent(stu.id)}/documents`, { method: 'POST', body: fd });
+        stuState.spStagedDocFile = null;
         showStuAlert(`Document (${cat}) uploaded safely.`, false);
         openStudentProfile(stu.id);
     } catch (err) { showStuAlert(err.message, true); }
+    finally { if (btn) btn.disabled = false; }
 }
 
 async function runStudentLifecycle(op) {
@@ -2262,6 +2741,7 @@ async function saveGuardianModal(e) {
     finally { btn.disabled = false; }
 }
 
+{% if stu_caps.import_execute %}
 /* ── 6. Bulk Import ──────────────────────────────────────────────────────── */
 
 async function previewSpreadsheetClient() {
@@ -2313,8 +2793,139 @@ async function executeStudentImport() {
     } catch (err) { showStuAlert(err.message, true); }
     finally { btn.disabled = false; }
 }
+{% endif %}
 
 /* ── 7. Annual Promotion ─────────────────────────────────────────────────── */
+
+const PROMOTION_BATCH_LIMIT = 500;
+
+function suggestNextClassForPromotion(srcClass, allClasses) {
+    if (!srcClass || srcClass.is_terminal) return null;
+    const srcOrd = Number(srcClass.numeric_order);
+    if (!Number.isFinite(srcOrd)) return null;
+    const active = (allClasses || []).filter(c => c && c.is_active !== false);
+    const sameOrderCount = active.filter(c => Number(c.numeric_order) === srcOrd).length;
+    if (sameOrderCount !== 1) return null;
+    const higher = active
+        .filter(c => String(c.id) !== String(srcClass.id) && Number.isFinite(Number(c.numeric_order)) && Number(c.numeric_order) > srcOrd)
+        .sort((a, b) => Number(a.numeric_order) - Number(b.numeric_order));
+    if (!higher.length) return null;
+    const nextOrd = Number(higher[0].numeric_order);
+    const tiedNext = higher.filter(c => Number(c.numeric_order) === nextOrd);
+    if (tiedNext.length !== 1) return null;
+    return higher[0];
+}
+
+function _isMissingNextClassRow(r, clsById) {
+    if (!r || r.valid) return false;
+    if (String(r.error_code || '').toUpperCase() === 'MISSING_NEXT_CLASS') return true;
+    const errs = Array.isArray(r.errors) ? r.errors.join(' ') : '';
+    if (/next_class_id|configure the next class/i.test(errs)) return true;
+    const sc = r.source_class_id ? clsById[r.source_class_id] : null;
+    return Boolean(String(r.decision || '').toUpperCase() === 'PROMOTE' && sc && !sc.is_terminal && !sc.next_class_id);
+}
+
+function _formatPromoRowGuidance(r, clsById) {
+    if (r.valid) return 'Ready';
+    const sc = r.source_class_id ? clsById[r.source_class_id] : null;
+    const code = r.source_class_code || (sc && sc.class_code) || 'this class';
+    const errs = (Array.isArray(r.errors) ? r.errors : []).map(msg =>
+        /next_class_id/i.test(String(msg || ''))
+            ? `Please configure the next class for ${code} before promoting students.`
+            : msg
+    );
+    return errs.length ? errs.join('; ') : `Please configure the next class for ${code} before promoting students.`;
+}
+
+function _renderMissingProgressionPanel(missingGroups) {
+    if (!missingGroups.length) return '';
+    const canManage = Boolean(CAPS.classes_manage && !CAPS.read_only);
+    const activeTargets = (stuState.classes || []).filter(c => c && c.is_active !== false);
+    const rowsHtml = missingGroups.map(g => {
+        const sc = g.clsObj || { id: g.class_id, class_code: g.class_code, name: g.class_name };
+        const code = sc.class_code || g.class_code || 'CLASS';
+        const label = sc.name ? `${sc.name} (${code})` : code;
+        const suggested = suggestNextClassForPromotion(sc, activeTargets);
+        const candidates = activeTargets.filter(c => String(c.id) !== String(g.class_id));
+        const optsHtml = '<option value="">-- Select Next Class --</option>' + candidates.map(c => {
+            const sel = suggested && String(suggested.id) === String(c.id) ? 'selected' : '';
+            return `<option value="${esc(c.id)}" ${sel}>${esc(c.name || c.class_code)} (${esc(c.class_code)})</option>`;
+        }).join('');
+        const hint = suggested
+            ? `<small style="color:#475569; display:block; margin-top:0.2rem;">Suggested from class level order: <strong>${esc(suggested.name || suggested.class_code)}</strong> (confirm before saving).</small>`
+            : '<small style="color:#64748b; display:block; margin-top:0.2rem;">Select destination class manually.</small>';
+        const controls = canManage
+            ? `<div style="display:flex; gap:0.5rem; align-items:flex-end; flex-wrap:wrap; margin-top:0.45rem;">
+                    <div class="fg" style="min-width:210px;">
+                        <label style="font-size:0.75rem;">Next Class for ${esc(code)} *</label>
+                        <select id="pro_cfg_next_${esc(g.class_id)}">${optsHtml}</select>
+                    </div>
+                    <button type="button" id="pro_cfg_save_${esc(g.class_id)}" class="btn btn-primary" style="font-size:0.8rem;" onclick="savePromotionClassProgression('${esc(g.class_id)}', this)">Save Class Progression</button>
+                    <a href="/erp/academics?tab=classes" class="btn btn-secondary" style="font-size:0.8rem; text-decoration:none;">Open Class Settings</a>
+               </div>${hint}`
+            : `<div style="margin-top:0.45rem;"><a href="/erp/academics?tab=classes" class="btn btn-secondary" style="font-size:0.8rem; text-decoration:none;">Open Class Settings</a></div>`;
+        return `
+            <div style="padding:0.65rem 0.75rem; background:#fff; border:1px solid #fde68a; border-radius:6px; margin-top:0.45rem;">
+                <div><strong>Please configure the next class for ${esc(code)} before promoting students.</strong></div>
+                <div style="font-size:0.82rem; color:#475569; margin-top:0.2rem;">Affected Class: <strong>${esc(label)}</strong> · Affected Students: <strong>${esc(g.count)}</strong></div>
+                ${controls}
+            </div>`;
+    }).join('');
+    return `
+        <div id="pro-progression-guidance" style="padding:0.8rem 0.9rem; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; color:#92400e; margin-bottom:0.85rem;">
+            <div style="font-weight:700; font-size:0.9rem;">Class Progression Configuration Required</div>
+            <div style="font-size:0.82rem; margin-top:0.2rem;">Saving class progression updates the promotion path only and does <strong>not</strong> automatically promote any students.</div>
+            ${rowsHtml}
+        </div>`;
+}
+
+async function savePromotionClassProgression(classId, btnEl) {
+    if (!CAPS.classes_manage || CAPS.read_only) {
+        return showStuAlert('Only authorized administrators can configure class progression.', true);
+    }
+    const sel = document.getElementById(`pro_cfg_next_${classId}`);
+    const nextId = sel ? String(sel.value || '').trim() : '';
+    if (!nextId) {
+        return showStuAlert('Select a Next Class before saving class progression.', 'warning');
+    }
+    if (String(nextId) === String(classId)) {
+        return showStuAlert('A class cannot promote to itself. Choose a valid destination class.', true);
+    }
+    const srcObj = (stuState.classes || []).find(c => String(c.id) === String(classId));
+    const dstObj = (stuState.classes || []).find(c => String(c.id) === String(nextId));
+    const srcLabel = srcObj ? `${srcObj.name || srcObj.class_code} (${srcObj.class_code})` : classId;
+    const dstLabel = dstObj ? `${dstObj.name || dstObj.class_code} (${dstObj.class_code})` : nextId;
+    if (typeof confirm === 'function' && !confirm(`Confirm class progression: ${srcLabel} -> ${dstLabel}?\n\nThis saves the progression rule only and does NOT automatically promote students.`)) {
+        return;
+    }
+    if (btnEl) btnEl.disabled = true;
+    try {
+        const res = await apiJson(`/api/desktop/erp/academics/classes/${encodeURIComponent(classId)}/progression`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ is_terminal: false, next_class_id: nextId }),
+        });
+        const updatedCls = (res && res.class) || null;
+        if (updatedCls && updatedCls.id) {
+            stuState.classes = (stuState.classes || []).map(c => String(c.id) === String(updatedCls.id) ? updatedCls : c);
+        } else if (srcObj) {
+            srcObj.next_class_id = nextId;
+            srcObj.is_terminal = false;
+        }
+        if (window.ErpCentralCache && typeof window.ErpCentralCache.getMaster === 'function') {
+            try {
+                const m = await window.ErpCentralCache.getMaster(true);
+                if (m && Array.isArray(m.classes) && m.classes.length) stuState.classes = m.classes;
+            } catch (_) {}
+        }
+        showStuAlert(`Class progression saved (${srcLabel} -> ${dstLabel}). Refreshing promotion preview without auto-promoting students.`, false);
+        await previewPromotion();
+    } catch (err) {
+        showStuAlert(err.message || 'Could not save class progression.', true);
+    } finally {
+        if (btnEl) btnEl.disabled = false;
+    }
+}
 
 async function previewPromotion() {
     const srcAy = document.getElementById('pro_from_ay').value;
@@ -2322,12 +2933,14 @@ async function previewPromotion() {
     const srcCls = document.getElementById('pro_from_cls').value;
     if (!srcAy || !tgtAy || srcAy === tgtAy) { showStuAlert('Choose different Source and Target academic sessions.', true); return; }
     const box = document.getElementById('pro-preview-box');
-    box.innerHTML = 'Loading source enrollments and previewing promotion plan...';
+    const btn = document.getElementById('pro_preview_btn');
+    if (btn) btn.disabled = true;
+    box.innerHTML = 'Loading all active source enrollments (bounded pages of 100)...';
     try {
-        const q = new URLSearchParams({ academic_year_id: srcAy, enrollment_status: 'ACTIVE', limit: '200' });
+        const q = new URLSearchParams({ academic_year_id: srcAy, enrollment_status: 'ACTIVE' });
         if (srcCls) q.set('class_id', srcCls);
-        const enrData = await apiJson(`/api/desktop/erp/enrollments?${q.toString()}`);
-        const enrs = enrData.enrollments || [];
+        const paged = await fetchAllPaginated(`/api/desktop/erp/enrollments?${q.toString()}`, 'enrollments', { limit: 100, maxPages: 50 });
+        const enrs = paged.items || [];
         if (!enrs.length) {
             box.innerHTML = '<div style="color:#64748b;">No active enrollments found in the selected source session/class.</div>';
             stuState.promoPlan = null;
@@ -2340,51 +2953,124 @@ async function previewPromotion() {
             const dec = (c && c.is_terminal) ? 'COMPLETE' : 'PROMOTE';
             return { source_enrollment_id: enr.id, decision: dec };
         });
-        const d = await apiJson('/api/desktop/erp/students/promotion/preview', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ destination_academic_year_id: tgtAy, items: reqItems }),
-        });
-        const rows = d.items || [];
+
+        const batches = [];
+        const allPreviewRows = [];
+        for (let i = 0; i < reqItems.length; i += PROMOTION_BATCH_LIMIT) {
+            const chunk = reqItems.slice(i, i + PROMOTION_BATCH_LIMIT);
+            const d = await apiJson('/api/desktop/erp/students/promotion/preview', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ destination_academic_year_id: tgtAy, items: chunk }),
+            });
+            batches.push({
+                preview_token: d.preview_token,
+                all_valid: Boolean(d.all_valid),
+                items: chunk,
+            });
+            (d.items || []).forEach(r => allPreviewRows.push(r));
+        }
+
+        const allValid = batches.every(b => b.all_valid);
         stuState.promoPlan = {
             destination_academic_year_id: tgtAy,
-            preview_token: d.preview_token,
-            all_valid: Boolean(d.all_valid),
-            items: reqItems,
+            all_valid: allValid,
+            total_count: allPreviewRows.length,
+            batches,
         };
+        const tgtSessObj = (stuState.sessions || []).find(s => String(s.id) === String(tgtAy));
+        const tgtSesLabel = (tgtSessObj && (tgtSessObj.year_code || tgtSessObj.name)) || tgtAy;
+
+        const missingMap = {};
+        allPreviewRows.forEach(r => {
+            if (!_isMissingNextClassRow(r, clsById)) return;
+            const cid = r.source_class_id || 'UNKNOWN';
+            if (!missingMap[cid]) {
+                const co = clsById[cid] || null;
+                missingMap[cid] = {
+                    class_id: cid,
+                    class_code: r.source_class_code || (co && co.class_code) || 'CLASS',
+                    class_name: r.source_class_name || (co && co.name) || '',
+                    clsObj: co,
+                    count: 0,
+                };
+            }
+            missingMap[cid].count += 1;
+        });
+        const missingGroups = Object.values(missingMap);
+        const guidanceHtml = _renderMissingProgressionPanel(missingGroups);
+        if (missingGroups.length) {
+            const firstCode = missingGroups[0].class_code;
+            showStuAlert(`Please configure the next class for ${firstCode} before promoting students.`, 'warning');
+        }
+
         box.innerHTML = `
-            <p style="font-size:0.86rem; font-weight:600; color:#1e3a8a;">Eligible records previewed: ${rows.length} | All Valid: ${d.all_valid ? 'Yes' : 'No'}</p>
-            <div style="overflow-x:auto; max-height:300px; border:1px solid #e2e8f0; border-radius:6px; margin-bottom:0.75rem;">
+            ${guidanceHtml}
+            <p style="font-size:0.86rem; font-weight:600; color:#1e3a8a;">
+                Target Session: ${esc(tgtSesLabel)} | Eligible records previewed: ${allPreviewRows.length}${batches.length > 1 ? ` (${batches.length} batches)` : ''} | All Valid: ${allValid ? 'Yes' : 'No'}
+                ${paged.truncated ? ' <span style="color:#b45309;">(Reached 5,000-row safety cap; narrow filter by Class if needed.)</span>' : ''}
+            </p>
+            <div style="overflow-x:auto; max-height:320px; border:1px solid #e2e8f0; border-radius:6px; margin-bottom:0.75rem;">
                 <table style="width:100%; border-collapse:collapse; font-size:0.82rem;">
-                    <thead><tr style="background:#f8fafc;"><th style="padding:0.4rem;">Student</th><th style="padding:0.4rem;">Source Class</th><th style="padding:0.4rem;">Decision</th><th style="padding:0.4rem;">Status / Errors</th></tr></thead>
-                    <tbody>${rows.map(r => `<tr><td style="padding:0.4rem; border-top:1px solid #e2e8f0;">${esc(r.student_name)} (${esc(r.student_code)})</td><td style="padding:0.4rem; border-top:1px solid #e2e8f0;">${esc(r.source_class_code || '')}</td><td style="padding:0.4rem; border-top:1px solid #e2e8f0;">${esc(r.decision || '')}</td><td style="padding:0.4rem; border-top:1px solid #e2e8f0; color:${r.valid ? '#166534' : '#b91c1c'};">${r.valid ? 'Ready' : esc((r.errors || []).join('; '))}</td></tr>`).join('')}</tbody>
+                    <thead><tr style="background:#f8fafc;"><th style="padding:0.4rem;">Student</th><th style="padding:0.4rem;">Source Class</th><th style="padding:0.4rem;">Destination Class</th><th style="padding:0.4rem;">Target Session</th><th style="padding:0.4rem;">Decision</th><th style="padding:0.4rem;">Status / Guidance</th></tr></thead>
+                    <tbody>${allPreviewRows.map(r => {
+                        const sc = clsById[r.source_class_id] || null;
+                        const dc = r.destination_class_id ? clsById[r.destination_class_id] : null;
+                        const srcClsTxt = r.source_class_name ? `${r.source_class_name} (${r.source_class_code || ''})` : (r.source_class_code || (sc && (sc.name || sc.class_code)) || '—');
+                        let dstClsTxt = '—';
+                        if (String(r.decision || '').toUpperCase() === 'COMPLETE') dstClsTxt = 'Terminal (Graduates)';
+                        else if (String(r.decision || '').toUpperCase() === 'HOLD') dstClsTxt = 'Held in Source Class';
+                        else if (r.destination_class_name || r.destination_class_code || dc) dstClsTxt = (r.destination_class_name || (dc && dc.name) || '') + ((r.destination_class_code || (dc && dc.class_code)) ? ` (${r.destination_class_code || (dc && dc.class_code)})` : '');
+                        else if (_isMissingNextClassRow(r, clsById)) dstClsTxt = 'Not Configured';
+                        const rowSes = r.destination_academic_year_code || tgtSesLabel;
+                        const stTxt = _formatPromoRowGuidance(r, clsById);
+                        const stColor = r.valid ? '#166534' : (_isMissingNextClassRow(r, clsById) ? '#b45309' : '#b91c1c');
+                        return `<tr><td style="padding:0.4rem; border-top:1px solid #e2e8f0;">${esc(r.student_name)} (${esc(r.student_code)})</td><td style="padding:0.4rem; border-top:1px solid #e2e8f0;">${esc(srcClsTxt)}</td><td style="padding:0.4rem; border-top:1px solid #e2e8f0;">${esc(dstClsTxt)}</td><td style="padding:0.4rem; border-top:1px solid #e2e8f0;">${esc(rowSes)}</td><td style="padding:0.4rem; border-top:1px solid #e2e8f0;">${esc(r.decision || '')}</td><td style="padding:0.4rem; border-top:1px solid #e2e8f0; color:${stColor};">${esc(stTxt)}</td></tr>`;
+                    }).join('')}</tbody>
                 </table>
             </div>
-            ${d.all_valid && rows.length > 0 && !CAPS.read_only ? '<button type="button" class="btn btn-primary" onclick="executePromotion()">Execute Atomic Promotion</button>' : ''}`;
+            ${allValid && allPreviewRows.length > 0 && !CAPS.read_only ? '<button type="button" id="pro_exec_btn" class="btn btn-primary" onclick="executePromotion()">Execute Atomic Promotion</button>' : ''}`;
     } catch (err) {
         box.innerHTML = `<div class="inline-err">${esc(err.message)}</div>`;
         showStuAlert(err.message, true);
+    } finally {
+        if (btn) btn.disabled = false;
     }
 }
 
 async function executePromotion() {
-    if (!stuState.promoPlan || !stuState.promoPlan.preview_token || !stuState.promoPlan.items.length) return;
-    if (!confirm(`Execute promotion for ${stuState.promoPlan.items.length} students?`)) return;
+    if (!stuState.promoPlan || !stuState.promoPlan.batches || !stuState.promoPlan.batches.length) return;
+    if (!confirm(`Execute promotion for ${stuState.promoPlan.total_count} students across ${stuState.promoPlan.batches.length} batch(es)?`)) return;
+    const btn = document.getElementById('pro_exec_btn');
+    if (btn) btn.disabled = true;
+    let completedStudents = 0;
     try {
-        await apiJson('/api/desktop/erp/students/promotion/execute', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                destination_academic_year_id: stuState.promoPlan.destination_academic_year_id,
-                preview_token: stuState.promoPlan.preview_token,
-                items: stuState.promoPlan.items,
-            }),
-        });
-        showStuAlert('Annual promotion executed.', false);
+        for (let idx = 0; idx < stuState.promoPlan.batches.length; idx++) {
+            const b = stuState.promoPlan.batches[idx];
+            await apiJson('/api/desktop/erp/students/promotion/execute', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    destination_academic_year_id: stuState.promoPlan.destination_academic_year_id,
+                    preview_token: b.preview_token,
+                    items: b.items,
+                }),
+            });
+            completedStudents += b.items.length;
+        }
+        showStuAlert(`Annual promotion executed for ${completedStudents} students.`, false);
         stuState.promoPlan = null;
         loadStudentDirectory();
-    } catch (err) { showStuAlert(err.message, true); }
+    } catch (err) {
+        const partial = completedStudents > 0
+            ? `Partial promotion failure after ${completedStudents} students succeeded: ${err.message}. Refresh preview before retrying remaining students.`
+            : err.message;
+        showStuAlert(partial, true);
+        stuState.promoPlan = null;
+    } finally {
+        if (btn) btn.disabled = false;
+    }
 }
 
-/* ── 8. Student Webcam Capture & Release Lifecycle ───────────────────────── */
+/* ── 8. Student Photo & Supporting Document Webcam Lifecycle ─────────────── */
 
 function releaseStudentCamera() {
     if (stuState.cameraStream && typeof stuState.cameraStream.getTracks === 'function') {
@@ -2403,6 +3089,8 @@ function releaseStudentCamera() {
         stuState.cameraPreviewUrl = null;
     }
     stuState.cameraCapturedFile = null;
+    stuState.cameraRawSnapshotCanvas = null;
+    stuState.cameraRotationDeg = 0;
 }
 
 function showCameraError(msg) {
@@ -2416,30 +3104,53 @@ function showCameraError(msg) {
 function friendlyCameraError(err) {
     const name = String((err && err.name) || '');
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-        return 'Camera permission was denied. Allow webcam access in Windows / WebView settings or use Upload Photo instead.';
+        return 'Camera permission was denied. Allow webcam access in Windows / WebView settings or use Upload File instead.';
     }
     if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
-        return 'No usable webcam was detected. Connect a camera or use Upload Photo instead.';
+        return 'No usable webcam was detected. Connect a camera or use Upload File instead.';
     }
     if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
-        return 'Camera is currently busy or locked by another screen (such as Staff Face Attendance). Close the other camera or use Upload Photo.';
+        return 'Camera is currently busy or locked by another screen (such as Staff Face Attendance). Close the other camera or use Upload File.';
     }
-    return `Unable to start webcam (${(err && err.message) || 'Unknown error'}). You can use Upload Photo instead.`;
+    return `Unable to start webcam (${(err && err.message) || 'Unknown error'}). You can use Upload File instead.`;
 }
 
 function setCameraUiState(mode) {
+    const isDoc = stuState.cameraMode === 'DOCUMENT';
+    const stage = document.getElementById('cam_stage_box');
+    const titleEl = document.getElementById('cam_modal_title');
+    const subEl = document.getElementById('cam_modal_sub');
+    const photoSvg = document.getElementById('cam_guide_photo_svg');
+    const docSvg = document.getElementById('cam_guide_doc_svg');
     const video = document.getElementById('cam_video');
     const previewImg = document.getElementById('cam_preview_img');
     const guide = document.getElementById('cam_guide_overlay');
     const capBtn = document.getElementById('cam_capture_btn');
+    const rotBtn = document.getElementById('cam_rotate_btn');
     const retakeBtn = document.getElementById('cam_retake_btn');
     const useBtn = document.getElementById('cam_use_btn');
     if (!video || !previewImg) return;
+
+    if (stage) {
+        if (isDoc) stage.classList.add('cam-stage-doc');
+        else stage.classList.remove('cam-stage-doc');
+    }
+    if (titleEl) titleEl.textContent = isDoc ? 'Supporting Document Camera' : 'Student Passport Photo Camera';
+    if (subEl) {
+        subEl.textContent = isDoc
+            ? 'Fit complete document inside rectangular frame (aspect ratio preserved, up to 1800 px legible JPEG)'
+            : 'Align face & shoulders inside the guide (cropped 1:1, max 400×400 JPEG)';
+    }
+    if (photoSvg) photoSvg.style.display = isDoc ? 'none' : 'block';
+    if (docSvg) docSvg.style.display = isDoc ? 'block' : 'none';
+    if (useBtn) useBtn.textContent = isDoc ? 'Use Document' : 'Use Photo';
+
     if (mode === 'captured') {
         video.style.display = 'none';
         if (guide) guide.style.display = 'none';
         previewImg.style.display = 'block';
         if (capBtn) capBtn.style.display = 'none';
+        if (rotBtn) rotBtn.style.display = isDoc ? 'inline-block' : 'none';
         if (retakeBtn) retakeBtn.style.display = 'inline-block';
         if (useBtn) useBtn.style.display = 'inline-block';
     } else {
@@ -2448,14 +3159,16 @@ function setCameraUiState(mode) {
         previewImg.style.display = 'none';
         previewImg.src = '';
         if (capBtn) { capBtn.style.display = 'inline-block'; capBtn.disabled = !stuState.cameraStream; }
+        if (rotBtn) rotBtn.style.display = 'none';
         if (retakeBtn) retakeBtn.style.display = 'none';
         if (useBtn) useBtn.style.display = 'none';
     }
 }
 
-async function openStudentCamera(target) {
+async function openStudentCamera(target, modeOverride) {
     releaseStudentCamera();
     stuState.cameraTarget = target;
+    stuState.cameraMode = modeOverride || ((target === 'admission_doc' || target === 'student_doc' || target === 'application_doc') ? 'DOCUMENT' : 'PHOTO');
     showCameraError(null);
     setCameraUiState('live');
     const metaEl = document.getElementById('cam-meta');
@@ -2463,14 +3176,17 @@ async function openStudentCamera(target) {
     document.getElementById('studentCameraModal').classList.add('open');
 
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-        showCameraError('Webcam capture is unavailable in this runtime. Please use Upload Photo instead.');
+        showCameraError('Webcam capture is unavailable in this runtime. Please use Upload File instead.');
         if (metaEl) metaEl.textContent = 'Camera API unavailable.';
         return;
     }
 
+    const isDoc = stuState.cameraMode === 'DOCUMENT';
     try {
         const stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+            video: isDoc
+                ? { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: 'environment' }
+                : { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
             audio: false,
         });
         if (!document.getElementById('studentCameraModal').classList.contains('open')) {
@@ -2483,7 +3199,11 @@ async function openStudentCamera(target) {
         video.onloadedmetadata = () => { try { video.play(); } catch (_) {} };
         const capBtn = document.getElementById('cam_capture_btn');
         if (capBtn) capBtn.disabled = false;
-        if (metaEl) metaEl.textContent = 'Webcam live — center student face inside guide and click Capture Photo.';
+        if (metaEl) {
+            metaEl.textContent = isDoc
+                ? 'Webcam live — place entire document inside guides and click Capture Photo.'
+                : 'Webcam live — center student face inside guide and click Capture Photo.';
+        }
     } catch (err) {
         releaseStudentCamera();
         const capBtn = document.getElementById('cam_capture_btn');
@@ -2491,6 +3211,26 @@ async function openStudentCamera(target) {
         showCameraError(friendlyCameraError(err));
         if (metaEl) metaEl.textContent = 'Camera unavailable.';
     }
+}
+
+async function _renderDocumentCaptureAtRotation(sourceCanvas, rotDeg) {
+    const file = await window.ErpDocs.captureAndCompressDocumentCanvas(sourceCanvas, {
+        maxLongSide: 1800,
+        targetMaxBytes: 480 * 1024,
+        rotationDeg: rotDeg,
+        filename: 'document_scan.jpg',
+    });
+    if (stuState.cameraPreviewUrl) {
+        try { URL.revokeObjectURL(stuState.cameraPreviewUrl); } catch (_) {}
+    }
+    stuState.cameraCapturedFile = file;
+    stuState.cameraPreviewUrl = URL.createObjectURL(file);
+    document.getElementById('cam_preview_img').src = stuState.cameraPreviewUrl;
+    setCameraUiState('captured');
+    const kb = Math.max(1, Math.round(file.size / 1024));
+    const dims = window.ErpDocs.computeFullDocumentDimensions(sourceCanvas.width, sourceCanvas.height, 1800, rotDeg);
+    document.getElementById('cam-meta').textContent =
+        `Captured full document (${dims.width}×${dims.height} px • ${kb} KB JPEG${rotDeg ? ` • ${rotDeg}°` : ''}). Review legibility, Rotate, Retake, or click Use Document.`;
 }
 
 async function captureStudentCameraPhoto() {
@@ -2501,6 +3241,17 @@ async function captureStudentCameraPhoto() {
     }
     showCameraError(null);
     try {
+        if (stuState.cameraMode === 'DOCUMENT') {
+            const snap = document.createElement('canvas');
+            snap.width = video.videoWidth;
+            snap.height = video.videoHeight;
+            snap.getContext('2d').drawImage(video, 0, 0, snap.width, snap.height);
+            stuState.cameraRawSnapshotCanvas = snap;
+            stuState.cameraRotationDeg = 0;
+            await _renderDocumentCaptureAtRotation(snap, 0);
+            return;
+        }
+
         const file = await window.ErpDocs.cropAndCompressSquareCanvas(video, {
             maxSize: 400,
             targetMaxBytes: 80 * 1024,
@@ -2521,15 +3272,29 @@ async function captureStudentCameraPhoto() {
     }
 }
 
+async function rotateStudentCameraPhoto() {
+    if (stuState.cameraMode !== 'DOCUMENT' || !stuState.cameraRawSnapshotCanvas) return;
+    stuState.cameraRotationDeg = (stuState.cameraRotationDeg + 90) % 360;
+    try {
+        await _renderDocumentCaptureAtRotation(stuState.cameraRawSnapshotCanvas, stuState.cameraRotationDeg);
+    } catch (err) {
+        showCameraError('Rotation failed: ' + err.message);
+    }
+}
+
 function retakeStudentCameraPhoto() {
     if (stuState.cameraPreviewUrl) {
         try { URL.revokeObjectURL(stuState.cameraPreviewUrl); } catch (_) {}
         stuState.cameraPreviewUrl = null;
     }
     stuState.cameraCapturedFile = null;
+    stuState.cameraRawSnapshotCanvas = null;
+    stuState.cameraRotationDeg = 0;
     showCameraError(null);
     setCameraUiState('live');
-    document.getElementById('cam-meta').textContent = 'Webcam live — align student and click Capture Photo.';
+    document.getElementById('cam-meta').textContent = stuState.cameraMode === 'DOCUMENT'
+        ? 'Webcam live — align full document and click Capture Photo.'
+        : 'Webcam live — align student and click Capture Photo.';
 }
 
 function applyCapturedStudentPhoto(target, file) {
@@ -2547,6 +3312,12 @@ function applyCapturedStudentPhoto(target, file) {
             if (imgEl) { imgEl.src = dataUrl; imgEl.style.display = 'block'; }
             if (phEl) phEl.style.display = 'none';
             if (stEl) stEl.textContent = `Ready (Webcam): ${file.name} (${kb} KB JPEG). Saved when admission is submitted.`;
+        } else if (target === 'admission_doc') {
+            const cat = document.getElementById('adm_doc_cat')?.value || 'DOCUMENT';
+            const fInp = document.getElementById('adm_doc_file');
+            if (fInp) fInp.value = '';
+            stuState.admQueuedDocs.push({ category: cat, file });
+            renderAdmDocQueue();
         } else if (target === 'student_profile') {
             stuState.spStagedPhotoFile = file;
             const fInp = document.getElementById('sp_photo_file');
@@ -2557,7 +3328,18 @@ function applyCapturedStudentPhoto(target, file) {
             if (photoImg) { photoImg.src = dataUrl; photoImg.style.display = 'block'; }
             if (photoInit) photoInit.style.display = 'none';
             if (stEl) stEl.textContent = `Ready to save (Webcam): ${file.name} (${kb} KB JPEG). Click Save Photo or Save Profile Changes.`;
-        } else if (target === 'application_modal') {
+        } else if (target === 'student_doc') {
+            stuState.spStagedDocFile = file;
+            const fInp = document.getElementById('sp_doc_file');
+            if (fInp) fInp.value = '';
+            const wrap = document.getElementById('sp_doc_preview_wrap');
+            const img = document.getElementById('sp_doc_preview_img');
+            const meta = document.getElementById('sp_doc_preview_meta');
+            const cat = document.getElementById('sp_doc_cat')?.value || 'DOCUMENT';
+            if (img) img.src = dataUrl;
+            if (meta) meta.textContent = `Captured [${cat}] (${kb} KB JPEG) — click Save / Upload Doc to persist.`;
+            if (wrap) wrap.style.display = 'flex';
+        } else if (target === 'application_modal' || (target === 'application_doc' && document.getElementById('ea_doc_cat')?.value === 'PHOTO')) {
             stuState.eaStagedPhotoFile = file;
             const imgEl = document.getElementById('ea_photo_preview');
             const phEl = document.getElementById('ea_photo_placeholder');
@@ -2566,7 +3348,18 @@ function applyCapturedStudentPhoto(target, file) {
             if (imgEl) { imgEl.src = dataUrl; imgEl.style.display = 'block'; }
             if (phEl) phEl.style.display = 'none';
             if (catEl) catEl.value = 'PHOTO';
-            if (stEl) stEl.textContent = `Captured ${kb} KB JPEG — click Upload / Save Photo or Save Application Changes.`;
+            if (stEl) stEl.textContent = `Captured ${kb} KB JPEG — click Save / Upload Document or Save Application Changes.`;
+        } else if (target === 'application_doc') {
+            stuState.eaStagedDocFile = file;
+            const fInp = document.getElementById('ea_doc_file');
+            if (fInp) fInp.value = '';
+            const wrap = document.getElementById('ea_doc_preview_wrap');
+            const img = document.getElementById('ea_doc_preview_img');
+            const meta = document.getElementById('ea_doc_preview_meta');
+            const cat = document.getElementById('ea_doc_cat')?.value || 'DOCUMENT';
+            if (img) img.src = dataUrl;
+            if (meta) meta.textContent = `Captured [${cat}] (${kb} KB JPEG) — click Save / Upload Document to persist.`;
+            if (wrap) wrap.style.display = 'flex';
         }
     };
     reader.readAsDataURL(file);
@@ -2601,5 +3394,7 @@ document.addEventListener('visibilitychange', () => {
 
 document.addEventListener('DOMContentLoaded', initStudentsPage);
 </script>
+{% include '_erp_supplementary_charge_modal.html' %}
+<script src="{{ url_for('static', filename='js/erp_supplementary_charge.js') }}"></script>
 </body>
 </html>

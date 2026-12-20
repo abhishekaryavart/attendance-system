@@ -30,10 +30,19 @@ from app.repositories.payment_repository import (
     VerifiedFamilyMemberRow,
 )
 from app.services.academic_helpers import parse_iso_date
-from app.services.billing_math import TWOPLACES, ZERO, money_str, to_money
+from app.utils.timezone import school_today_date
+from app.services.billing_math import (
+    TWOPLACES,
+    ZERO,
+    classify_invoice_period,
+    money_str,
+    summarize_classified_invoices,
+    to_money,
+)
 from app.services.id_generator import IDGenerator
 from app.services.school_branding_service import SchoolBrandingService
 from app.utils.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.utils.timezone import school_today_date
 from app.utils.validators import parse_positive_int, parse_uuid, require_non_empty_str
 
 MAX_MONEY = Decimal("9999999999.99")
@@ -391,7 +400,7 @@ def _validate_manual_mode_and_references(
     inst_date: date | None = None
     if payload.get("instrument_date") is not None:
         inst_date = parse_iso_date(payload.get("instrument_date"), "instrument_date")
-        if inst_date.year < 2000 or inst_date > (date.today() + timedelta(days=1)):
+        if inst_date.year < 2000 or inst_date > (school_today_date() + timedelta(days=1)):
             raise ValidationError(
                 "Field 'instrument_date' must be a realistic historical/current payment date.",
                 error_code="INVALID_INSTRUMENT_DATE",
@@ -775,10 +784,28 @@ def _serialize_outstanding_invoice(
     *,
     current_year_id: str | None,
     as_of_date: date,
+    current_year_start_date: date | None = None,
 ) -> dict[str, Any]:
     remaining = max(ZERO, to_money(row.total_amount - row.paid_amount - row.adjusted_amount))
     is_overdue = remaining > ZERO and (row.status == "OVERDUE" or row.due_date < as_of_date)
     is_prev = bool(current_year_id is not None and row.academic_year_id != current_year_id)
+    bp_start = getattr(row, "billing_period_start_date", None)
+    bp_end = getattr(row, "billing_period_end_date", None)
+    cls_info = classify_invoice_period(
+        as_of_date=as_of_date,
+        academic_year_id=row.academic_year_id,
+        current_year_id=current_year_id,
+        current_year_start_date=current_year_start_date,
+        academic_year_start_date=getattr(row, "academic_year_start_date", None),
+        academic_year_end_date=getattr(row, "academic_year_end_date", None),
+        academic_year_status=getattr(row, "academic_year_status", None),
+        is_previous_session=is_prev,
+        billing_period=row.billing_period,
+        period_start_date=bp_start,
+        period_end_date=bp_end,
+    )
+    eff_bp_start = cls_info["effective_period_start"]
+    eff_bp_end = cls_info["effective_period_end"]
     return {
         "invoice_id": row.id,
         "invoice_no": row.invoice_no,
@@ -787,14 +814,40 @@ def _serialize_outstanding_invoice(
         "academic_year_name": row.academic_year_name,
         "is_previous_session": is_prev,
         "billing_period": row.billing_period,
+        "billing_period_id": getattr(row, "billing_period_id", None),
+        "billing_period_name": getattr(row, "billing_period_name", None),
+        "billing_period_type": getattr(row, "billing_period_type", None),
+        "billing_period_start_date": eff_bp_start.isoformat() if eff_bp_start else None,
+        "billing_period_end_date": eff_bp_end.isoformat() if eff_bp_end else None,
+        "period_bucket": cls_info["period_bucket"],
+        "is_previous_dues": cls_info["is_previous_dues"],
+        "is_current_month": cls_info["is_current_month"],
+        "is_upcoming": cls_info["is_upcoming"],
+        "classification_metadata_complete": cls_info["metadata_complete"],
         "issue_date": row.issue_date.isoformat(),
         "due_date": row.due_date.isoformat(),
         "total_amount": money_str(row.total_amount),
         "paid_amount": money_str(row.paid_amount),
         "adjusted_amount": money_str(row.adjusted_amount),
+        "total_settled_amount": money_str(to_money(row.paid_amount + row.adjusted_amount)),
         "remaining_amount": money_str(remaining),
         "status": row.status,
         "is_overdue": is_overdue,
+    }
+
+
+def _outstanding_row_to_classification_item(row: OutstandingInvoiceRow) -> dict[str, Any]:
+    return {
+        "student_id": row.student_id,
+        "academic_year_id": row.academic_year_id,
+        "academic_year_start_date": getattr(row, "academic_year_start_date", None),
+        "academic_year_end_date": getattr(row, "academic_year_end_date", None),
+        "academic_year_status": getattr(row, "academic_year_status", None),
+        "billing_period": row.billing_period,
+        "period_start_date": getattr(row, "billing_period_start_date", None),
+        "period_end_date": getattr(row, "billing_period_end_date", None),
+        "period_type": getattr(row, "billing_period_type", None),
+        "remaining_amount": max(ZERO, to_money(row.total_amount - row.paid_amount - row.adjusted_amount)),
     }
 
 
@@ -867,9 +920,11 @@ def _serialize_payment_record(
         "payment_no": row.payment_no,
         "status": row.status,
         "payment_mode": row.payment_mode,
+        "total_amount": money_str(row.total_amount),
         "total_received_amount": money_str(row.total_amount),
         "allocated_amount": money_str(row.allocated_amount),
         "advance_amount": money_str(row.advance_amount),
+        "student_name": row.student_name or row.advance_student_name,
         "is_advance_only": bool(row.allocated_amount == ZERO and row.advance_amount > ZERO),
         "refunded_amount": money_str(row.refunded_amount),
         "net_settled_amount": money_str(net_settled),
@@ -954,6 +1009,10 @@ def _serialize_payment_record(
             "actor_role": row.collected_by_role,
         },
         "academic_session_attribution": session_attr,
+        "receipt_id": row.receipt_id,
+        "receipt_no": row.receipt_no,
+        "receipt_status": row.receipt_status,
+        "is_advance_only": bool(row.allocated_amount == ZERO and row.advance_amount > ZERO),
         "receipt": (
             {
                 "receipt_id": row.receipt_id,
@@ -985,6 +1044,19 @@ def _serialize_payment_record(
                 "allocation_count": cnt,
             }
             for sid, (amt, cnt) in sorted(by_student_alloc.items())
+        ],
+        "allocations": [
+            {
+                "invoice_id": m.invoice_id,
+                "invoice_no": m.invoice_no,
+                "student_id": m.student_id,
+                "academic_year_id": m.academic_year_id,
+                "academic_year_code": m.academic_year_code,
+                "billing_period": m.billing_period,
+                "allocated_amount": money_str(m.allocated_amount),
+            }
+            for m in meta_rows
+            if (m.invoice_id is not None and (filter_student_id is None or m.student_id == filter_student_id))
         ],
         **(
             {
@@ -1084,7 +1156,7 @@ class PaymentService:
         norm_student = parse_uuid(student_id, "student_id")
         safe_limit = parse_positive_int(limit, "limit", minimum=1, maximum=100)
         safe_offset = parse_positive_int(offset, "offset", minimum=0, maximum=100000)
-        eff_date = as_of_date or date.today()
+        eff_date = as_of_date or school_today_date()
 
         with self._db.connection() as conn:
             with conn.cursor() as cur:
@@ -1094,6 +1166,7 @@ class PaymentService:
 
                 current_session = self._repo.get_current_academic_session(cur, norm_school)
                 current_year_id = current_session.id if current_session else None
+                current_year_start = getattr(current_session, "start_date", None) if current_session else None
                 enrollment = self._repo.get_current_student_enrollment(cur, norm_school, norm_student)
 
                 total_count, total_out, current_out, prev_out = self._repo.get_student_outstanding_summary(
@@ -1102,21 +1175,58 @@ class PaymentService:
                 rows = self._repo.list_student_outstanding_invoices(
                     cur, norm_school, norm_student, limit=safe_limit, offset=safe_offset
                 )
+                cls_loader = getattr(self._repo, "list_all_outstanding_classification_rows", None)
+                if callable(cls_loader):
+                    cls_rows = cls_loader(cur, norm_school, [norm_student])
+                    breakdown = summarize_classified_invoices(
+                        cls_rows,
+                        as_of_date=eff_date,
+                        current_year_id=current_year_id,
+                        current_year_start_date=current_year_start,
+                    )
+                else:
+                    fallback_rows = [_outstanding_row_to_classification_item(r) for r in rows]
+                    breakdown = summarize_classified_invoices(
+                        fallback_rows,
+                        as_of_date=eff_date,
+                        current_year_id=current_year_id,
+                        current_year_start_date=current_year_start,
+                    )
+                    if (safe_offset + len(rows)) < total_count:
+                        breakdown["classification_complete"] = False
+                items_by_inv = (
+                    self._repo.list_invoice_items_by_invoice_ids(cur, norm_school, [r.id for r in rows])
+                    if rows
+                    else {}
+                )
 
         invoices = [
-            _serialize_outstanding_invoice(
-                r, current_year_id=current_year_id, as_of_date=eff_date
-            )
+            {
+                **_serialize_outstanding_invoice(
+                    r,
+                    current_year_id=current_year_id,
+                    as_of_date=eff_date,
+                    current_year_start_date=current_year_start,
+                ),
+                **({"items": items_by_inv[r.id]} if r.id in items_by_inv else {}),
+            }
             for r in rows
         ]
 
         return {
             "student": _build_student_summary(student, current_session, enrollment),
+            "as_of_date": eff_date.isoformat(),
             "total_outstanding": money_str(total_out),
             "summary": {
                 "total_outstanding": money_str(total_out),
                 "current_session_outstanding": money_str(current_out),
                 "previous_session_outstanding": money_str(prev_out),
+                "previous_dues_outstanding": money_str(breakdown["previous_dues_outstanding"]),
+                "current_month_outstanding": money_str(breakdown["current_month_outstanding"]),
+                "total_payable_outstanding": money_str(breakdown["total_payable_outstanding"]),
+                "upcoming_outstanding": money_str(breakdown["upcoming_outstanding"]),
+                "unclassified_outstanding": money_str(breakdown["unclassified_outstanding"]),
+                "classification_complete": bool(breakdown["classification_complete"]),
             },
             "invoices": invoices,
             "pagination": {
@@ -2733,7 +2843,7 @@ class PaymentService:
         safe_stu_offset = parse_positive_int(student_offset, "offset", minimum=0, maximum=100000)
         safe_inv_limit = parse_positive_int(invoice_limit, "invoice_limit", minimum=1, maximum=100)
         safe_inv_offset = parse_positive_int(invoice_offset, "invoice_offset", minimum=0, maximum=100000)
-        eff_date = as_of_date or date.today()
+        eff_date = as_of_date or school_today_date()
 
         with self._db.connection() as conn:
             with conn.cursor() as cur:
@@ -2745,6 +2855,7 @@ class PaymentService:
 
                 current_session = self._repo.get_current_academic_session(cur, norm_school)
                 current_year_id = current_session.id if current_session else None
+                current_year_start = getattr(current_session, "start_date", None) if current_session else None
 
                 raw_members = self._repo.list_active_family_members_for_guardians(
                     cur, norm_school, [norm_guardian]
@@ -2773,6 +2884,25 @@ class PaymentService:
                     invoice_limit=safe_inv_limit,
                     invoice_offset=safe_inv_offset,
                 )
+                cls_loader = getattr(self._repo, "list_all_outstanding_classification_rows", None)
+                all_cls_rows: list[dict[str, Any]] = []
+                using_full_cls = False
+                if callable(cls_loader) and all_student_ids:
+                    all_cls_rows = cls_loader(cur, norm_school, all_student_ids)
+                    using_full_cls = True
+                elif all_student_ids:
+                    for stu_rows in invoices_map.values():
+                        all_cls_rows.extend(_outstanding_row_to_classification_item(r) for r in stu_rows)
+                cls_by_stu: dict[str, list[dict[str, Any]]] = {}
+                for cr in all_cls_rows:
+                    cls_by_stu.setdefault(cr["student_id"], []).append(cr)
+
+                all_paged_inv_ids = [inv.id for invs in invoices_map.values() for inv in invs]
+                fam_items_by_inv = (
+                    self._repo.list_invoice_items_by_invoice_ids(cur, norm_school, all_paged_inv_ids)
+                    if all_paged_inv_ids
+                    else {}
+                )
 
         family_inv_count = 0
         family_total_out = ZERO
@@ -2784,6 +2914,14 @@ class PaymentService:
             family_total_out = to_money(family_total_out + tot)
             family_curr_out = to_money(family_curr_out + curr)
             family_prev_out = to_money(family_prev_out + prev)
+        fam_breakdown = summarize_classified_invoices(
+            all_cls_rows,
+            as_of_date=eff_date,
+            current_year_id=current_year_id,
+            current_year_start_date=current_year_start,
+        )
+        if not using_full_cls and (len(paged_members) < len(all_student_ids)):
+            fam_breakdown["classification_complete"] = False
 
         page_students_inv_count = 0
         page_students_total_out = ZERO
@@ -2799,9 +2937,15 @@ class PaymentService:
 
             inv_rows = invoices_map.get(m.student_id, [])
             inv_items = [
-                _serialize_outstanding_invoice(
-                    inv, current_year_id=current_year_id, as_of_date=eff_date
-                )
+                {
+                    **_serialize_outstanding_invoice(
+                        inv,
+                        current_year_id=current_year_id,
+                        as_of_date=eff_date,
+                        current_year_start_date=current_year_start,
+                    ),
+                    **({"items": fam_items_by_inv[inv.id]} if inv.id in fam_items_by_inv else {}),
+                }
                 for inv in inv_rows
             ]
             for inv in inv_rows:
@@ -2812,6 +2956,17 @@ class PaymentService:
             has_more_inv = (safe_inv_offset + len(inv_items)) < cnt
             if has_more_inv:
                 any_student_has_more_invoices = True
+
+            stu_breakdown = summarize_classified_invoices(
+                cls_by_stu.get(m.student_id, []),
+                as_of_date=eff_date,
+                current_year_id=current_year_id,
+                current_year_start_date=current_year_start,
+            )
+            if not using_full_cls and has_more_inv:
+                stu_breakdown["classification_complete"] = False
+            if not using_full_cls and has_more_inv:
+                fam_breakdown["classification_complete"] = False
 
             enr = enrollments_map.get(m.student_id)
             serialized_students.append(
@@ -2832,6 +2987,12 @@ class PaymentService:
                         "total_outstanding": money_str(s_tot),
                         "current_session_outstanding": money_str(s_curr),
                         "previous_session_outstanding": money_str(s_prev),
+                        "previous_dues_outstanding": money_str(stu_breakdown["previous_dues_outstanding"]),
+                        "current_month_outstanding": money_str(stu_breakdown["current_month_outstanding"]),
+                        "total_payable_outstanding": money_str(stu_breakdown["total_payable_outstanding"]),
+                        "upcoming_outstanding": money_str(stu_breakdown["upcoming_outstanding"]),
+                        "unclassified_outstanding": money_str(stu_breakdown["unclassified_outstanding"]),
+                        "classification_complete": bool(stu_breakdown["classification_complete"]),
                     },
                     "invoices": inv_items,
                     "invoice_pagination": {
@@ -2851,6 +3012,7 @@ class PaymentService:
                 "full_name": g_row.full_name,
                 "is_active": True,
             },
+            "as_of_date": eff_date.isoformat(),
             "family_payment_eligible": family_eligible,
             "family_eligibility_reason": (
                 "Verified active guardian authorizes combined family fee viewing across linked students."
@@ -2869,6 +3031,12 @@ class PaymentService:
                 "total_outstanding": money_str(family_total_out),
                 "current_session_outstanding": money_str(family_curr_out),
                 "previous_session_outstanding": money_str(family_prev_out),
+                "previous_dues_outstanding": money_str(fam_breakdown["previous_dues_outstanding"]),
+                "current_month_outstanding": money_str(fam_breakdown["current_month_outstanding"]),
+                "total_payable_outstanding": money_str(fam_breakdown["total_payable_outstanding"]),
+                "upcoming_outstanding": money_str(fam_breakdown["upcoming_outstanding"]),
+                "unclassified_outstanding": money_str(fam_breakdown["unclassified_outstanding"]),
+                "classification_complete": bool(fam_breakdown["classification_complete"]),
             },
             "page_summary": {
                 "is_complete_family_total": False,

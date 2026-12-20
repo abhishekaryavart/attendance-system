@@ -794,9 +794,22 @@ def _serialize_receipt_record(
     is_void = row.status == "VOID"
     status_pres = _build_status_presentation(row)
     is_active_confirmation = status_pres["is_active_payment_confirmation"]
+    curr_status_block = _build_current_payment_status_block(row, refund_summaries=refund_summaries)
+    display_student_name = row.student_name or row.advance_student_name
     payload: dict[str, Any] = {
         "receipt_id": row.id,
         "receipt_no": row.receipt_no,
+        "payment_id": row.payment_id,
+        "payment_no": row.payment_no,
+        "payment_mode": row.payment_mode,
+        "payment_status": row.payment_status,
+        "total_amount": money_str(row.total_amount),
+        "received_amount": money_str(row.total_amount),
+        "allocated_amount": money_str(row.payment_allocated_amount),
+        "advance_amount": money_str(row.payment_advance_amount),
+        "refunded_amount": money_str(row.payment_refunded_amount),
+        "net_settled_amount": curr_status_block["net_settled_amount"],
+        "student_name": display_student_name,
         "status": row.status,
         "is_active_payment_confirmation": is_active_confirmation,
         "status_presentation": status_pres,
@@ -811,6 +824,8 @@ def _serialize_receipt_record(
             "is_immutable_snapshot": True,
             "is_active_payment_confirmation": is_active_confirmation,
             "receipt_no": row.receipt_no,
+            "payment_id": row.payment_id,
+            "payment_no": row.payment_no,
             "issued_at": issued_iso,
             "total_amount": money_str(row.total_amount),
             "allocated_amount": money_str(row.payment_allocated_amount),
@@ -838,7 +853,7 @@ def _serialize_receipt_record(
             ),
         },
         "cheque_details": _build_cheque_details_block(row),
-        "current_payment_status": _build_current_payment_status_block(row, refund_summaries=refund_summaries),
+        "current_payment_status": curr_status_block,
         "payer_guardian": (
             {"guardian_id": row.payer_guardian_id, "full_name": row.guardian_name}
             if row.payer_guardian_id is not None
@@ -1484,11 +1499,15 @@ class ReceiptService:
                     "is_active_payment_confirmation": status_pres["is_active_payment_confirmation"],
                     "receipt_id": row.id,
                     "receipt_no": row.receipt_no,
-                    "payment_no": row.payment_no,
+                    "receipt_type": _classify_receipt_type(row),
+                    "payment_id": row.payment_id,
+                    "payment_no": pay_snap.get("payment_no") or row.payment_no,
                     "issued_at": issued_iso,
+                    "total_amount": money_str(row.total_amount),
                     "total_received_amount": money_str(row.total_amount),
                     "fresh_payment_amount": money_str(row.total_amount),
                     "allocated_amount": money_str(row.payment_allocated_amount),
+                    "advance_amount": money_str(row.payment_advance_amount),
                     "newly_collected_advance_amount": money_str(row.payment_advance_amount),
                     "payer_name": row.payer_name,
                     "payment_mode": pay_snap.get("payment_mode") or row.payment_mode,
@@ -1511,3 +1530,132 @@ class ReceiptService:
             },
         }
         return _sanitize_payload_strings(doc_payload)
+
+    def get_receipt_share_contacts(
+        self,
+        *,
+        school_id: str,
+        actor_id: str,
+        actor_role: str,
+        receipt_id: str,
+    ) -> dict[str, Any]:
+        """Return explicitly linked guardian contact options for desktop receipt sharing."""
+        norm_school = parse_uuid(school_id, "school_id")
+        norm_actor = parse_uuid(actor_id, "actor_id")
+        norm_role = require_non_empty_str(actor_role, "actor_role", 30).upper()
+        norm_receipt = parse_uuid(receipt_id, "receipt_id")
+        cashier_actor_id = norm_actor if norm_role == "CASHIER" else None
+
+        try:
+            with self._db.connection() as conn:
+                with conn.cursor() as cur:
+                    row = self._repo.get_receipt_detail(
+                        cur,
+                        school_id=norm_school,
+                        receipt_id=norm_receipt,
+                        cashier_actor_id=cashier_actor_id,
+                    )
+                    if row is None:
+                        raise NotFoundError("Receipt record not found.", error_code="RECEIPT_NOT_FOUND")
+
+                    meta_rows = self._payment_repo.get_allocation_metadata_for_payments(
+                        cur,
+                        school_id=norm_school,
+                        payment_ids=[row.payment_id],
+                    )
+                    pay_snap = row.payment_snapshot if isinstance(row.payment_snapshot, dict) else {}
+                    snap_students = pay_snap.get("students") if isinstance(pay_snap.get("students"), list) else []
+                    involved_students: list[str] = []
+                    seen_students: set[str] = set()
+                    for sid_candidate in (
+                        [row.primary_student_id, row.advance_student_id]
+                        + [m.student_id for m in meta_rows]
+                        + [s.get("student_id") for s in snap_students if isinstance(s, dict)]
+                    ):
+                        if sid_candidate and str(sid_candidate) not in seen_students:
+                            seen_students.add(str(sid_candidate))
+                            involved_students.append(str(sid_candidate))
+
+                    linked_guardians_fn = getattr(self._repo, "list_linked_guardians_for_students", None)
+                    linked_guardian_rows = (
+                        linked_guardians_fn(cur, school_id=norm_school, student_ids=involved_students)
+                        if callable(linked_guardians_fn) and involved_students
+                        else []
+                    )
+                    payer_guardian_fn = getattr(self._repo, "get_guardian_contact_by_id", None)
+                    payer_guardian_row = (
+                        payer_guardian_fn(cur, school_id=norm_school, guardian_id=row.payer_guardian_id)
+                        if callable(payer_guardian_fn) and row.payer_guardian_id
+                        else None
+                    )
+        except psycopg2.Error as exc:
+            raise sanitize_db_error(exc) from exc
+
+        guardian_contacts: list[dict[str, Any]] = []
+        seen_grd_ids: set[str] = set()
+        for gr in linked_guardian_rows or []:
+            if not isinstance(gr, dict):
+                continue
+            gid = str(gr.get("guardian_id") or "").strip()
+            if gid and gid in seen_grd_ids:
+                for existing_g in guardian_contacts:
+                    if existing_g.get("guardian_id") == gid:
+                        if gr.get("is_primary_contact"):
+                            existing_g["is_primary_contact"] = True
+                        if gr.get("is_fee_payer"):
+                            existing_g["is_fee_payer"] = True
+                        break
+                continue
+            if gid:
+                seen_grd_ids.add(gid)
+            guardian_contacts.append(
+                {
+                    "guardian_id": gid or None,
+                    "student_id": gr.get("student_id"),
+                    "full_name": gr.get("full_name"),
+                    "relationship": gr.get("relationship"),
+                    "mobile": gr.get("mobile"),
+                    "alternate_mobile": gr.get("alternate_mobile"),
+                    "email": gr.get("email"),
+                    "whatsapp_no": gr.get("whatsapp_no"),
+                    "is_primary_contact": bool(gr.get("is_primary_contact")),
+                    "is_fee_payer": bool(gr.get("is_fee_payer")),
+                }
+            )
+
+        if payer_guardian_row and isinstance(payer_guardian_row, dict):
+            pgid = str(payer_guardian_row.get("guardian_id") or "").strip()
+            if pgid and pgid not in seen_grd_ids:
+                seen_grd_ids.add(pgid)
+                guardian_contacts.append(
+                    {
+                        "guardian_id": pgid,
+                        "student_id": None,
+                        "full_name": payer_guardian_row.get("full_name"),
+                        "relationship": "PAYER",
+                        "mobile": payer_guardian_row.get("mobile"),
+                        "alternate_mobile": payer_guardian_row.get("alternate_mobile"),
+                        "email": payer_guardian_row.get("email"),
+                        "whatsapp_no": payer_guardian_row.get("whatsapp_no"),
+                        "is_primary_contact": False,
+                        "is_fee_payer": True,
+                    }
+                )
+
+        guardian_contacts.sort(
+            key=lambda g: (
+                0 if g.get("whatsapp_no") else 1,
+                0 if g.get("is_primary_contact") else 1,
+                0 if (row.payer_guardian_id and g.get("guardian_id") == row.payer_guardian_id) else 1,
+                0 if g.get("is_fee_payer") else 1,
+            )
+        )
+        return _sanitize_payload_strings(
+            {
+                "receipt_id": row.id,
+                "receipt_no": row.receipt_no,
+                "student_ids": involved_students,
+                "guardian_contacts": guardian_contacts,
+                "relationship_inference_used": False,
+            }
+        )

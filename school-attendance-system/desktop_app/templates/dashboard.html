@@ -215,7 +215,7 @@
             <!-- ERP School Dashboard Overview (Step 13A.2) -->
             {% if not is_super_admin and erp_dashboard and erp_dashboard.get('widgets') %}
             {% set w = erp_dashboard.get('widgets') %}
-            <div class="table-card" style="border-radius: 12px; border: 1px solid #d1d5db; background: #ffffff; margin-bottom: 1.75rem; padding: 1.25rem 1.5rem;">
+            <section class="erp-overview-section" style="border-radius: 12px; border: 1px solid #d1d5db; background: #ffffff; margin-bottom: 1.5rem; padding: 1.25rem 1.4rem; box-shadow: var(--shadow); flex: 0 0 auto; overflow: visible;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
                     <div>
                         <h2 style="font-size: 1.1rem; font-weight: 700; color: #1e3a8a;">School ERP Overview</h2>
@@ -345,7 +345,7 @@
                     </div>
 
                     {% if w_att.get('status') == 'AVAILABLE' and w_att.get('data') and w_att['data'].get('total_marked', 0) > 0 %}
-                    <div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.9rem; background: #ffffff; max-height: 185px;">
+                    <div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.9rem; background: #ffffff; min-height: 185px; height: 185px; position: relative;">
                         <canvas id="erpStudentAttChart" height="120"></canvas>
                     </div>
                     <script>
@@ -374,24 +374,39 @@
                     </script>
                     {% endif %}
                 </div>
-            </div>
+            </section>
             {% elif not is_super_admin and erp_dashboard_error %}
-            <div style="background: #f8fafc; border: 1px solid #cbd5e1; color: #475569; padding: 0.85rem 1.1rem; border-radius: 10px; margin-bottom: 1.5rem; font-size: 0.88rem;">
-                <strong>ERP Dashboard Status ({{ erp_dashboard_error.get('code') }}):</strong> {{ erp_dashboard_error.get('message') }}
+            <div id="erp_dashboard_status_banner" style="background: #f8fafc; border: 1px solid #cbd5e1; color: #475569; padding: 0.85rem 1.1rem; border-radius: 10px; margin-bottom: 1.5rem; font-size: 0.88rem; display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap;">
+                <div style="flex: 1 1 420px;">
+                    <strong>ERP Dashboard Status ({{ erp_dashboard_error.get('code') }}):</strong> {{ erp_dashboard_error.get('message') }}
+                    {% if erp_dashboard_error.get('recovery_hint') %}
+                    <div style="margin-top: 0.3rem; font-size: 0.82rem; color: #334155;">{{ erp_dashboard_error.get('recovery_hint') }}</div>
+                    {% endif %}
+                    {% if erp_dashboard_error.get('endpoint') or erp_dashboard_error.get('request_id') %}
+                    <span style="display:block; margin-top:0.25rem; font-size:0.78rem; color:#64748b;">
+                        {% if erp_dashboard_error.get('endpoint') %}Endpoint: <code>{{ erp_dashboard_error.get('endpoint') }}</code>{% endif %}
+                        {% if erp_dashboard_error.get('endpoint') and erp_dashboard_error.get('request_id') %} · {% endif %}
+                        {% if erp_dashboard_error.get('request_id') %}Request ID: <code>{{ erp_dashboard_error.get('request_id') }}</code>{% endif %}
+                    </span>
+                    {% endif %}
+                </div>
+                <div style="display: flex; align-items: center; gap: 0.5rem;">
+                    <button type="button" id="dashboard_reconnect_erp_btn" class="btn btn-secondary" onclick="reconnectErpSession(this)" style="font-size: 0.82rem; padding: 0.45rem 0.85rem; white-space: nowrap;">Reconnect ERP</button>
+                </div>
             </div>
             {% endif %}
 
             <!-- Recent Activity Table -->
-            <div class="table-card" style="border-radius: 12px; border: 1px solid #d1d5db; background: #ffffff;">
+            <section class="table-card" style="border-radius: 12px; border: 1px solid #d1d5db; background: #ffffff; flex: 0 0 auto; overflow: visible;">
                 <div
-                    style="padding: 1.25rem 1.5rem; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; background: #eff6ff;">
+                    style="padding: 1.1rem 1.4rem; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; background: #eff6ff; border-top-left-radius: 12px; border-top-right-radius: 12px;">
                     <h2 style="font-size: 1.1rem; font-weight: 700; color: #1e3a8a;">Today's Attendance Stream</h2>
                     <span class="badge"
                         style="background-color: #fef9c3; color: #a16207; border: 1px solid #facc15;">Live Sync</span>
                 </div>
                 <div class="table-scrollable-container"
-                    style="max-height: 480px; overflow-y: auto; border-bottom: 1px solid #e2e8f0;">
-                    <table class="custom-table" style="width: 100%; border-collapse: separate; border-spacing: 0;">
+                    style="max-height: clamp(260px, 44vh, 480px); overflow-x: auto; overflow-y: auto; border-bottom: 1px solid #e2e8f0; border-bottom-left-radius: 12px; border-bottom-right-radius: 12px;">
+                    <table class="custom-table" style="width: 100%; min-width: 720px; border-collapse: separate; border-spacing: 0;">
                         <thead style="position: sticky; top: 0; z-index: 10;">
                             <tr style="background-color: #fafafa;">
                                 <th
@@ -484,11 +499,36 @@
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </section>
         </main>
     </div>
 
     <script>
+        async function reconnectErpSession(btnEl) {
+            const btn = btnEl || document.getElementById('dashboard_reconnect_erp_btn');
+            const origText = btn ? btn.textContent : 'Reconnect ERP';
+            if (btn) { btn.disabled = true; btn.textContent = 'Reconnecting...'; }
+            try {
+                const csrfMeta = document.querySelector('meta[name="desktop-csrf-token"]');
+                const headers = { 'Content-Type': 'application/json' };
+                if (csrfMeta && csrfMeta.content) {
+                    headers['X-CSRF-Token'] = csrfMeta.content;
+                }
+                const res = await fetch('/api/desktop/erp/reconnect', { method: 'POST', headers });
+                const body = await res.json().catch(() => ({}));
+                if (res.ok && body.success) {
+                    if (window.showToast) window.showToast(body.message || 'ERP connection restored.', 'success');
+                    setTimeout(() => window.location.reload(), 300);
+                } else {
+                    const msg = (body.error && body.error.message) || 'ERP backend is still unreachable. Check your staging tunnel.';
+                    if (window.showToast) window.showToast(msg, 'error');
+                }
+            } catch (_e) {
+                if (window.showToast) window.showToast('Unable to contact desktop portal for ERP reconnect.', 'error');
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = origText; }
+            }
+        }
         // Sidebar toggle handled by main.js
         // Dashboard-specific performance marker
         console.info('[NavPerf] Dashboard HTML rendered at', performance.now().toFixed(0), 'ms');

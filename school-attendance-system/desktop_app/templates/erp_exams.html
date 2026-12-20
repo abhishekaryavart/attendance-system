@@ -207,12 +207,16 @@ async function exApi(url, method = 'GET', jsonBody = null) {
 }
 
 async function initExams() {
+    const master = window.ErpCentralCache ? await window.ErpCentralCache.getMaster() : {};
+    const cachedSearch = window.ErpCentralCache && master.status && master.status.stage2_ready
+        ? await window.ErpCentralCache.search({ q: '', limit: 100 })
+        : null;
     const [ayRes, clsRes, subRes, secRes, stuRes] = await Promise.all([
-        exApi('/api/desktop/erp/academics/sessions'),
-        exApi('/api/desktop/erp/academics/classes'),
+        (master.academic_sessions || []).length ? Promise.resolve({ data: { sessions: master.academic_sessions } }) : exApi('/api/desktop/erp/academics/sessions'),
+        (master.classes || []).length ? Promise.resolve({ data: { classes: master.classes } }) : exApi('/api/desktop/erp/academics/classes'),
         exApi('/api/desktop/erp/academics/subjects'),
-        exApi('/api/desktop/erp/academics/sections'),
-        exApi('/api/desktop/erp/students?limit=100')
+        (master.sections || []).length ? Promise.resolve({ data: { sections: master.sections } }) : exApi('/api/desktop/erp/academics/sections'),
+        cachedSearch && (cachedSearch.students || []).length ? Promise.resolve({ data: { students: cachedSearch.students } }) : exApi('/api/desktop/erp/students?limit=100')
     ]);
     const sessions = (ayRes.data && (ayRes.data.sessions || ayRes.data.items)) || [];
     const classes = (clsRes.data && (clsRes.data.classes || clsRes.data.items)) || [];

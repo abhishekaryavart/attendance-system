@@ -1,0 +1,821 @@
+-- ============================================================================
+-- ERP Database Migration 019: Payment & Financial Extensions
+-- Target Database: erp_db (Configured via ERP_DATABASE_URL)
+-- Depends on: 001_core.sql, 005_students.sql, 006_billing.sql, 007_payments.sql,
+--             017_billing_and_fee_extensions.sql, 018_school_settings_and_branding.sql
+--
+-- Scope (all additive; Migrations 001-018 untouched):
+--   Part A — Conditionally Approved
+--     A1. payment_preview_batches
+--     A2. student_advance_credits & advance_credit_applications
+--     A3. receipts: branding_snapshot + payment_snapshot + immutability trigger
+--     A4. erp_validate_payment_allocation() — BEFORE INSERT trigger on payment_allocations
+--     A5. payments: refunded_amount, reversal cols, academic_year_id; refunds + fee_adjustments
+--         idempotency + rejection metadata; erp_validate_refund_integrity()
+--   Part B — Explicitly Approved
+--     B1. payments.payment_mode extended CHECK (NEFT, RTGS, IMPS, OTHER added; recording-only)
+--         refunds.refund_mode extended CHECK (NEFT, RTGS, IMPS, OTHER added)
+--     B2. payments: BOUNCED status + cheque lifecycle columns + pending_allocation_plan JSONB
+--         chk_payments_refund_reversal_exclusive
+--         erp_verify_payment_allocation_sum() updated for pre-clearance BOUNCED exemption
+--     B3. cashier_daily_closings (new immutable table with math CHECK constraints)
+--         id_entity_types seed row for CASHIER_CLOSING / CLS
+--
+-- PERMANENT RULE: All payment modes are manual recording options only.
+-- No payment gateway, banking API, or automatic verification is implemented.
+-- See erp_database/PROJECT_RULES.md Section 12.
+-- ============================================================================
+
+-- ============================================================================
+-- PART A1 — payment_preview_batches
+-- Actor-bound two-phase preview for payment collection.
+-- A preview can only be executed by the same actor (created_by) who created it.
+-- Opportunistic bounded cleanup (LIMIT 200) runs at preview creation time
+-- without background workers, deleting rows expired > 24 hours ago.
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS payment_preview_batches (
+    id                   UUID           PRIMARY KEY DEFAULT gen_random_uuid(),
+    school_id            UUID           NOT NULL REFERENCES school_registry(id) ON DELETE RESTRICT,
+    created_by           UUID           NOT NULL,
+    created_by_role      VARCHAR(30)    NOT NULL,
+    payer_guardian_id    UUID,
+    primary_student_id   UUID,
+    advance_student_id   UUID,
+    is_family_payment    BOOLEAN        NOT NULL DEFAULT FALSE,
+    payment_mode         VARCHAR(30)    NOT NULL,
+    total_amount         NUMERIC(12, 2) NOT NULL CHECK (total_amount > 0),
+    allocated_amount     NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (allocated_amount >= 0),
+    advance_amount       NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (advance_amount >= 0),
+    preview_hash         VARCHAR(64)    NOT NULL,
+    state_fingerprint    VARCHAR(64)    NOT NULL,
+    preview_payload      JSONB          NOT NULL DEFAULT '{}'::jsonb,
+    preview_expires_at   TIMESTAMPTZ    NOT NULL,
+    status               VARCHAR(20)    NOT NULL DEFAULT 'PREVIEWED'
+                             CHECK (status IN ('PREVIEWED', 'EXECUTED', 'EXPIRED', 'CANCELLED')),
+    idempotency_key      VARCHAR(120),
+    executed_payment_id  UUID,
+    executed_at          TIMESTAMPTZ,
+    created_at           TIMESTAMPTZ    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at           TIMESTAMPTZ    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_ppb_split CHECK (allocated_amount + advance_amount = total_amount),
+    CONSTRAINT chk_ppb_adv_student CHECK (advance_amount = 0 OR advance_student_id IS NOT NULL),
+    CONSTRAINT uq_ppb_school_id UNIQUE (school_id, id),
+    CONSTRAINT fk_ppb_guardian
+        FOREIGN KEY (school_id, payer_guardian_id)
+        REFERENCES guardians(school_id, id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ppb_student
+        FOREIGN KEY (school_id, primary_student_id)
+        REFERENCES students(school_id, id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ppb_adv_student
+        FOREIGN KEY (school_id, advance_student_id)
+        REFERENCES students(school_id, id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ppb_exec_payment
+        FOREIGN KEY (school_id, executed_payment_id)
+        REFERENCES payments(school_id, id) ON DELETE RESTRICT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ppb_school_idemp
+    ON payment_preview_batches (school_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_ppb_school_status_expires
+    ON payment_preview_batches (school_id, status, preview_expires_at);
+
+CREATE INDEX IF NOT EXISTS idx_ppb_created_by
+    ON payment_preview_batches (school_id, created_by);
+
+DROP TRIGGER IF EXISTS trg_payment_preview_batches_updated_at ON payment_preview_batches;
+CREATE TRIGGER trg_payment_preview_batches_updated_at
+    BEFORE UPDATE ON payment_preview_batches
+    FOR EACH ROW EXECUTE FUNCTION erp_set_updated_at();
+
+-- ============================================================================
+-- PART A2 — student_advance_credits
+-- One row per advance-amount payment. Tracks utilized/refunded/reversed balances.
+-- SELECT ... FOR UPDATE on this row prevents concurrent double-spend.
+-- student_fee_ledger remains the immutable chronological journal; this table
+-- is the lockable sub-account updated in the SAME transaction as ledger entries.
+-- Zero automatic sibling transfer; advance_student_id must match.
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS student_advance_credits (
+    id                 UUID           PRIMARY KEY DEFAULT gen_random_uuid(),
+    school_id          UUID           NOT NULL REFERENCES school_registry(id) ON DELETE RESTRICT,
+    student_id         UUID           NOT NULL,
+    source_payment_id  UUID           NOT NULL,
+    academic_year_id   UUID,                      -- Informational origin; balance carries forward
+    original_amount    NUMERIC(12, 2) NOT NULL CHECK (original_amount > 0),
+    utilized_amount    NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (utilized_amount >= 0),
+    refunded_amount    NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (refunded_amount >= 0),
+    reversed_amount    NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (reversed_amount >= 0),
+    status             VARCHAR(20)    NOT NULL DEFAULT 'AVAILABLE'
+                           CHECK (status IN ('AVAILABLE', 'EXHAUSTED', 'REFUNDED', 'REVERSED')),
+    created_by         UUID           NOT NULL,
+    created_at         TIMESTAMPTZ    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at         TIMESTAMPTZ    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_sac_balance_cap
+        CHECK (utilized_amount + refunded_amount + reversed_amount <= original_amount),
+    CONSTRAINT uq_sac_school_id UNIQUE (school_id, id),
+    CONSTRAINT uq_sac_source_payment UNIQUE (school_id, source_payment_id),
+    CONSTRAINT fk_sac_student
+        FOREIGN KEY (school_id, student_id)
+        REFERENCES students(school_id, id) ON DELETE RESTRICT,
+    CONSTRAINT fk_sac_payment
+        FOREIGN KEY (school_id, source_payment_id)
+        REFERENCES payments(school_id, id) ON DELETE RESTRICT,
+    CONSTRAINT fk_sac_year
+        FOREIGN KEY (school_id, academic_year_id)
+        REFERENCES academic_years(school_id, id) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_sac_student_status
+    ON student_advance_credits (school_id, student_id, status);
+
+DROP TRIGGER IF EXISTS trg_student_advance_credits_updated_at ON student_advance_credits;
+CREATE TRIGGER trg_student_advance_credits_updated_at
+    BEFORE UPDATE ON student_advance_credits
+    FOR EACH ROW EXECUTE FUNCTION erp_set_updated_at();
+
+-- ============================================================================
+-- PART A2b — advance_credit_applications (append-only)
+-- Records each application of advance credit to a specific invoice.
+-- Trigger enforces student cross-ownership and blocks DRAFT/VOID/PAID invoices.
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS advance_credit_applications (
+    id                 UUID           PRIMARY KEY DEFAULT gen_random_uuid(),
+    school_id          UUID           NOT NULL REFERENCES school_registry(id) ON DELETE RESTRICT,
+    advance_credit_id  UUID           NOT NULL,
+    student_id         UUID           NOT NULL,
+    invoice_id         UUID           NOT NULL,
+    applied_amount     NUMERIC(12, 2) NOT NULL CHECK (applied_amount > 0),
+    idempotency_key    VARCHAR(120),
+    remarks            TEXT,
+    applied_by         UUID           NOT NULL,
+    applied_at         TIMESTAMPTZ    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at         TIMESTAMPTZ    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at         TIMESTAMPTZ    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_aca_school_id UNIQUE (school_id, id),
+    CONSTRAINT fk_aca_credit
+        FOREIGN KEY (school_id, advance_credit_id)
+        REFERENCES student_advance_credits(school_id, id) ON DELETE RESTRICT,
+    CONSTRAINT fk_aca_student
+        FOREIGN KEY (school_id, student_id)
+        REFERENCES students(school_id, id) ON DELETE RESTRICT,
+    CONSTRAINT fk_aca_invoice
+        FOREIGN KEY (school_id, invoice_id)
+        REFERENCES fee_invoices(school_id, id) ON DELETE RESTRICT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_aca_idemp
+    ON advance_credit_applications (school_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_aca_credit
+    ON advance_credit_applications (school_id, advance_credit_id);
+
+CREATE INDEX IF NOT EXISTS idx_aca_student_invoice
+    ON advance_credit_applications (school_id, student_id, invoice_id);
+
+-- Append-only: prevent UPDATE and DELETE
+DROP TRIGGER IF EXISTS trg_advance_credit_applications_immutable ON advance_credit_applications;
+CREATE TRIGGER trg_advance_credit_applications_immutable
+    BEFORE UPDATE OR DELETE ON advance_credit_applications
+    FOR EACH ROW EXECUTE FUNCTION erp_prevent_ledger_mutation();
+
+-- Validate cross-ownership: credit.student_id = invoice.student_id
+-- and block application to DRAFT / VOID / PAID invoices
+CREATE OR REPLACE FUNCTION erp_validate_advance_application()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_credit RECORD;
+    v_inv    RECORD;
+BEGIN
+    SELECT student_id, school_id
+    INTO v_credit
+    FROM student_advance_credits
+    WHERE school_id = NEW.school_id AND id = NEW.advance_credit_id
+    FOR UPDATE;                               -- lock advance row to prevent double-spend
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'ADVANCE_CREDIT_NOT_FOUND: advance_credit_id % not found in school %.',
+            NEW.advance_credit_id, NEW.school_id;
+    END IF;
+
+    IF v_credit.student_id <> NEW.student_id THEN
+        RAISE EXCEPTION 'ADVANCE_CREDIT_STUDENT_MISMATCH: advance credit belongs to a different student; '
+            'automatic cross-student transfer is prohibited.';
+    END IF;
+
+    SELECT student_id, school_id, status
+    INTO v_inv
+    FROM fee_invoices
+    WHERE school_id = NEW.school_id AND id = NEW.invoice_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'INVOICE_NOT_FOUND: invoice_id % not found in school %.',
+            NEW.invoice_id, NEW.school_id;
+    END IF;
+
+    IF v_inv.student_id <> NEW.student_id THEN
+        RAISE EXCEPTION 'INVOICE_STUDENT_MISMATCH: invoice does not belong to student %; '
+            'automatic cross-student advance application is prohibited.', NEW.student_id;
+    END IF;
+
+    IF v_inv.status IN ('DRAFT', 'VOID', 'PAID') THEN
+        RAISE EXCEPTION 'INVALID_INVOICE_STATUS: Advance cannot be applied to a % invoice.',
+            v_inv.status;
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_validate_advance_application ON advance_credit_applications;
+CREATE TRIGGER trg_validate_advance_application
+    BEFORE INSERT ON advance_credit_applications
+    FOR EACH ROW EXECUTE FUNCTION erp_validate_advance_application();
+
+-- ============================================================================
+-- PART A3 — receipts: branding_snapshot + payment_snapshot + immutability
+-- Snapshots are captured at receipt issuance; they cannot be altered afterwards.
+-- Pre-019 receipts have empty {} snapshots and are never fabricated.
+-- ============================================================================
+
+ALTER TABLE receipts
+    ADD COLUMN IF NOT EXISTS branding_snapshot  JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS payment_snapshot   JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+CREATE OR REPLACE FUNCTION erp_protect_receipt_immutability()
+RETURNS TRIGGER AS $$
+BEGIN
+    -- Block DELETE unconditionally
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'RECEIPT_DELETE_PROHIBITED: Receipt % cannot be deleted; void it instead.',
+            OLD.receipt_no;
+    END IF;
+
+    -- Only permitted UPDATE: ACTIVE -> VOID with reason + actor
+    IF TG_OP = 'UPDATE' THEN
+
+        -- Block mutation of immutable financial/identity fields
+        IF NEW.receipt_no IS DISTINCT FROM OLD.receipt_no
+           OR NEW.payment_id IS DISTINCT FROM OLD.payment_id
+           OR NEW.payer_name IS DISTINCT FROM OLD.payer_name
+           OR NEW.total_amount IS DISTINCT FROM OLD.total_amount
+           OR NEW.allocation_snapshot IS DISTINCT FROM OLD.allocation_snapshot
+           OR NEW.issued_by IS DISTINCT FROM OLD.issued_by
+           OR NEW.issued_at IS DISTINCT FROM OLD.issued_at THEN
+            RAISE EXCEPTION 'RECEIPT_FIELD_IMMUTABLE: Core receipt fields cannot be modified after issuance (receipt %).',
+                OLD.receipt_no;
+        END IF;
+
+        -- Block snapshot mutation once non-empty
+        IF OLD.branding_snapshot <> '{}'::jsonb
+           AND NEW.branding_snapshot IS DISTINCT FROM OLD.branding_snapshot THEN
+            RAISE EXCEPTION 'RECEIPT_BRANDING_SNAPSHOT_IMMUTABLE: branding_snapshot cannot be changed after capture (receipt %).',
+                OLD.receipt_no;
+        END IF;
+
+        IF OLD.payment_snapshot <> '{}'::jsonb
+           AND NEW.payment_snapshot IS DISTINCT FROM OLD.payment_snapshot THEN
+            RAISE EXCEPTION 'RECEIPT_PAYMENT_SNAPSHOT_IMMUTABLE: payment_snapshot cannot be changed after capture (receipt %).',
+                OLD.receipt_no;
+        END IF;
+
+        -- Only allow ACTIVE -> VOID with valid void metadata
+        IF NEW.status = 'VOID' AND OLD.status = 'ACTIVE' THEN
+            IF NEW.void_reason IS NULL OR btrim(NEW.void_reason) = '' THEN
+                RAISE EXCEPTION 'RECEIPT_VOID_REASON_REQUIRED: void_reason must be set when voiding a receipt.';
+            END IF;
+            IF NEW.voided_by IS NULL THEN
+                RAISE EXCEPTION 'RECEIPT_VOID_ACTOR_REQUIRED: voided_by must be set when voiding a receipt.';
+            END IF;
+        END IF;
+
+        -- Block any other status change
+        IF NEW.status IS DISTINCT FROM OLD.status
+           AND NOT (OLD.status = 'ACTIVE' AND NEW.status = 'VOID') THEN
+            RAISE EXCEPTION 'RECEIPT_STATUS_TRANSITION_INVALID: Only ACTIVE -> VOID is permitted.';
+        END IF;
+
+    END IF;
+
+    RETURN COALESCE(NEW, OLD);
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_protect_receipt_immutability ON receipts;
+CREATE TRIGGER trg_protect_receipt_immutability
+    BEFORE UPDATE OR DELETE ON receipts
+    FOR EACH ROW EXECUTE FUNCTION erp_protect_receipt_immutability();
+
+-- ============================================================================
+-- PART A4 — erp_validate_payment_allocation()
+-- BEFORE INSERT trigger on payment_allocations.
+-- Verifies invoice belongs to the correct (school_id, student_id) pair
+-- and rejects DRAFT / VOID invoices.
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION erp_validate_payment_allocation()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_inv RECORD;
+BEGIN
+    SELECT student_id, school_id, status
+    INTO v_inv
+    FROM fee_invoices
+    WHERE school_id = NEW.school_id AND id = NEW.invoice_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'ALLOCATION_INVOICE_NOT_FOUND: invoice_id % not found in school %.',
+            NEW.invoice_id, NEW.school_id;
+    END IF;
+
+    IF v_inv.student_id <> NEW.student_id THEN
+        RAISE EXCEPTION 'ALLOCATION_STUDENT_MISMATCH: invoice % belongs to student %, not %.',
+            NEW.invoice_id, v_inv.student_id, NEW.student_id;
+    END IF;
+
+    IF v_inv.status IN ('DRAFT', 'VOID') THEN
+        RAISE EXCEPTION 'ALLOCATION_INVALID_INVOICE_STATUS: Cannot allocate payment to a % invoice.',
+            v_inv.status;
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_validate_payment_allocation ON payment_allocations;
+CREATE TRIGGER trg_validate_payment_allocation
+    BEFORE INSERT ON payment_allocations
+    FOR EACH ROW EXECUTE FUNCTION erp_validate_payment_allocation();
+
+-- ============================================================================
+-- PART A5 — payments: refund/reversal tracking columns
+-- ============================================================================
+
+ALTER TABLE payments
+    ADD COLUMN IF NOT EXISTS academic_year_id          UUID,
+    ADD COLUMN IF NOT EXISTS refunded_amount           NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    ADD COLUMN IF NOT EXISTS reversed_at               TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS reversed_by               UUID,
+    ADD COLUMN IF NOT EXISTS reversal_reason           TEXT,
+    ADD COLUMN IF NOT EXISTS reversal_idempotency_key  VARCHAR(120);
+
+ALTER TABLE payments
+    DROP CONSTRAINT IF EXISTS chk_payments_refund_amount,
+    DROP CONSTRAINT IF EXISTS fk_payments_academic_year;
+
+ALTER TABLE payments
+    ADD CONSTRAINT chk_payments_refund_amount
+        CHECK (refunded_amount >= 0 AND refunded_amount <= total_amount),
+    ADD CONSTRAINT fk_payments_academic_year
+        FOREIGN KEY (school_id, academic_year_id)
+        REFERENCES academic_years(school_id, id) ON DELETE RESTRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_reversal_idemp
+    ON payments (school_id, reversal_idempotency_key)
+    WHERE reversal_idempotency_key IS NOT NULL;
+
+-- ============================================================================
+-- PART A5b — refunds: idempotency + rejection metadata + integrity trigger
+-- ============================================================================
+
+ALTER TABLE refunds
+    ADD COLUMN IF NOT EXISTS idempotency_key   VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS completed_by      UUID,
+    ADD COLUMN IF NOT EXISTS rejected_by       UUID,
+    ADD COLUMN IF NOT EXISTS rejected_at       TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS rejection_reason  TEXT;
+
+-- Partial unique index: one idempotency_key per school
+CREATE UNIQUE INDEX IF NOT EXISTS uq_refunds_school_idemp
+    ON refunds (school_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+
+-- Guard trigger: validates refund against parent payment
+CREATE OR REPLACE FUNCTION erp_validate_refund_integrity()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_pay         RECORD;
+    v_total_ref   NUMERIC(12, 2);
+BEGIN
+    SELECT id, total_amount, status, school_id, refunded_amount
+    INTO v_pay
+    FROM payments
+    WHERE school_id = NEW.school_id AND id = NEW.payment_id
+    FOR UPDATE;              -- prevent concurrent over-refund
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'REFUND_PAYMENT_NOT_FOUND: payment_id % not found in school %.',
+            NEW.payment_id, NEW.school_id;
+    END IF;
+
+    IF v_pay.status IN ('PENDING', 'FAILED', 'REVERSED', 'BOUNCED') THEN
+        RAISE EXCEPTION 'REFUND_INVALID_PAYMENT_STATUS: Cannot refund a % payment.',
+            v_pay.status;
+    END IF;
+
+    -- Verify student/invoice ownership
+    IF NEW.invoice_id IS NOT NULL THEN
+        PERFORM 1
+        FROM payment_allocations
+        WHERE school_id = NEW.school_id
+          AND payment_id = NEW.payment_id
+          AND invoice_id = NEW.invoice_id
+          AND student_id = NEW.student_id;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'REFUND_ALLOCATION_MISMATCH: invoice % was not part of payment % for student %.',
+                NEW.invoice_id, NEW.payment_id, NEW.student_id;
+        END IF;
+    END IF;
+
+    -- Cumulative refund cap
+    SELECT COALESCE(SUM(amount), 0.00)
+    INTO v_total_ref
+    FROM refunds
+    WHERE school_id = NEW.school_id
+      AND payment_id = NEW.payment_id
+      AND status IN ('REQUESTED', 'APPROVED', 'PROCESSED')
+      AND id <> COALESCE(NEW.id, gen_random_uuid()); -- exclude current row on update
+
+    IF (v_total_ref + NEW.amount) > v_pay.total_amount THEN
+        RAISE EXCEPTION 'REFUND_EXCEEDS_PAYMENT: cumulative refund (%.2f + %.2f) exceeds payment total %.2f.',
+            v_total_ref, NEW.amount, v_pay.total_amount;
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_validate_refund_integrity ON refunds;
+CREATE TRIGGER trg_validate_refund_integrity
+    BEFORE INSERT ON refunds
+    FOR EACH ROW EXECUTE FUNCTION erp_validate_refund_integrity();
+
+-- ============================================================================
+-- PART A5c — fee_adjustments: idempotency + rejection metadata
+-- ============================================================================
+
+ALTER TABLE fee_adjustments
+    ADD COLUMN IF NOT EXISTS idempotency_key   VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS rejected_by       UUID,
+    ADD COLUMN IF NOT EXISTS rejected_at       TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS rejection_reason  TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fee_adjustments_school_idemp
+    ON fee_adjustments (school_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION erp_validate_fee_adjustment()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_inv RECORD;
+BEGIN
+    SELECT student_id, school_id, status
+    INTO v_inv
+    FROM fee_invoices
+    WHERE school_id = NEW.school_id AND id = NEW.invoice_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'ADJUSTMENT_INVOICE_NOT_FOUND: invoice_id % not found in school %.',
+            NEW.invoice_id, NEW.school_id;
+    END IF;
+
+    IF v_inv.student_id <> NEW.student_id THEN
+        RAISE EXCEPTION 'ADJUSTMENT_STUDENT_MISMATCH: invoice % does not belong to student %.',
+            NEW.invoice_id, NEW.student_id;
+    END IF;
+
+    IF v_inv.status IN ('DRAFT', 'VOID') THEN
+        RAISE EXCEPTION 'ADJUSTMENT_INVALID_INVOICE_STATUS: Cannot adjust a % invoice.',
+            v_inv.status;
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_validate_fee_adjustment ON fee_adjustments;
+CREATE TRIGGER trg_validate_fee_adjustment
+    BEFORE INSERT ON fee_adjustments
+    FOR EACH ROW EXECUTE FUNCTION erp_validate_fee_adjustment();
+
+-- ============================================================================
+-- PART B1 — Extended payment_mode and refund_mode CHECK constraints
+-- Recording-only options. ONLINE_GATEWAY retained in SQL CHECK only for 007
+-- rollback compatibility; rejected at service layer.
+-- ============================================================================
+
+ALTER TABLE payments
+    DROP CONSTRAINT IF EXISTS payments_payment_mode_check,
+    DROP CONSTRAINT IF EXISTS chk_payments_payment_mode;
+
+ALTER TABLE payments
+    ADD CONSTRAINT chk_payments_payment_mode
+        CHECK (payment_mode IN (
+            'CASH', 'UPI', 'CARD', 'BANK_TRANSFER',
+            'NEFT', 'RTGS', 'IMPS',
+            'CHEQUE', 'OTHER',
+            'ONLINE_GATEWAY'   -- retained for 007 rollback compat; rejected at service layer
+        ));
+
+ALTER TABLE refunds
+    DROP CONSTRAINT IF EXISTS refunds_refund_mode_check,
+    DROP CONSTRAINT IF EXISTS chk_refunds_refund_mode;
+
+ALTER TABLE refunds
+    ADD CONSTRAINT chk_refunds_refund_mode
+        CHECK (refund_mode IN (
+            'CASH', 'BANK_TRANSFER',
+            'NEFT', 'RTGS', 'IMPS',
+            'UPI', 'CHEQUE_REVERSAL',
+            'OTHER'
+        ));
+
+-- ============================================================================
+-- PART B2 — payments: BOUNCED status + cheque lifecycle columns
+-- ============================================================================
+
+-- B2a: Add BOUNCED to payments.status CHECK
+ALTER TABLE payments
+    DROP CONSTRAINT IF EXISTS payments_status_check,
+    DROP CONSTRAINT IF EXISTS chk_payments_status;
+
+ALTER TABLE payments
+    ADD CONSTRAINT chk_payments_status
+        CHECK (status IN (
+            'COMPLETED', 'PENDING', 'FAILED',
+            'REVERSED', 'REFUNDED', 'PARTIALLY_REFUNDED',
+            'BOUNCED'
+        ));
+
+-- B2b: Cheque lifecycle columns (all nullable; only relevant for payment_mode = 'CHEQUE')
+ALTER TABLE payments
+    ADD COLUMN IF NOT EXISTS deposit_date              DATE,
+    ADD COLUMN IF NOT EXISTS cleared_date              DATE,
+    ADD COLUMN IF NOT EXISTS cleared_at                TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS cleared_by                UUID,
+    ADD COLUMN IF NOT EXISTS clearance_idempotency_key VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS bounced_date              DATE,
+    ADD COLUMN IF NOT EXISTS bounced_at                TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS bounced_by                UUID,
+    ADD COLUMN IF NOT EXISTS bounce_reason             TEXT,
+    ADD COLUMN IF NOT EXISTS bounce_idempotency_key    VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS pending_allocation_plan   JSONB;
+
+-- Partial unique indexes for idempotent clearance and bounce operations
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_clearance_idemp
+    ON payments (school_id, clearance_idempotency_key)
+    WHERE clearance_idempotency_key IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_bounce_idemp
+    ON payments (school_id, bounce_idempotency_key)
+    WHERE bounce_idempotency_key IS NOT NULL;
+
+-- B2c: Prevent a reversed payment from also having refunded_amount > 0
+ALTER TABLE payments
+    DROP CONSTRAINT IF EXISTS chk_payments_refund_reversal_exclusive;
+
+ALTER TABLE payments
+    ADD CONSTRAINT chk_payments_refund_reversal_exclusive
+        CHECK (
+            status <> 'REVERSED'
+            OR refunded_amount = 0.00
+        );
+
+-- B2d: Update erp_verify_payment_allocation_sum() to handle pre-clearance BOUNCED
+-- A PENDING or pre-clearance BOUNCED cheque (cleared_at IS NULL) has zero allocation
+-- rows and must be exempted. Post-clearance BOUNCED (cleared_at IS NOT NULL) has
+-- allocation rows and must enforce sum equality.
+CREATE OR REPLACE FUNCTION erp_verify_payment_allocation_sum()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_payment_id UUID;
+    v_pay        RECORD;
+    v_alloc_sum  NUMERIC(12, 2);
+BEGIN
+    IF TG_TABLE_NAME = 'payments' THEN
+        v_payment_id := NEW.id;
+    ELSE
+        v_payment_id := COALESCE(NEW.payment_id, OLD.payment_id);
+    END IF;
+
+    SELECT id, total_amount, allocated_amount, advance_amount, status, cleared_at
+    INTO v_pay
+    FROM payments
+    WHERE id = v_payment_id;
+
+    -- Exempt:
+    --   PENDING / FAILED payments (no allocations yet)
+    --   Pre-clearance BOUNCED (cheque bounced before bank cleared it; cleared_at IS NULL)
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
+    IF v_pay.status IN ('PENDING', 'FAILED') THEN
+        RETURN NULL;
+    END IF;
+
+    IF v_pay.status = 'BOUNCED' AND v_pay.cleared_at IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT COALESCE(SUM(allocated_amount), 0.00)
+    INTO v_alloc_sum
+    FROM payment_allocations
+    WHERE payment_id = v_payment_id;
+
+    IF v_alloc_sum <> v_pay.allocated_amount
+       OR (v_alloc_sum + v_pay.advance_amount) <> v_pay.total_amount THEN
+        RAISE EXCEPTION
+            'Payment % allocation sum mismatch: sum(allocations)=%, '
+            'declared_allocated=%, advance=%, total=%',
+            v_payment_id, v_alloc_sum,
+            v_pay.allocated_amount, v_pay.advance_amount, v_pay.total_amount;
+    END IF;
+
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Triggers referencing this function are already in place from 007; DROP+CREATE
+-- ensures the updated function body takes effect without touching trigger names.
+DROP TRIGGER IF EXISTS trg_verify_payment_sum_on_alloc ON payment_allocations;
+CREATE CONSTRAINT TRIGGER trg_verify_payment_sum_on_alloc
+    AFTER INSERT OR UPDATE OR DELETE ON payment_allocations
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION erp_verify_payment_allocation_sum();
+
+DROP TRIGGER IF EXISTS trg_verify_payment_sum_on_payment ON payments;
+CREATE CONSTRAINT TRIGGER trg_verify_payment_sum_on_payment
+    AFTER INSERT OR UPDATE OF total_amount, allocated_amount, advance_amount, status ON payments
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION erp_verify_payment_allocation_sum();
+
+-- ============================================================================
+-- PART B3 — cashier_daily_closings (new immutable table)
+-- Records physical CASH reconciliation per cashier per business date.
+-- UPI / Card / NEFT / RTGS / IMPS / Bank Transfer / Cheque are stored in
+-- non_cash_summary_snapshot (informational JSONB only) and are NEVER added to
+-- physical cash totals.
+-- Math integrity enforced at DB level via CHECK constraints.
+-- Only SUBMITTED -> APPROVED transition is permitted after creation.
+-- ============================================================================
+
+-- Seed CASHIER_CLOSING entity type for IDGenerator (CLS prefix, 6-digit padding)
+INSERT INTO id_entity_types (entity_type, default_prefix_code, default_pad_length, description)
+VALUES (
+    'CASHIER_CLOSING',
+    'CLS',
+    6,
+    'Cashier Daily Closing ID: {SCHOOL_CODE}-CLS-000001'
+)
+ON CONFLICT (entity_type) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS cashier_daily_closings (
+    id                           UUID           PRIMARY KEY DEFAULT gen_random_uuid(),
+    school_id                    UUID           NOT NULL REFERENCES school_registry(id) ON DELETE RESTRICT,
+    closing_no                   VARCHAR(40)    NOT NULL,          -- {SCHOOL_CODE}-CLS-000001
+    cashier_id                   UUID           NOT NULL,          -- erp_users.id or staff_registry.id
+    cashier_role                 VARCHAR(30)    NOT NULL
+                                     CHECK (cashier_role IN ('CASHIER', 'TEACHER_ADMIN')),
+    cashier_code                 VARCHAR(40),
+    business_date                DATE           NOT NULL,
+    -- Opening cash: explicitly supplied by cashier (NULL if not applicable).
+    -- NEVER fabricated or auto-computed from previous day.
+    opening_cash_amount          NUMERIC(12, 2) CHECK (opening_cash_amount IS NULL OR opening_cash_amount >= 0),
+    -- Confirmed CASH collections on business_date (payment_mode = 'CASH', status IN ('COMPLETED','PARTIALLY_REFUNDED','REFUNDED'))
+    confirmed_cash_collections   NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (confirmed_cash_collections >= 0),
+    -- PROCESSED cash refunds issued on business_date (refund_mode = 'CASH')
+    cash_refunds_outflow         NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (cash_refunds_outflow >= 0),
+    -- Signed (+/-) authorized cash correction. Must have reason + authorizing actor if non-zero.
+    authorized_cash_corrections  NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    correction_reason            TEXT,
+    correction_authorized_by     UUID,
+    -- expected = opening + collections - refunds + corrections
+    expected_closing_cash        NUMERIC(12, 2) NOT NULL,
+    -- Physically counted cash in drawer/safe at close of day
+    actual_counted_cash          NUMERIC(12, 2) NOT NULL CHECK (actual_counted_cash >= 0),
+    -- Signed difference: positive = surplus, negative = shortage
+    difference_amount            NUMERIC(12, 2) NOT NULL,
+    -- Informational non-cash breakdown (UPI/Card/Bank/Cheque totals). Never added to cash math.
+    non_cash_summary_snapshot    JSONB          NOT NULL DEFAULT '{}'::jsonb,
+    status                       VARCHAR(20)    NOT NULL DEFAULT 'SUBMITTED'
+                                     CHECK (status IN ('SUBMITTED', 'APPROVED')),
+    closing_remarks              TEXT,
+    closed_at                    TIMESTAMPTZ    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    approved_by                  UUID,          -- TEACHER_ADMIN who approved
+    approved_at                  TIMESTAMPTZ,
+    approval_remarks             TEXT,
+    idempotency_key              VARCHAR(120),
+    created_at                   TIMESTAMPTZ    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at                   TIMESTAMPTZ    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- Authoritative math check constraints
+    CONSTRAINT chk_cdc_expected_math CHECK (
+        expected_closing_cash = COALESCE(opening_cash_amount, 0.00)
+                              + confirmed_cash_collections
+                              - cash_refunds_outflow
+                              + authorized_cash_corrections
+    ),
+    CONSTRAINT chk_cdc_diff_math CHECK (
+        difference_amount = actual_counted_cash - expected_closing_cash
+    ),
+    -- Correction requires reason + authorizing actor when non-zero
+    CONSTRAINT chk_cdc_correction_auth CHECK (
+        authorized_cash_corrections = 0.00
+        OR (
+            correction_reason IS NOT NULL
+            AND btrim(correction_reason) <> ''
+            AND correction_authorized_by IS NOT NULL
+        )
+    ),
+    CONSTRAINT uq_cdc_school_id UNIQUE (school_id, id),
+    CONSTRAINT uq_cdc_school_no UNIQUE (school_id, closing_no),
+    -- One closing per cashier per business day per school
+    CONSTRAINT uq_cdc_school_cashier_date UNIQUE (school_id, cashier_id, business_date)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_cdc_school_idemp
+    ON cashier_daily_closings (school_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_cdc_school_date
+    ON cashier_daily_closings (school_id, business_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_cdc_school_cashier
+    ON cashier_daily_closings (school_id, cashier_id, business_date DESC);
+
+-- Immutability trigger: blocks DELETE; blocks all financial field mutations;
+-- permits only SUBMITTED -> APPROVED setting approved_by + approved_at.
+CREATE OR REPLACE FUNCTION erp_protect_cashier_daily_closing()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'CASHIER_CLOSING_DELETE_PROHIBITED: Cashier daily closings are immutable records; % cannot be deleted.',
+            OLD.closing_no;
+    END IF;
+
+    IF TG_OP = 'UPDATE' THEN
+
+        -- Block mutation of all financial and identity fields
+        IF NEW.closing_no IS DISTINCT FROM OLD.closing_no
+           OR NEW.cashier_id IS DISTINCT FROM OLD.cashier_id
+           OR NEW.business_date IS DISTINCT FROM OLD.business_date
+           OR NEW.opening_cash_amount IS DISTINCT FROM OLD.opening_cash_amount
+           OR NEW.confirmed_cash_collections IS DISTINCT FROM OLD.confirmed_cash_collections
+           OR NEW.cash_refunds_outflow IS DISTINCT FROM OLD.cash_refunds_outflow
+           OR NEW.authorized_cash_corrections IS DISTINCT FROM OLD.authorized_cash_corrections
+           OR NEW.expected_closing_cash IS DISTINCT FROM OLD.expected_closing_cash
+           OR NEW.actual_counted_cash IS DISTINCT FROM OLD.actual_counted_cash
+           OR NEW.difference_amount IS DISTINCT FROM OLD.difference_amount
+           OR NEW.closed_at IS DISTINCT FROM OLD.closed_at THEN
+            RAISE EXCEPTION 'CASHIER_CLOSING_FIELD_IMMUTABLE: Financial fields in cashier daily closing % cannot be modified.',
+                OLD.closing_no;
+        END IF;
+
+        -- Only allow SUBMITTED -> APPROVED transition
+        IF NEW.status IS DISTINCT FROM OLD.status THEN
+            IF NOT (OLD.status = 'SUBMITTED' AND NEW.status = 'APPROVED') THEN
+                RAISE EXCEPTION 'CASHIER_CLOSING_STATUS_INVALID: Only SUBMITTED -> APPROVED transition is permitted (closing %).',
+                    OLD.closing_no;
+            END IF;
+            IF NEW.approved_by IS NULL THEN
+                RAISE EXCEPTION 'CASHIER_CLOSING_APPROVER_REQUIRED: approved_by must be set when approving closing %.',
+                    OLD.closing_no;
+            END IF;
+        END IF;
+
+    END IF;
+
+    RETURN COALESCE(NEW, OLD);
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_protect_cashier_daily_closing ON cashier_daily_closings;
+CREATE TRIGGER trg_protect_cashier_daily_closing
+    BEFORE UPDATE OR DELETE ON cashier_daily_closings
+    FOR EACH ROW EXECUTE FUNCTION erp_protect_cashier_daily_closing();
+
+DROP TRIGGER IF EXISTS trg_cashier_daily_closings_updated_at ON cashier_daily_closings;
+CREATE TRIGGER trg_cashier_daily_closings_updated_at
+    BEFORE UPDATE ON cashier_daily_closings
+    FOR EACH ROW EXECUTE FUNCTION erp_set_updated_at();
+
+-- ============================================================================
+-- Record migration version
+-- ============================================================================
+
+INSERT INTO erp_migrations (version, description, applied_at)
+VALUES (
+    19,
+    'Payment and financial extensions: payment_preview_batches, student_advance_credits, '
+    'advance_credit_applications, receipt snapshots and immutability, payment allocation '
+    'validation, refund and adjustment integrity, extended payment/refund modes (manual '
+    'recording only — no payment gateway), cheque lifecycle columns and BOUNCED status, '
+    'cashier_daily_closings.',
+    CURRENT_TIMESTAMP
+)
+ON CONFLICT (version) DO NOTHING;

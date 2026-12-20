@@ -25,6 +25,7 @@ from app.services.invoice_service import serialize_invoice
 from app.services.school_branding_service import SchoolBrandingService
 from app.services.student_profile_helpers import parse_bool_flag
 from app.utils.exceptions import ConflictError, NotFoundError, ValidationError
+from app.utils.timezone import school_today_date
 from app.utils.validators import parse_uuid, require_non_empty_str
 
 VALID_CALC_TYPES = frozenset({"FIXED", "PERCENTAGE", "PER_DAY"})
@@ -231,7 +232,7 @@ class LateFeeService:
 
         rule_id = parse_uuid(payload.get("rule_id"), "rule_id")
         lf_head_id = parse_uuid(payload.get("late_fee_head_id"), "late_fee_head_id")
-        as_of = parse_iso_date(payload["as_of_date"], "as_of_date") if payload.get("as_of_date") else date.today()
+        as_of = parse_iso_date(payload["as_of_date"], "as_of_date") if payload.get("as_of_date") else school_today_date()
 
         try:
             with self._db.transaction() as conn:

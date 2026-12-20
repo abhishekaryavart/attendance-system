@@ -65,6 +65,13 @@ class OutstandingInvoiceRow:
     adjusted_amount: Decimal
     status: str
     updated_at: datetime
+    academic_year_end_date: date | None = None
+    academic_year_status: str | None = None
+    billing_period_id: str | None = None
+    billing_period_name: str | None = None
+    billing_period_type: str | None = None
+    billing_period_start_date: date | None = None
+    billing_period_end_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -242,6 +249,9 @@ class PaymentAllocationMetaRow:
     academic_year_code: str
     academic_year_name: str
     allocated_amount: Decimal
+    invoice_id: str | None = None
+    invoice_no: str | None = None
+    billing_period: str | None = None
 
 
 @dataclass(frozen=True)
@@ -417,15 +427,30 @@ class PaymentRepository(BaseRepository):
                    fi.academic_year_id::text, ay.year_code, ay.name, ay.start_date,
                    fi.billing_period, fi.issue_date, fi.due_date,
                    fi.total_amount, fi.paid_amount, fi.adjusted_amount,
-                   fi.status, fi.updated_at
+                   fi.status, fi.updated_at,
+                   ay.end_date, ay.status,
+                   COALESCE(bp.id, bp_code.id)::text,
+                   COALESCE(bp.name, bp_code.name),
+                   COALESCE(bp.period_type, bp_code.period_type),
+                   COALESCE(bp.start_date, bp_code.start_date),
+                   COALESCE(bp.end_date, bp_code.end_date)
             FROM fee_invoices fi
             JOIN academic_years ay
               ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
+            LEFT JOIN billing_periods bp
+              ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+            LEFT JOIN billing_periods bp_code
+              ON fi.billing_period_id IS NULL
+             AND bp_code.school_id = fi.school_id
+             AND bp_code.academic_year_id = fi.academic_year_id
+             AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
             WHERE fi.school_id = %s
               AND fi.student_id = %s
               AND fi.status NOT IN ('DRAFT', 'VOID', 'PAID')
               AND (fi.total_amount - fi.paid_amount - fi.adjusted_amount) > 0.00
-            ORDER BY ay.start_date ASC, fi.due_date ASC, fi.issue_date ASC, fi.invoice_no ASC, fi.id ASC
+            ORDER BY ay.start_date ASC,
+                     COALESCE(bp.start_date, bp_code.start_date, fi.due_date) ASC,
+                     fi.due_date ASC, fi.issue_date ASC, fi.invoice_no ASC, fi.id ASC
             LIMIT %s OFFSET %s;
             """,
             (school_id, student_id, limit, offset),
@@ -451,6 +476,13 @@ class PaymentRepository(BaseRepository):
             adjusted_amount=Decimal(str(r[13])),
             status=r[14],
             updated_at=r[15],
+            academic_year_end_date=r[16] if len(r) > 16 else None,
+            academic_year_status=r[17] if len(r) > 17 else None,
+            billing_period_id=r[18] if len(r) > 18 else None,
+            billing_period_name=r[19] if len(r) > 19 else None,
+            billing_period_type=r[20] if len(r) > 20 else None,
+            billing_period_start_date=r[21] if len(r) > 21 else None,
+            billing_period_end_date=r[22] if len(r) > 22 else None,
         )
 
     def get_invoices_by_ids(
@@ -1301,7 +1333,8 @@ class PaymentRepository(BaseRepository):
             """
             SELECT pa.payment_id::text, pa.student_id::text,
                    fi.academic_year_id::text, ay.year_code, ay.name,
-                   pa.allocated_amount
+                   pa.allocated_amount,
+                   pa.invoice_id::text, fi.invoice_no, fi.billing_period
             FROM payment_allocations pa
             JOIN fee_invoices fi
               ON fi.school_id = pa.school_id AND fi.id = pa.invoice_id
@@ -1321,6 +1354,9 @@ class PaymentRepository(BaseRepository):
                 academic_year_code=r[3],
                 academic_year_name=r[4],
                 allocated_amount=Decimal(str(r[5])),
+                invoice_id=r[6],
+                invoice_no=r[7],
+                billing_period=r[8],
             )
             for r in rows
         ]
@@ -1589,6 +1625,61 @@ class PaymentRepository(BaseRepository):
             for r in rows
         }
 
+    def list_all_outstanding_classification_rows(
+        self,
+        cur,
+        school_id: str,
+        student_ids: list[str],
+    ) -> list[dict[str, Any]]:
+        """Fetch all unpaid collectible invoice metadata across all pages for full classification totals."""
+        if not student_ids:
+            return []
+        rows = self.fetch_all(
+            cur,
+            """
+            SELECT fi.student_id::text,
+                   fi.academic_year_id::text,
+                   ay.start_date,
+                   ay.end_date,
+                   ay.status,
+                   fi.billing_period,
+                   COALESCE(bp.start_date, bp_code.start_date),
+                   COALESCE(bp.end_date, bp_code.end_date),
+                   COALESCE(bp.period_type, bp_code.period_type),
+                   (fi.total_amount - fi.paid_amount - fi.adjusted_amount) AS remaining_amount
+            FROM fee_invoices fi
+            JOIN academic_years ay
+              ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
+            LEFT JOIN billing_periods bp
+              ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+            LEFT JOIN billing_periods bp_code
+              ON fi.billing_period_id IS NULL
+             AND bp_code.school_id = fi.school_id
+             AND bp_code.academic_year_id = fi.academic_year_id
+             AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
+            WHERE fi.school_id = %s
+              AND fi.student_id = ANY(%s::uuid[])
+              AND fi.status NOT IN ('DRAFT', 'VOID', 'PAID')
+              AND (fi.total_amount - fi.paid_amount - fi.adjusted_amount) > 0.00;
+            """,
+            (school_id, student_ids),
+        )
+        return [
+            {
+                "student_id": r[0],
+                "academic_year_id": r[1],
+                "academic_year_start_date": r[2],
+                "academic_year_end_date": r[3],
+                "academic_year_status": r[4],
+                "billing_period": r[5],
+                "period_start_date": r[6],
+                "period_end_date": r[7],
+                "period_type": r[8],
+                "remaining_amount": Decimal(str(r[9])),
+            }
+            for r in rows
+        ]
+
     def list_partitioned_outstanding_invoices_for_students(
         self,
         cur,
@@ -1610,7 +1701,9 @@ class PaymentRepository(BaseRepository):
                    ay_txt, year_code, ay_name, start_date,
                    billing_period, issue_date, due_date,
                    total_amount, paid_amount, adjusted_amount,
-                   status, updated_at
+                   status, updated_at,
+                   ay_end_date, ay_status,
+                   bp_id_txt, bp_name, bp_type, bp_start_date, bp_end_date
             FROM (
                 SELECT fi.id::text AS id_txt,
                        fi.school_id::text AS school_txt,
@@ -1628,13 +1721,29 @@ class PaymentRepository(BaseRepository):
                        fi.adjusted_amount,
                        fi.status,
                        fi.updated_at,
+                       ay.end_date AS ay_end_date,
+                       ay.status AS ay_status,
+                       COALESCE(bp.id, bp_code.id)::text AS bp_id_txt,
+                       COALESCE(bp.name, bp_code.name) AS bp_name,
+                       COALESCE(bp.period_type, bp_code.period_type) AS bp_type,
+                       COALESCE(bp.start_date, bp_code.start_date) AS bp_start_date,
+                       COALESCE(bp.end_date, bp_code.end_date) AS bp_end_date,
                        ROW_NUMBER() OVER (
                            PARTITION BY fi.student_id
-                           ORDER BY ay.start_date ASC, fi.due_date ASC, fi.issue_date ASC, fi.invoice_no ASC, fi.id ASC
+                           ORDER BY ay.start_date ASC,
+                                    COALESCE(bp.start_date, bp_code.start_date, fi.due_date) ASC,
+                                    fi.due_date ASC, fi.issue_date ASC, fi.invoice_no ASC, fi.id ASC
                        ) AS rn
                 FROM fee_invoices fi
                 JOIN academic_years ay
                   ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
+                LEFT JOIN billing_periods bp
+                  ON bp.school_id = fi.school_id AND bp.id = fi.billing_period_id
+                LEFT JOIN billing_periods bp_code
+                  ON fi.billing_period_id IS NULL
+                 AND bp_code.school_id = fi.school_id
+                 AND bp_code.academic_year_id = fi.academic_year_id
+                 AND UPPER(bp_code.period_code) = UPPER(fi.billing_period)
                 WHERE fi.school_id = %s
                   AND fi.student_id = ANY(%s::uuid[])
                   AND fi.status NOT IN ('DRAFT', 'VOID', 'PAID')
@@ -2385,3 +2494,48 @@ class PaymentRepository(BaseRepository):
             """,
             (idempotency_key, executed_at, school_id, preview_id),
         )
+
+    def list_invoice_items_by_invoice_ids(
+        self,
+        cur,
+        school_id: str,
+        invoice_ids: list[str],
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Batch fetch lightweight fee-head items for a page of outstanding invoices."""
+        if not invoice_ids:
+            return {}
+        rows = self.fetch_all(
+            cur,
+            """
+            SELECT fii.invoice_id::text,
+                   fii.fee_head_id::text,
+                   COALESCE(fii.fee_head_code, fh.head_code),
+                   COALESCE(fii.fee_head_name, fh.name),
+                   COALESCE(fii.fee_frequency, fh.frequency),
+                   fii.unit_amount,
+                   fii.discount_amount,
+                   fii.net_amount
+            FROM fee_invoice_items fii
+            LEFT JOIN fee_heads fh
+              ON fh.school_id = fii.school_id AND fh.id = fii.fee_head_id
+            WHERE fii.school_id = %s
+              AND fii.invoice_id = ANY(%s::uuid[])
+              AND fii.is_active_charge = TRUE
+            ORDER BY fii.created_at ASC, fii.id ASC;
+            """,
+            (school_id, invoice_ids),
+        )
+        out: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            out.setdefault(r[0], []).append(
+                {
+                    "fee_head_id": r[1],
+                    "fee_head_code": r[2],
+                    "fee_head_name": r[3],
+                    "fee_frequency": r[4],
+                    "unit_amount": f"{Decimal(str(r[5])):.2f}",
+                    "discount_amount": f"{Decimal(str(r[6])):.2f}",
+                    "net_amount": f"{Decimal(str(r[7])):.2f}",
+                }
+            )
+        return out
