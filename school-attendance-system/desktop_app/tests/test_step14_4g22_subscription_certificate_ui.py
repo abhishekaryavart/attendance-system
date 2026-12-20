@@ -467,3 +467,28 @@ vm.runInContext(docsSrc, sandbox);
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
     assert "PDF_OK" in proc.stdout
     assert os.path.exists(sample_pdf_out) and os.path.getsize(sample_pdf_out) > 3000
+
+
+def test_platform_school_onboarding_proxy_and_ui_button(client):
+    _login_session(client, role="SUPER_ADMIN")
+    with patch.object(
+        erp_client,
+        "request",
+        return_value={"ok": True, "status_code": 201, "data": {"erp_school_id": SCHOOL_ID, "sync_status": "ONBOARDED", "staff_sync": {"inserted": 2}}},
+    ) as mock_req:
+        resp = client.post(
+            f"/api/desktop/erp/platform/schools/{SCHOOL_ID}/onboard",
+            json={},
+            headers={"X-CSRF-Token": "csrf-g22"},
+        )
+    assert resp.status_code == 201
+    assert mock_req.call_args.args[:2] == ("POST", f"/api/erp/platform/schools/{SCHOOL_ID}/onboard")
+
+    # Non-super-admin roles must be denied 403
+    _login_session(client, role="TEACHER_ADMIN")
+    assert client.post(f"/api/desktop/erp/platform/schools/{SCHOOL_ID}/onboard", json={}, headers={"X-CSRF-Token": "csrf-g22"}).status_code == 403
+
+    plat_html = open(os.path.join(ROOT_DIR, "desktop_app", "templates", "erp_platform.html"), encoding="utf-8").read()
+    assert "plat-onboard-prompt" in plat_html
+    assert "onboardSelectedSchool()" in plat_html
+    assert "Sync &amp; Onboard School to ERP" in plat_html

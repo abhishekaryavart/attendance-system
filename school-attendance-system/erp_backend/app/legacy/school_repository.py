@@ -24,6 +24,22 @@ FROM public.schools
 WHERE id = %s;
 """
 
+_SELECT_SCHOOL_BY_CODE_SQL = """
+SELECT
+    id::text,
+    school_code,
+    school_name,
+    status,
+    approval_status,
+    official_email,
+    official_phone,
+    city,
+    state,
+    updated_at
+FROM public.schools
+WHERE UPPER(BTRIM(school_code)) = UPPER(BTRIM(%s));
+"""
+
 _SELECT_SCHOOLS_SQL = """
 SELECT
     id::text,
@@ -95,6 +111,24 @@ class LegacySchoolRepository:
 
     def fetch_school_by_id(self, school_id: str) -> LegacySchoolRecord | None:
         rows = self._legacy_db.fetch_all(_SELECT_SCHOOL_BY_ID_SQL, (school_id,))
+        if not rows:
+            return None
+        r = rows[0]
+        return LegacySchoolRecord(
+            id=r[0],
+            school_code=r[1],
+            school_name=r[2],
+            status=r[3],
+            approval_status=r[4],
+            official_email=r[5],
+            official_phone=r[6],
+            city=r[7],
+            state=r[8],
+            updated_at=r[9],
+        )
+
+    def fetch_school_by_code(self, school_code: str) -> LegacySchoolRecord | None:
+        rows = self._legacy_db.fetch_all(_SELECT_SCHOOL_BY_CODE_SQL, (school_code,))
         if not rows:
             return None
         r = rows[0]

@@ -52,6 +52,21 @@ class StaffRegistryRepository(BaseRepository):
         )
         return [self._to_row(r) for r in rows]
 
+    def list_by_school(self, cur, school_id: str, *, for_update: bool = False) -> list[ERPStaffRow]:
+        lock_sql = " FOR UPDATE" if for_update else ""
+        rows = self.fetch_all(
+            cur,
+            f"""
+            SELECT id::text, school_id::text, staff_code, source_table, full_name,
+                   role, department, designation, status, is_test, legacy_updated_at
+            FROM staff_registry
+            WHERE school_id = %s
+            ORDER BY staff_code ASC{lock_sql};
+            """,
+            (school_id,),
+        )
+        return [self._to_row(r) for r in rows]
+
     def insert_staff(
         self,
         cur,

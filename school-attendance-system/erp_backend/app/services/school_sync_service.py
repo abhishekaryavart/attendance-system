@@ -63,10 +63,26 @@ class SchoolSyncService:
         source_records: list[LegacySchoolRecord],
         *,
         dry_run: bool = False,
+        scope_school_id: str | None = None,
     ) -> SchoolSyncSummary:
         summary = SchoolSyncSummary(dry_run=dry_run, source_total=len(source_records))
 
-        existing_rows = self._repo.list_all(cur, for_update=not dry_run)
+        if scope_school_id:
+            existing_rows: list[ERPSchoolRow] = []
+            seen_existing_ids: set[str] = set()
+            by_id_row = self._repo.get_by_id(cur, scope_school_id, for_update=not dry_run)
+            if by_id_row is not None:
+                existing_rows.append(by_id_row)
+                seen_existing_ids.add(by_id_row.id)
+            for rec in source_records:
+                code_u = (rec.school_code or "").strip().upper()
+                if code_u:
+                    by_code_row = self._repo.get_by_code(cur, code_u)
+                    if by_code_row is not None and by_code_row.id not in seen_existing_ids:
+                        existing_rows.append(by_code_row)
+                        seen_existing_ids.add(by_code_row.id)
+        else:
+            existing_rows = self._repo.list_all(cur, for_update=not dry_run)
         by_id: dict[str, ERPSchoolRow] = {row.id: row for row in existing_rows}
         by_code: dict[str, ERPSchoolRow] = {row.school_code.upper(): row for row in existing_rows}
 
@@ -223,9 +239,10 @@ class SchoolSyncService:
                 else:
                     summary.unchanged += 1
 
-        for row in existing_rows:
-            if row.id not in matched_erp_ids:
-                summary.missing_from_source.append(row.school_code)
+        if not scope_school_id:
+            for row in existing_rows:
+                if row.id not in matched_erp_ids:
+                    summary.missing_from_source.append(row.school_code)
 
         logger.info("School registry synchronization evaluated", extra=summary.to_dict())
         return summary

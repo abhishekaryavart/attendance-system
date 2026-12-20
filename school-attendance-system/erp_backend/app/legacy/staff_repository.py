@@ -27,6 +27,23 @@ ORDER BY created_at ASC, id ASC
 LIMIT %s OFFSET %s;
 """
 
+_SELECT_TEACHERS_FOR_SCHOOL_SQL = """
+SELECT
+    id::text,
+    school_id::text,
+    teacher_code,
+    name,
+    role,
+    department,
+    designation,
+    status,
+    updated_at
+FROM public.teachers
+WHERE school_id = %s
+ORDER BY created_at ASC, id ASC
+LIMIT %s OFFSET %s;
+"""
+
 _SELECT_ADMINS_SQL = """
 SELECT
     id::text,
@@ -37,6 +54,21 @@ SELECT
     status,
     updated_at
 FROM public.admin_users
+ORDER BY created_at ASC, id ASC
+LIMIT %s OFFSET %s;
+"""
+
+_SELECT_ADMINS_FOR_SCHOOL_SQL = """
+SELECT
+    id::text,
+    school_id::text,
+    username,
+    full_name,
+    role,
+    status,
+    updated_at
+FROM public.admin_users
+WHERE school_id = %s
 ORDER BY created_at ASC, id ASC
 LIMIT %s OFFSET %s;
 """
@@ -118,4 +150,63 @@ class LegacyStaffRepository:
 
     def fetch_all_staff(self, batch_size: int = 200) -> list[LegacyStaffRecord]:
         return self.fetch_all_teachers(batch_size=batch_size) + self.fetch_all_admins(batch_size=batch_size)
+
+    def fetch_teachers_for_school(self, school_id: str, batch_size: int = 200) -> list[LegacyStaffRecord]:
+        items: list[LegacyStaffRecord] = []
+        offset = 0
+        while True:
+            rows = self._legacy_db.fetch_all(_SELECT_TEACHERS_FOR_SCHOOL_SQL, (school_id, batch_size, offset))
+            if not rows:
+                break
+            for r in rows:
+                items.append(
+                    LegacyStaffRecord(
+                        id=r[0],
+                        school_id=r[1],
+                        staff_code=r[2],
+                        source_table="teachers",
+                        full_name=r[3],
+                        raw_role=r[4],
+                        department=r[5],
+                        designation=r[6],
+                        status=r[7],
+                        updated_at=r[8],
+                    )
+                )
+            if len(rows) < batch_size:
+                break
+            offset += batch_size
+        return items
+
+    def fetch_admins_for_school(self, school_id: str, batch_size: int = 200) -> list[LegacyStaffRecord]:
+        items: list[LegacyStaffRecord] = []
+        offset = 0
+        while True:
+            rows = self._legacy_db.fetch_all(_SELECT_ADMINS_FOR_SCHOOL_SQL, (school_id, batch_size, offset))
+            if not rows:
+                break
+            for r in rows:
+                items.append(
+                    LegacyStaffRecord(
+                        id=r[0],
+                        school_id=r[1],
+                        staff_code=r[2],
+                        source_table="admin_users",
+                        full_name=r[3],
+                        raw_role=r[4],
+                        department=None,
+                        designation=None,
+                        status=r[5],
+                        updated_at=r[6],
+                    )
+                )
+            if len(rows) < batch_size:
+                break
+            offset += batch_size
+        return items
+
+    def fetch_staff_for_school(self, school_id: str, batch_size: int = 200) -> list[LegacyStaffRecord]:
+        return self.fetch_teachers_for_school(school_id, batch_size=batch_size) + self.fetch_admins_for_school(
+            school_id, batch_size=batch_size
+        )
 

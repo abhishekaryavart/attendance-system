@@ -88,7 +88,7 @@ class DesktopConfig:
             label='LEGACY_API_BASE_URL',
         )
 
-    DEFAULT_STAGING_ERP_API_URL = 'http://127.0.0.1:15001'
+    DEFAULT_STAGING_ERP_API_URL = 'https://erp.indicpro.com'
 
     @classmethod
     def get_desktop_env(cls) -> str:

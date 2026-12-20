@@ -53,6 +53,7 @@ from app.services.payment_service import PaymentService
 from app.services.receipt_service import ReceiptService
 from app.services.refund_service import RefundService
 from app.services.school_branding_service import SchoolBrandingService
+from app.services.school_onboarding_service import SchoolOnboardingService
 from app.services.school_settings_service import SchoolSettingsService
 from app.services.section_service import SectionService
 from app.services.student_attendance_service import StudentAttendanceService
@@ -195,9 +196,20 @@ def create_app(
         legacy_school_fetcher=legacy_school_fetcher,
         allowed_school_codes=cfg.ERP_CONFIRMED_TEST_SCHOOL_CODES if cfg.ERP_ENV == "staging" else None,
     )
+    school_onboarding_service = SchoolOnboardingService(
+        db=db_manager,
+        legacy_db_url=cfg.LEGACY_DB_READONLY_URL,
+        legacy_db_minconn=cfg.LEGACY_DB_POOL_MIN,
+        legacy_db_maxconn=cfg.LEGACY_DB_POOL_MAX,
+        legacy_db_connect_timeout=cfg.LEGACY_DB_CONNECT_TIMEOUT,
+        legacy_db_statement_timeout_ms=cfg.LEGACY_DB_STATEMENT_TIMEOUT_MS,
+        confirmed_test_codes=cfg.ERP_CONFIRMED_TEST_SCHOOL_CODES,
+        allowed_school_codes=cfg.ERP_CONFIRMED_TEST_SCHOOL_CODES if cfg.ERP_ENV == "staging" else None,
+    )
     app.extensions["file_storage_service"] = file_storage_service
     app.extensions["school_branding_service"] = school_branding_service
     app.extensions["school_settings_service"] = school_settings_service
+    app.extensions["school_onboarding_service"] = school_onboarding_service
     app.extensions["admission_service"] = AdmissionService(db=db_manager, id_generator=id_generator)
     app.extensions["student_service"] = StudentService(db=db_manager)
     app.extensions["guardian_service"] = GuardianService(db=db_manager)
@@ -295,4 +307,5 @@ def create_app(
     register_blueprints(app)
 
     atexit.register(_close_db_on_exit, weakref.ref(db_manager))
+    atexit.register(lambda svc_ref=weakref.ref(school_onboarding_service): svc_ref() and svc_ref().close())
     return app

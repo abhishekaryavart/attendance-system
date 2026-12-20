@@ -82,16 +82,23 @@ class StaffSyncService:
         *,
         dry_run: bool = False,
         projected_schools: dict[str, ERPSchoolRow] | None = None,
+        scope_school_id: str | None = None,
     ) -> StaffSyncSummary:
         summary = StaffSyncSummary(dry_run=dry_run, source_total=len(source_records))
 
-        school_map = (
-            dict(projected_schools)
-            if projected_schools is not None
-            else {row.id: row for row in self._school_repo.list_all(cur)}
-        )
+        if projected_schools is not None:
+            school_map = dict(projected_schools)
+        elif scope_school_id:
+            one_school = self._school_repo.get_by_id(cur, scope_school_id)
+            school_map = {one_school.id: one_school} if one_school is not None else {}
+        else:
+            school_map = {row.id: row for row in self._school_repo.list_all(cur)}
 
-        existing_staff = self._staff_repo.list_all(cur, for_update=not dry_run)
+        existing_staff = (
+            self._staff_repo.list_by_school(cur, scope_school_id, for_update=not dry_run)
+            if scope_school_id
+            else self._staff_repo.list_all(cur, for_update=not dry_run)
+        )
         by_id: dict[str, ERPStaffRow] = {row.id: row for row in existing_staff}
         by_school_code: dict[tuple[str, str], ERPStaffRow] = {
             (row.school_id, row.staff_code.upper()): row for row in existing_staff

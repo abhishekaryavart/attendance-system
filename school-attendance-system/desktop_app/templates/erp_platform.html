@@ -105,6 +105,18 @@
                     <button type="button" class="btn btn-primary" onclick="loadSchoolGovernance()">Load School Entitlements</button>
                 </div>
 
+                <div id="plat-onboard-prompt" style="display: none; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 0.9rem 1rem; margin-bottom: 1rem;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+                        <div>
+                            <strong style="color: #92400e; font-size: 0.92rem;">School Not Onboarded Into ERP Registry</strong>
+                            <div id="plat-onboard-msg" style="font-size: 0.82rem; color: #78350f; margin-top: 0.2rem;">
+                                Synchronize this approved school from the attendance registry before managing ERP subscriptions or modules. (Does not activate paid subscriptions.)
+                            </div>
+                        </div>
+                        <button type="button" id="plat_onboard_btn" class="btn btn-primary" onclick="onboardSelectedSchool()" style="white-space: nowrap;">Sync &amp; Onboard School to ERP</button>
+                    </div>
+                </div>
+
                 <div id="school-governance-panel" style="display: none; border-top: 1px solid #e2e8f0; padding-top: 1.25rem;">
                     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.6rem;">
                         <h3 style="font-size: 0.98rem; font-weight: 700; margin: 0;">Subscriptions <span id="sub-tz-badge" style="font-size:0.74rem;font-weight:600;color:#1d4ed8;background:#eff6ff;padding:2px 8px;border-radius:999px;margin-left:0.4rem;">School Timezone: Asia/Kolkata</span></h3>
@@ -672,12 +684,44 @@
             `;
         }
 
+        async function onboardSelectedSchool() {
+            const schoolId = (document.getElementById('plat_school_id').value || '').trim();
+            if (!schoolId) {
+                showPlatformBanner('Select or enter a School UUID first.', 'warning');
+                return;
+            }
+            const btn = document.getElementById('plat_onboard_btn');
+            if (btn) { btn.disabled = true; btn.textContent = 'Syncing to ERP...'; }
+            try {
+                const res = await fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/onboard`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({}),
+                });
+                const body = await res.json();
+                if (res.ok && body.success && body.data) {
+                    const stSync = body.data.staff_sync || {};
+                    const msg = `School '${(body.data.school && body.data.school.school_code) || schoolId}' onboarded (${stSync.inserted ?? 0} staff synced).`;
+                    showPlatformBanner(msg, 'success');
+                    await loadSchoolGovernance();
+                } else {
+                    showPlatformBanner((body.error && body.error.message) || 'School ERP onboarding failed.', 'error');
+                }
+            } catch (_err) {
+                showPlatformBanner('Network error while onboarding school into ERP registry.', 'error');
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = 'Sync & Onboard School to ERP'; }
+            }
+        }
+
         async function loadSchoolGovernance() {
             const schoolId = (document.getElementById('plat_school_id').value || '').trim();
             if (!schoolId) {
                 showPlatformBanner('Select or enter a School UUID first.', 'warning');
                 return;
             }
+            const promptEl = document.getElementById('plat-onboard-prompt');
+            if (promptEl) promptEl.style.display = 'none';
             const [accRes, subRes, histRes] = await Promise.all([
                 fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/effective-access`, { cache: 'no-store' }),
                 fetch(`/api/desktop/erp/platform/schools/${encodeURIComponent(schoolId)}/subscriptions`, { cache: 'no-store' }),
@@ -690,6 +734,19 @@
                 try { histBody = await histRes.json(); } catch (_e) { histBody = null; }
             }
             if (!accRes.ok || !accBody.success) {
+                const errCode = accBody.error && accBody.error.code;
+                if (accRes.status === 404 || errCode === 'SCHOOL_NOT_ONBOARDED' || errCode === 'SCHOOL_NOT_FOUND') {
+                    document.getElementById('school-governance-panel').style.display = 'none';
+                    if (promptEl) {
+                        promptEl.style.display = 'block';
+                        const msgEl = document.getElementById('plat-onboard-msg');
+                        if (msgEl && accBody.error && accBody.error.message) {
+                            msgEl.textContent = `${accBody.error.message} Click Sync & Onboard School to ERP to provision this eligible school (no paid subscription will be activated automatically).`;
+                        }
+                    }
+                    showPlatformBanner((accBody.error && accBody.error.message) || 'School not yet onboarded into ERP registry.', 'warning');
+                    return;
+                }
                 showPlatformBanner((accBody.error && accBody.error.message) || 'Failed to load school entitlements.', 'error');
                 return;
             }

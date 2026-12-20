@@ -1303,6 +1303,27 @@ def proxy_platform_school_effective_access(school_id: str):
     )
 
 
+@desktop_erp_bp.route("/api/desktop/erp/platform/schools/<school_id>/onboard", methods=["POST"])
+def proxy_platform_onboard_school(school_id: str):
+    guard = _require_platform_api()
+    if guard is not None:
+        return guard
+    uid = _valid_uuid(school_id)
+    if not uid:
+        return _bad_id_response("school_id")
+    payload = request.get_json(silent=True) or {}
+    res = erp_client.request(
+        "POST",
+        f"/api/erp/platform/schools/{uid}/onboard",
+        scope="platform",
+        json_body=payload,
+    )
+    if res["ok"]:
+        erp_client.invalidate_access_cache()
+        ERPCentralCache.clear_school_or_user(school_id=uid)
+    return _json_proxy_response(res)
+
+
 @desktop_erp_bp.route("/api/desktop/erp/platform/schools/<school_id>/subscriptions", methods=["GET", "POST"])
 def proxy_platform_school_subscriptions(school_id: str):
     guard = _require_platform_api()

@@ -52,15 +52,91 @@ def get_module_feature_catalog():
     )
 
 
+def _ensure_platform_school_onboarded(school_id: str) -> str:
+    """Resolve and on-demand onboard eligible legacy schools on POST/PUT provisioning actions."""
+    onboarding_svc = current_app.extensions.get("school_onboarding_service")
+    if onboarding_svc is None:
+        return school_id
+    res = onboarding_svc.ensure_school_onboarded(
+        school_id=school_id,
+        actor_id=g.erp_identity.user_id,
+        actor_role=g.erp_identity.role,
+        force_resync=False,
+        ip_address=request.remote_addr,
+        request_id=get_request_id(),
+    )
+    return res["erp_school_id"]
+
+
+def _verify_platform_school_readonly(school_id: str) -> str:
+    """Strictly read-only guard for GET endpoints: enforces allowlist without mutating DB or audit logs."""
+    onboarding_svc = current_app.extensions.get("school_onboarding_service")
+    if onboarding_svc is None:
+        return school_id
+    return onboarding_svc.assert_school_present_readonly(school_id=school_id)
+
+
+@platform_bp.route("/schools/onboard", methods=["POST"])
+@require_permissions("platform:subscriptions:write", scope="platform")
+def onboard_school_by_payload():
+    data = validate_json_body()
+    school_id = data.get("school_id")
+    school_code = data.get("school_code")
+    force_resync = bool(data.get("force_resync", False))
+    onboarding_svc = current_app.extensions["school_onboarding_service"]
+    res = onboarding_svc.ensure_school_onboarded(
+        school_id=school_id,
+        school_code=school_code,
+        actor_id=g.erp_identity.user_id,
+        actor_role=g.erp_identity.role,
+        force_resync=force_resync,
+        ip_address=request.remote_addr,
+        request_id=get_request_id(),
+    )
+    status_code = 200 if res.get("already_onboarded") else 201
+    return success_response(
+        data=res,
+        message=f"School onboarding status: {res['sync_status']}",
+        status_code=status_code,
+    )
+
+
+@platform_bp.route("/schools/<school_id>/onboard", methods=["POST"])
+@require_permissions("platform:subscriptions:write", scope="platform")
+def onboard_school_by_id(school_id: str):
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ValidationError("Request body must be a JSON object.")
+    force_resync = bool(data.get("force_resync", False))
+    onboarding_svc = current_app.extensions["school_onboarding_service"]
+    res = onboarding_svc.ensure_school_onboarded(
+        school_id=school_id,
+        actor_id=g.erp_identity.user_id,
+        actor_role=g.erp_identity.role,
+        force_resync=force_resync,
+        ip_address=request.remote_addr,
+        request_id=get_request_id(),
+    )
+    status_code = 200 if res.get("already_onboarded") else 201
+    return success_response(
+        data=res,
+        message=f"School onboarding status: {res['sync_status']}",
+        status_code=status_code,
+    )
+
+
 @platform_bp.route("/schools/<school_id>/subscriptions", methods=["GET"])
 @require_permissions("platform:subscriptions:read", scope="platform")
 def list_school_subscriptions(school_id: str):
+    target_school_id = _verify_platform_school_readonly(school_id)
     scope = request.args.get("scope")
     svc = current_app.extensions["subscription_service"]
-    subs = svc.list_school_subscriptions(school_id, scope=scope)
+    subs = svc.list_school_subscriptions(target_school_id, scope=scope)
     return success_response(
         data={
-            "school_id": school_id,
+            "school_id": target_school_id,
             "server_time_utc": datetime.now(timezone.utc).isoformat(),
             "subscriptions": subs,
             "plan_catalog": SUBSCRIPTION_PLAN_CATALOG,
@@ -76,9 +152,10 @@ def create_school_subscription(school_id: str):
     data = validate_json_body(
         required_fields=["subscription_scope", "plan_code", "plan_name", "starts_at", "ends_at"]
     )
+    target_school_id = _ensure_platform_school_onboarded(school_id)
     svc = current_app.extensions["subscription_service"]
     created = svc.create_subscription(
-        school_id=school_id,
+        school_id=target_school_id,
         payload=data,
         actor_id=g.erp_identity.user_id,
         ip_address=request.remote_addr,
@@ -139,9 +216,10 @@ def lifecycle_school_subscription(school_id: str, subscription_id: str, action: 
 @platform_bp.route("/schools/<school_id>/subscription-history", methods=["GET"])
 @require_permissions("platform:subscriptions:read", scope="platform")
 def get_school_subscription_history(school_id: str):
+    target_school_id = _verify_platform_school_readonly(school_id)
     limit = parse_positive_int(request.args.get("limit", 50), "limit", minimum=1, maximum=200)
     svc = current_app.extensions["subscription_service"]
-    data = svc.get_school_subscription_history(school_id, limit=limit)
+    data = svc.get_school_subscription_history(target_school_id, limit=limit)
     return success_response(
         data=data,
         message="School subscription history retrieved",
@@ -152,9 +230,10 @@ def get_school_subscription_history(school_id: str):
 @platform_bp.route("/schools/<school_id>/modules", methods=["GET"])
 @require_permissions("platform:modules:read", scope="platform")
 def list_school_modules(school_id: str):
+    target_school_id = _verify_platform_school_readonly(school_id)
     svc = current_app.extensions["module_control_service"]
     return success_response(
-        data={"school_id": school_id, "modules": svc.list_school_modules(school_id)},
+        data={"school_id": target_school_id, "modules": svc.list_school_modules(target_school_id)},
         message="School module configuration retrieved",
         status_code=200,
     )
@@ -166,9 +245,10 @@ def set_school_module(school_id: str, module_key: str):
     data = validate_json_body(required_fields=["is_enabled"])
     if not isinstance(data["is_enabled"], bool):
         raise ValidationError("Field 'is_enabled' must be a boolean.")
+    target_school_id = _ensure_platform_school_onboarded(school_id)
     svc = current_app.extensions["module_control_service"]
     updated = svc.set_school_module(
-        school_id=school_id,
+        school_id=target_school_id,
         module_key=module_key,
         is_enabled=data["is_enabled"],
         actor_id=g.erp_identity.user_id,
@@ -188,9 +268,10 @@ def set_school_feature(school_id: str, feature_key: str):
     data = validate_json_body(required_fields=["is_enabled"])
     if not isinstance(data["is_enabled"], bool):
         raise ValidationError("Field 'is_enabled' must be a boolean.")
+    target_school_id = _ensure_platform_school_onboarded(school_id)
     svc = current_app.extensions["module_control_service"]
     updated = svc.set_school_feature(
-        school_id=school_id,
+        school_id=target_school_id,
         feature_key=feature_key,
         is_enabled=data["is_enabled"],
         config=data.get("config"),
@@ -208,9 +289,10 @@ def set_school_feature(school_id: str, feature_key: str):
 @platform_bp.route("/schools/<school_id>/effective-access", methods=["GET"])
 @require_permissions("platform:access:read", scope="platform")
 def get_school_effective_access_as_admin(school_id: str):
+    target_school_id = _verify_platform_school_readonly(school_id)
     svc = current_app.extensions["entitlement_service"]
     return success_response(
-        data=svc.get_effective_access(school_id),
+        data=svc.get_effective_access(target_school_id),
         message="Effective school access retrieved",
         status_code=200,
     )
