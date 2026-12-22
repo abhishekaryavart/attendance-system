@@ -280,6 +280,10 @@ body {
   word-break: break-word;
 }
 
+#cf_invoices_box table { min-width: 1200px; }
+#cf_invoices_box th, #cf_invoices_box td { word-break: normal; overflow-wrap: normal; }
+#cf_invoices_box th { white-space: nowrap; }
+
 .stat-title {
   color: var(--text-muted);
   font-size: 0.85rem;

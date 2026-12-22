@@ -7,7 +7,7 @@ import subprocess
 from html.parser import HTMLParser
 
 import pytest
-from flask import Flask, render_template
+from desktop_app.tests.test_step14_13h_rebate_visibility import render_payments
 
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -20,26 +20,16 @@ class _Elements(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if attrs.get('id') or any(k.startswith('on') for k in attrs):
+        if tag == 'body' or attrs.get('id') or any(k.startswith('on') for k in attrs):
             self.nodes.append({'tag': tag, 'attrs': attrs})
 
 
-def _render(role):
-    app = Flask(__name__, template_folder=os.path.join(ROOT, 'desktop_app', 'templates'))
-    admin = role == 'TEACHER_ADMIN'
-    with app.app_context():
-        return render_template('_erp_fee_management.html', user={'role': role}, desktop_role=role,
-                               bill_caps={'invoices_generate': admin, 'invoices_bulk': admin},
-                               pay_caps={'collect': True, 'rebate_authorize': admin},
-                               erp_grace_read_only=False, initial_section='collect', payment_modes=[])
-
-
-def test_rendered_controls_and_real_event_handlers():
+def test_rendered_controls_and_real_event_handlers(monkeypatch):
     node = shutil.which('node')
     if not node:
         pytest.skip('Node.js is not available in PATH')
-    admin_html = _render('TEACHER_ADMIN')
-    cashier_html = _render('CASHIER')
+    admin_html = render_payments(monkeypatch, 'TEACHER_ADMIN')
+    cashier_html = render_payments(monkeypatch, 'CASHIER')
     assert 'id="cf_rebate_amount"' in admin_html and 'id="cf_apply_rebate_btn"' in admin_html
     assert 'id="cf_rebate_amount"' not in cashier_html and 'id="cf_apply_rebate_btn"' not in cashier_html
     assert 'value="selected"' in admin_html and 'id="gen_stu_search"' in admin_html
@@ -76,7 +66,7 @@ const context = {
         confirm: (msg) => { confirmations.push(msg); return allowConfirm; },
         showToast: (msg) => alerts.push(msg),
         ErpCentralCache: {search: async ({q}) => ({students:students.filter(s => s.student_code.toLowerCase() === q.toLowerCase())})}},
-    document: {body:{dataset:{erpRole:'TEACHER_ADMIN'}}, addEventListener(){},
+    document: {body:{dataset:{erpRole:nodes.find(n => n.tag === 'body').attrs['data-erp-role']}}, addEventListener(){},
         getElementById: id => elements[id] || null, querySelector: () => null,
         querySelectorAll: selector => selector === '.gen-multi-bp-chk:checked' ? periodChecks : []},
     fetch: async (url, opts={}) => {
@@ -113,6 +103,7 @@ for (const id of ['cf_rebate_amount','cf_rebate_reason','cf_apply_rebate_btn','g
     e('cf_rebate_amount').value='300.00'; e('cf_rebate_reason').value='First';
     ui.state.allocMap = {}; fire('cf_apply_rebate_btn','onclick'); assert.strictEqual(Object.keys(ui.state.rebateMap).length,0);
     ui.state.allocMap = {i1:'2000.00'};
+    e('cf_rebate_invoice').value='i1';
     ui.state.preview={old:true}; fire('cf_rebate_amount','oninput'); assert.strictEqual(ui.state.preview,null);
     fire('cf_apply_rebate_btn','onclick');
     assert.strictEqual(ui.state.rebateMap.i1.amount,'300.00');
@@ -131,7 +122,42 @@ for (const id of ['cf_rebate_amount','cf_rebate_reason','cf_apply_rebate_btn','g
     assert(alerts.some(s=>s.includes('different payment mode'))); e('cf_mode').value='CASH';
     context.document.body.dataset.erpRole='CASHIER'; e('cf_rebate_amount').value='10'; e('cf_rebate_reason').value='No';
     fire('cf_apply_rebate_btn','onclick'); assert.strictEqual(ui.state.rebateMap.i1.amount,'350.00');
+    const beforeCashier=requests.filter(r=>r.url.endsWith('/payments/preview')).length;
+    await fire('cf_preview_btn','onclick'); assert.strictEqual(requests.filter(r=>r.url.endsWith('/payments/preview')).length,beforeCashier);
     context.document.body.dataset.erpRole='TEACHER_ADMIN';
+
+    // Selecting a bill initially allocates its full balance. Rebates reduce that
+    // allocation, and typed payments are subsequently allocated against net due.
+    ui.state.rebateMap={}; ui.state.allocMap={};
+    ui.toggleInvoiceAlloc('i1','4500.00',true);
+    assert.strictEqual(e('cf_rebate_invoice').value,'i1');
+    e('cf_rebate_amount').value='300'; e('cf_rebate_reason').value='Approved'; fire('cf_apply_rebate_btn','onclick');
+    assert.strictEqual(ui.state.allocMap.i1,'4200.00');
+    assert(e('cf_alloc_summary_bar').innerHTML.includes('Rebate:'));
+    assert(e('cf_alloc_summary_bar').innerHTML.includes('300.00'));
+    e('cf_total_received').value='2000'; fire('cf_total_received','oninput');
+    assert.strictEqual(ui.state.allocMap.i1,'2000.00'); assert(e('cf_alloc_summary_bar').innerHTML.includes('2200.00'));
+    await fire('cf_preview_btn','onclick');
+    const firstPayment=requests.filter(r=>r.url.endsWith('/payments/preview')).at(-1);
+    assert.strictEqual(firstPayment.body.allocations[0].amount,'2000.00');
+    assert.strictEqual(firstPayment.body.rebate_entries[0].amount,'300.00');
+    // A new collection uses the server's refreshed, partially paid balance.
+    ui.state.rebateMap={}; ui.state.allocMap={}; ui.state.collectStudents[0].invoices[0].remaining_amount='2200.00';
+    ui.toggleInvoiceAlloc('i1','2200.00',true);
+    e('cf_rebate_amount').value='200'; e('cf_rebate_reason').value='Second payment'; fire('cf_apply_rebate_btn','onclick');
+    assert.strictEqual(ui.state.allocMap.i1,'2000.00');
+    e('cf_total_received').value='1500'; fire('cf_total_received','oninput');
+    assert.strictEqual(ui.state.allocMap.i1,'1500.00'); assert(e('cf_alloc_summary_bar').innerHTML.includes('500.00'));
+    await fire('cf_preview_btn','onclick');
+    const secondPayment=requests.filter(r=>r.url.endsWith('/payments/preview')).at(-1);
+    assert.strictEqual(secondPayment.body.allocations[0].amount,'1500.00');
+    assert.strictEqual(secondPayment.body.rebate_entries[0].amount,'200.00');
+    ui.state.collectStudents.push({student_id:'s2',student_name:'Sibling',invoices:[{invoice_id:'i2',invoice_no:'INV2',remaining_amount:'1000.00'}]});
+    ui.state.siblingIdsSelected.add('s2'); ui.toggleInvoiceAlloc('i2','1000.00',true);
+    e('cf_rebate_invoice').value='i2'; e('cf_rebate_amount').value='100'; e('cf_rebate_reason').value='Sibling';
+    fire('cf_apply_rebate_btn','onclick');
+    assert.strictEqual(ui.state.rebateMap.i1.amount,'200.00'); assert.strictEqual(ui.state.rebateMap.i2.amount,'100.00');
+    assert.strictEqual(ui.state.allocMap.i2,'900.00');
 
     e('gen_ay').value='ay'; e('gen_period').value='2026-12'; e('gen_period').options=[{dataset:{bpId:'bp',dueDate:'2026-12-31'}}];
     e('gen_issue').value='2026-12-01'; e('gen_due').value='2026-12-31';

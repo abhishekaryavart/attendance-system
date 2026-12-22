@@ -546,8 +546,14 @@
             <div id="cf_zero_due_panel" style="display:none; margin-bottom:0.85rem;"></div>
 
             <div id="cf_normal_collect_wrap">
-                <div style="background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:0.75rem 0.9rem; margin-bottom:0.65rem; display:flex; gap:0.9rem; align-items:end; flex-wrap:wrap;">
-                    {% if user and user.role == 'TEACHER_ADMIN' and pay_caps.rebate_authorize and not erp_grace_read_only %}
+                {% if desktop_role == 'TEACHER_ADMIN' and pay_caps.rebate_authorize and not erp_grace_read_only %}
+                <div style="background:#fffbeb; border:1px solid #f59e0b; border-radius:8px; padding:0.75rem 0.9rem; margin-bottom:0.65rem;">
+                    <strong style="display:block; color:#92400e; margin-bottom:0.45rem;">Additional Rebate / Discount</strong>
+                    <div style="display:flex; gap:0.9rem; align-items:end; flex-wrap:wrap;">
+                    <div class="fg" style="min-width:200px; flex:1 1 240px;">
+                        <label for="cf_rebate_invoice">Selected Invoice *</label>
+                        <select id="cf_rebate_invoice" onchange="FeeUI.onRebateInput()"><option value="">Select an invoice allocation</option></select>
+                    </div>
                     <div class="fg" style="min-width:180px; flex:0 1 210px;">
                         <label style="font-weight:700; color:#92400e;">Discount / Rebate Amount (INR)</label>
                         <input id="cf_rebate_amount" placeholder="0.00" inputmode="decimal" oninput="FeeUI.onRebateInput()">
@@ -557,7 +563,10 @@
                         <input id="cf_rebate_reason" placeholder="Reason for authorized rebate" oninput="FeeUI.onRebateInput()">
                     </div>
                     <button type="button" id="cf_apply_rebate_btn" class="btn btn-secondary" onclick="FeeUI.applyRebateToSelectedInvoice()">Apply Rebate to Selected Bill</button>
-                    {% endif %}
+                    </div>
+                </div>
+                {% endif %}
+                <div style="background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:0.75rem 0.9rem; margin-bottom:0.65rem; display:flex; gap:0.9rem; align-items:end; flex-wrap:wrap;">
                     <div class="fg" style="min-width:230px; flex:0 1 260px;">
                         <label style="font-weight:700; color:#1e3a8a;">Amount Received (INR) *</label>
                         <input id="cf_total_received" placeholder="0.00" inputmode="decimal" oninput="FeeUI.onPrimaryAmountInput()" style="font-size:1.05rem; font-weight:700; border:2px solid #2563eb; background:#fff;">

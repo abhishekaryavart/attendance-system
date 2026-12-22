@@ -3716,6 +3716,10 @@
         invalidatePaymentPreview();
     }
 
+    function invoicePayablePaise(inv) {
+        return Math.max(0, toPaise(inv.remaining_amount) - toPaise(((state.rebateMap || {})[inv.invoice_id] || {}).amount || 0));
+    }
+
     function applyRebateToSelectedInvoice() {
         if (String((document.body && document.body.dataset && document.body.dataset.erpRole) || '').toUpperCase() !== 'TEACHER_ADMIN') {
             return showFeeAlert('Only a Teacher Admin can authorize an invoice rebate.', true);
@@ -3734,32 +3738,26 @@
             if (toPaise(state.allocMap[inv.invoice_id] || 0) > 0) selected.push({ student: s, invoice: inv });
         }));
         if (!selected.length) return showFeeAlert('Select one or more invoice allocations before applying this rebate.', true);
-        const nextRebates = Object.assign({}, state.rebateMap || {});
-        const available = selected.reduce((sum, { invoice }) => sum + Math.max(0,
-            toPaise(invoice.remaining_amount) - toPaise(state.allocMap[invoice.invoice_id] || 0) - toPaise((nextRebates[invoice.invoice_id] || {}).amount || 0)), 0);
-        if (amountPaise > available) return showFeeAlert('Payment and rebates cannot exceed the selected invoices outstanding balance.', true);
-        let remainingPaise = amountPaise;
-        selected.forEach(({ invoice }) => {
-            if (remainingPaise <= 0) return;
-            const previous = nextRebates[invoice.invoice_id];
-            const capacity = Math.max(0, toPaise(invoice.remaining_amount) - toPaise(state.allocMap[invoice.invoice_id] || 0) - toPaise((previous || {}).amount || 0));
-            const applyPaise = Math.min(remainingPaise, capacity);
-            if (!applyPaise) return;
-            const combinedPaise = applyPaise + (previous ? Math.max(0, toPaise(previous.amount)) : 0);
-            const combinedReason = previous && previous.reason !== reason ? `${previous.reason}; ${reason}` : reason;
-            if (combinedReason.length > 500) { remainingPaise = -1; return; }
-            nextRebates[invoice.invoice_id] = { amount: fromPaise(combinedPaise), reason: combinedReason };
-            remainingPaise -= applyPaise;
-        });
-        if (remainingPaise < 0) return showFeeAlert('Combined rebate reasons cannot exceed 500 characters.', true);
-        state.rebateMap = nextRebates;
+        const invoiceEl = document.getElementById('cf_rebate_invoice');
+        const chosen = selected.find(({ invoice }) => invoice.invoice_id === (invoiceEl && invoiceEl.value));
+        if (!chosen) return showFeeAlert('Choose a selected invoice for this rebate.', true);
+        const invoice = chosen.invoice;
+        if (amountPaise >= invoicePayablePaise(invoice)) return showFeeAlert('The rebate must leave a positive amount payable on the selected invoice.', true);
+        const previous = (state.rebateMap || {})[invoice.invoice_id];
+        const combinedReason = previous && previous.reason !== reason ? `${previous.reason}; ${reason}` : reason;
+        if (combinedReason.length > 500) return showFeeAlert('Combined rebate reasons cannot exceed 500 characters.', true);
+        state.rebateMap[invoice.invoice_id] = { amount: fromPaise(amountPaise + (previous ? toPaise(previous.amount) : 0)), reason: combinedReason };
+        const payable = invoicePayablePaise(invoice);
+        if (toPaise(state.allocMap[invoice.invoice_id]) > payable) {
+            state.allocMap[invoice.invoice_id] = fromPaise(payable);
+            const inp = document.querySelector(`.cf-alloc-input[data-inv="${invoice.invoice_id}"]`);
+            if (inp) inp.value = state.allocMap[invoice.invoice_id];
+        }
         if (amountEl) amountEl.value = '';
         if (reasonEl) reasonEl.value = '';
         invalidatePaymentPreview();
-        const summary = document.getElementById('cf_alloc_summary_bar');
-        const attributed = selected.map(({ invoice }) => state.rebateMap[invoice.invoice_id]
-            ? `${esc(invoice.invoice_no)} INR ${esc(state.rebateMap[invoice.invoice_id].amount)}` : '').filter(Boolean).join(' · ');
-        if (summary) summary.innerHTML += ` <span style="color:#92400e;">Rebate INR ${esc(amount)} (${attributed}): ${esc(reason)}</span>`;
+        updateExcessAdvanceNotice();
+        updateCollectSummaryBar();
         return true;
     }
 
@@ -3928,6 +3926,7 @@
     async function loadLiveCollectFinancials(studentId, guardianId) {
         const reqSeq = ++state.collectLoadSeq;
         state.allocMap = {};
+        state.rebateMap = {};
         state.customSelectedInvIds = new Set();
         state.quickSelectMode = 'PAYABLE';
         state.allocScopeMode = 'PAYABLE';
@@ -4466,7 +4465,8 @@
         if (!state.customSelectedInvIds) state.customSelectedInvIds = new Set();
         if (checked) state.customSelectedInvIds.add(invId);
         else state.customSelectedInvIds.delete(invId);
-        state.allocMap[invId] = checked ? fromPaise(toPaise(remAmt)) : '0.00';
+        const rebatePaise = toPaise(((state.rebateMap || {})[invId] || {}).amount || 0);
+        state.allocMap[invId] = checked ? fromPaise(Math.max(0, toPaise(remAmt) - rebatePaise)) : '0.00';
         const inp = document.querySelector(`.cf-alloc-input[data-inv="${invId}"]`);
         if (inp) inp.value = state.allocMap[invId];
         recalcSelectedTotal();
@@ -4594,7 +4594,7 @@
         if (!state.customSelectedInvIds) state.customSelectedInvIds = new Set();
         (s.invoices || []).forEach((inv) => {
             if (String(inv.billing_period || '').toUpperCase() === String(periodCode || '').toUpperCase() && toPaise(inv.remaining_amount) > 0) {
-                state.allocMap[inv.invoice_id] = checked ? fromPaise(toPaise(inv.remaining_amount)) : '0.00';
+                state.allocMap[inv.invoice_id] = checked ? fromPaise(invoicePayablePaise(inv)) : '0.00';
                 if (checked) state.customSelectedInvIds.add(inv.invoice_id);
                 else state.customSelectedInvIds.delete(inv.invoice_id);
             }
@@ -4617,7 +4617,7 @@
 
         activeStudents.forEach((s) => {
             (s.invoices || []).forEach((inv) => {
-                const remP = toPaise(inv.remaining_amount);
+                const remP = invoicePayablePaise(inv);
                 const clsInfo = _classifyInvoiceBucket(inv, s, schoolTodayIso);
                 let take = false;
                 if (mode === 'ALL') take = true;
@@ -4697,7 +4697,7 @@
             (s.invoices || []).forEach((inv) => {
                 const p = toPaise(state.allocMap[inv.invoice_id] || 0);
                 if (p > 0) {
-                    if (p > toPaise(inv.remaining_amount)) {
+                    if (p > invoicePayablePaise(inv)) {
                         throw new Error(`Allocation for ${inv.invoice_no} exceeds remaining due (${formatINR(inv.remaining_amount)}).`);
                     }
                     allocs.push({ student_id: s.student_id, invoice_id: inv.invoice_id, amount: fromPaise(p) });
@@ -4933,7 +4933,7 @@
         const activeStudents = state.collectStudents.filter((s) => state.siblingIdsSelected.has(s.student_id));
         const allInvs = [];
         activeStudents.forEach((s) => (s.invoices || []).forEach((inv) => allInvs.push(inv)));
-        const totOutPaise = allInvs.reduce((acc, inv) => acc + toPaise(inv.remaining_amount), 0);
+        const totOutPaise = allInvs.reduce((acc, inv) => acc + invoicePayablePaise(inv), 0);
         const allocPaise = Object.values(state.allocMap || {}).reduce((acc, v) => acc + toPaise(v), 0);
         const totEl = document.getElementById('cf_total_received');
         const enteredPaise = totEl ? toPaise(totEl.value || 0) : allocPaise;
@@ -4955,7 +4955,7 @@
         let selOutstandingPaise = 0;
         activeStudents.forEach((s) => {
             (s.invoices || []).forEach((inv) => {
-                selOutstandingPaise += toPaise(inv.remaining_amount);
+                selOutstandingPaise += invoicePayablePaise(inv);
             });
         });
         const allocPaise = Object.values(state.allocMap || {}).reduce((acc, v) => acc + toPaise(v), 0);
@@ -4963,8 +4963,21 @@
         const enteredPaise = totEl && String(totEl.value || '').trim() !== '' ? toPaise(totEl.value) : 0;
         const remainingAfterPaise = Math.max(0, selOutstandingPaise - allocPaise);
         const excessPaise = Math.max(0, enteredPaise - allocPaise);
+        const rebateSelect = document.getElementById('cf_rebate_invoice');
+        if (rebateSelect) {
+            const selected = [];
+            activeStudents.forEach((s) => (s.invoices || []).forEach((inv) => {
+                if (toPaise(state.allocMap[inv.invoice_id] || 0) > 0) selected.push({ student: s, invoice: inv });
+            }));
+            const previous = rebateSelect.value;
+            rebateSelect.innerHTML = '<option value="">Select an invoice allocation</option>' + selected.map(({student, invoice}) =>
+                `<option value="${esc(invoice.invoice_id)}">${esc(student.student_name || student.student_code || '')} — ${esc(invoice.invoice_no)}</option>`).join('');
+            rebateSelect.value = selected.some(({invoice}) => invoice.invoice_id === previous) ? previous : (selected.length === 1 ? selected[0].invoice.invoice_id : '');
+        }
         if (bar) {
+            const rebatePaise = activeStudents.reduce((sum, s) => sum + (s.invoices || []).reduce((total, inv) => total + toPaise(((state.rebateMap || {})[inv.invoice_id] || {}).amount || 0), 0), 0);
             bar.innerHTML = `Entered: <strong>INR ${esc(fromPaise(enteredPaise))}</strong> · Applied to Bills: <strong>INR ${esc(fromPaise(allocPaise))}</strong> · Remaining Due: <strong style="color:${remainingAfterPaise > 0 ? '#b91c1c' : '#166534'};">INR ${esc(fromPaise(remainingAfterPaise))}</strong>` +
+                (rebatePaise > 0 ? ` · Rebate: <strong>INR ${esc(fromPaise(rebatePaise))}</strong>` : '') +
                 (excessPaise > 0 ? ` · <span style="color:#0369a1;">Excess Advance: <strong>INR ${esc(fromPaise(excessPaise))}</strong></span>` : '');
         }
     }
@@ -5018,7 +5031,7 @@
             state.allocMap[inv.invoice_id] = '0.00';
         });
         eligibleInvs.forEach((inv) => {
-            const remP = toPaise(inv.remaining_amount);
+            const remP = invoicePayablePaise(inv);
             const takeP = Math.min(remP, budget);
             if (takeP > 0) {
                 state.allocMap[inv.invoice_id] = fromPaise(takeP);

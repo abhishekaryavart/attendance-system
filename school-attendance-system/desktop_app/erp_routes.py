@@ -2416,6 +2416,7 @@ def _fee_management_context(initial_section: str) -> dict[str, Any]:
     readiness = erp_client.fetch_readiness()
     role = str(session.get("role") or "").upper()
     perms = ROLE_DESKTOP_PERMISSIONS.get(role, frozenset())
+    rebate_authorize = role == "TEACHER_ADMIN" and "billing:invoices:generate" in perms and "payments:collect" in perms
     scope = erp_client.get_cache_scope()
     if not ERPCentralCache.is_stage1_fresh(scope):
         erp_client.preload_central_cache(force=False, async_stage1=True)
@@ -2432,7 +2433,7 @@ def _fee_management_context(initial_section: str) -> dict[str, Any]:
             "assignments_write": "fees:assignments:write" in perms,
             "concessions_write": "fees:concessions:write" in perms,
             "concessions_approve": "fees:concessions:approve" in perms,
-            "rebate_authorize": role == "TEACHER_ADMIN" and "billing:invoices:generate" in perms and "payments:collect" in perms,
+            "rebate_authorize": rebate_authorize,
             "policies_write": "fees:policies:write" in perms,
             "periods_write": "billing:periods:write" in perms,
             "late_fees_write": "billing:late_fees:write" in perms,
@@ -2448,6 +2449,7 @@ def _fee_management_context(initial_section: str) -> dict[str, Any]:
         },
         "pay_caps": {
             "collect": "payments:collect" in perms,
+            "rebate_authorize": rebate_authorize,
             "advance_utilize": "payments:advance:utilize" in perms,
             "refund_request": "payments:refunds:request" in perms,
             "refund_approve": "payments:refunds:approve" in perms,
