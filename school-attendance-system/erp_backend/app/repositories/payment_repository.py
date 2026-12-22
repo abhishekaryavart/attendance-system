@@ -72,6 +72,7 @@ class OutstandingInvoiceRow:
     billing_period_type: str | None = None
     billing_period_start_date: date | None = None
     billing_period_end_date: date | None = None
+    discount_amount: Decimal = Decimal("0.00")
 
 
 @dataclass(frozen=True)
@@ -308,6 +309,9 @@ class PaymentRepository(BaseRepository):
             status=r[5],
         )
 
+    def get_student_identity(self, cur, school_id: str, student_id: str) -> StudentPaymentIdentityRow | None:
+        return self.get_student_payment_identity(cur, school_id, student_id)
+
     def get_current_academic_session(
         self,
         cur,
@@ -433,7 +437,8 @@ class PaymentRepository(BaseRepository):
                    COALESCE(bp.name, bp_code.name),
                    COALESCE(bp.period_type, bp_code.period_type),
                    COALESCE(bp.start_date, bp_code.start_date),
-                   COALESCE(bp.end_date, bp_code.end_date)
+                   COALESCE(bp.end_date, bp_code.end_date),
+                   fi.discount_amount
             FROM fee_invoices fi
             JOIN academic_years ay
               ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
@@ -476,13 +481,14 @@ class PaymentRepository(BaseRepository):
             adjusted_amount=Decimal(str(r[13])),
             status=r[14],
             updated_at=r[15],
-            academic_year_end_date=r[16] if len(r) > 16 else None,
-            academic_year_status=r[17] if len(r) > 17 else None,
-            billing_period_id=r[18] if len(r) > 18 else None,
-            billing_period_name=r[19] if len(r) > 19 else None,
-            billing_period_type=r[20] if len(r) > 20 else None,
-            billing_period_start_date=r[21] if len(r) > 21 else None,
-            billing_period_end_date=r[22] if len(r) > 22 else None,
+            academic_year_end_date=r[16] if len(r) > 23 else None,
+            academic_year_status=r[17] if len(r) > 23 else None,
+            billing_period_id=r[18] if len(r) > 23 else None,
+            billing_period_name=r[19] if len(r) > 23 else None,
+            billing_period_type=r[20] if len(r) > 23 else None,
+            billing_period_start_date=r[21] if len(r) > 23 else None,
+            billing_period_end_date=r[22] if len(r) > 23 else None,
+            discount_amount=Decimal(str(r[23] if len(r) > 23 else r[16])) if len(r) > 16 else Decimal("0.00"),
         )
 
     def get_invoices_by_ids(
@@ -504,7 +510,7 @@ class PaymentRepository(BaseRepository):
                    fi.academic_year_id::text, ay.year_code, ay.name, ay.start_date,
                    fi.billing_period, fi.issue_date, fi.due_date,
                    fi.total_amount, fi.paid_amount, fi.adjusted_amount,
-                   fi.status, fi.updated_at
+                   fi.status, fi.updated_at, fi.discount_amount
             FROM fee_invoices fi
             JOIN academic_years ay
               ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
@@ -515,6 +521,35 @@ class PaymentRepository(BaseRepository):
             (school_id, invoice_ids),
         )
         return [self._to_invoice_row(r) for r in rows]
+
+    def list_applied_rebate_summaries(self, cur, school_id: str, invoice_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not invoice_ids:
+            return {}
+        rows = self.fetch_all(
+            cur,
+            """
+            SELECT invoice_id::text,
+                   COALESCE(SUM(amount), 0.00),
+                   COALESCE(jsonb_agg(jsonb_build_object(
+                       'adjustment_id', id::text,
+                       'adjustment_no', adjustment_no,
+                       'amount', amount::text,
+                       'reason', reason,
+                       'created_by', created_by::text,
+                       'approved_by', approved_by::text,
+                       'applied_at', applied_at
+                   ) ORDER BY applied_at, id), '[]'::jsonb)
+            FROM fee_adjustments
+            WHERE school_id = %s AND invoice_id = ANY(%s::uuid[])
+              AND adjustment_type = 'DISCOUNT' AND direction = 'CREDIT' AND status = 'APPLIED'
+            GROUP BY invoice_id;
+            """,
+            (school_id, invoice_ids),
+        )
+        return {
+            row[0]: {"amount": Decimal(str(row[1])), "entries": row[2] or []}
+            for row in rows
+        }
 
     @staticmethod
     def _to_preview_batch(r: tuple[Any, ...]) -> PaymentPreviewBatchRow:
@@ -947,6 +982,36 @@ class PaymentRepository(BaseRepository):
                 description,
                 posted_by,
                 posted_at,
+            ),
+        )
+
+    def append_adjustment_credit_ledger_entry(
+        self,
+        cur,
+        *,
+        school_id: str,
+        student_id: str,
+        academic_year_id: str,
+        amount: Decimal,
+        balance_after: Decimal,
+        adjustment_id: str,
+        adjustment_no: str,
+        description: str,
+        posted_by: str,
+        posted_at: datetime,
+    ) -> None:
+        cur.execute(
+            """
+            INSERT INTO student_fee_ledger (
+                school_id, student_id, academic_year_id, entry_type, direction,
+                amount, balance_after, reference_type, reference_id, reference_code,
+                description, posted_by, posted_at
+            ) VALUES (%s, %s, %s, 'ADJUSTMENT_CREDIT', 'CREDIT', %s, %s,
+                      'ADJUSTMENT', %s, %s, %s, %s, %s);
+            """,
+            (
+                school_id, student_id, academic_year_id, amount, balance_after,
+                adjustment_id, adjustment_no, description, posted_by, posted_at,
             ),
         )
 
@@ -1703,7 +1768,7 @@ class PaymentRepository(BaseRepository):
                    total_amount, paid_amount, adjusted_amount,
                    status, updated_at,
                    ay_end_date, ay_status,
-                   bp_id_txt, bp_name, bp_type, bp_start_date, bp_end_date
+                   bp_id_txt, bp_name, bp_type, bp_start_date, bp_end_date, discount_amount
             FROM (
                 SELECT fi.id::text AS id_txt,
                        fi.school_id::text AS school_txt,
@@ -1728,6 +1793,7 @@ class PaymentRepository(BaseRepository):
                        COALESCE(bp.period_type, bp_code.period_type) AS bp_type,
                        COALESCE(bp.start_date, bp_code.start_date) AS bp_start_date,
                        COALESCE(bp.end_date, bp_code.end_date) AS bp_end_date,
+                       fi.discount_amount,
                        ROW_NUMBER() OVER (
                            PARTITION BY fi.student_id
                            ORDER BY ay.start_date ASC,

@@ -617,6 +617,32 @@ class InvoiceRepository(BaseRepository):
             )
         return out
 
+    def list_applied_adjustments_for_invoices(self, cur, school_id: str, invoice_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        from app.services.billing_math import money_str
+
+        if not invoice_ids:
+            return {}
+        rows = self.fetch_all(
+            cur,
+            """
+            SELECT fa.invoice_id::text, fa.id::text, fa.adjustment_no, fa.amount,
+                   fa.reason, fa.created_by::text, fa.approved_by::text, fa.applied_at
+            FROM fee_adjustments fa
+            WHERE fa.school_id = %s AND fa.invoice_id = ANY(%s::uuid[])
+              AND fa.adjustment_type = 'DISCOUNT' AND fa.direction = 'CREDIT' AND fa.status = 'APPLIED'
+            ORDER BY fa.applied_at, fa.id;
+            """,
+            (school_id, invoice_ids),
+        )
+        out: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            out.setdefault(row[0], []).append({
+                "adjustment_id": row[1], "adjustment_no": row[2], "amount": money_str(Decimal(str(row[3]))),
+                "reason": row[4], "authorized_actor_id": row[5], "approved_by": row[6],
+                "applied_at": row[7].isoformat() if row[7] else None,
+            })
+        return out
+
 
 class LateFeeRepository(BaseRepository):
     _SELECT = """

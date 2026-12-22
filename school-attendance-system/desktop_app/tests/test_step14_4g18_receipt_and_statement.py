@@ -10,7 +10,6 @@ import sys
 import pytest
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SCRATCH_DIR = r"C:\Users\abhis\.gemini\antigravity\brain\33e8b08a-9edc-47c1-a906-d9dda8e6f58a\scratch"
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
@@ -22,12 +21,14 @@ def _node_or_skip() -> str:
     return exe
 
 
-def test_step14_4g18_deepak_statement_ui_real_jspdf_a4_a5_and_samples():
+def test_step14_4g18_deepak_statement_ui_real_jspdf_a4_a5_and_samples(tmp_path):
+    SCRATCH_DIR = str(tmp_path)
     node = _node_or_skip()
     docs_js = os.path.join(ROOT_DIR, "desktop_app", "static", "js", "erp_documents.js")
     fee_js = os.path.join(ROOT_DIR, "desktop_app", "static", "js", "erp_fee_management.js")
     jspdf_js = os.path.join(ROOT_DIR, "desktop_app", "static", "js", "jspdf.umd.min.js")
     autotable_js = os.path.join(ROOT_DIR, "desktop_app", "static", "js", "jspdf.plugin.autotable.min.js")
+    xlsx_js = os.path.join(ROOT_DIR, "desktop_app", "static", "js", "xlsx.full.min.js")
 
     harness = r"""
 const fs = require('fs');
@@ -50,6 +51,7 @@ const els = {};
 ].forEach((id) => { els[id] = makeEl(id); });
 
 const generatedBuffers = [];
+let rebateScenario = false;
 const sandbox = {
     console, Math, Date, Set, Promise, JSON, URLSearchParams, Intl, Number, String, Array, Object,
     Uint8Array, ArrayBuffer, Blob: class { constructor(parts){ this.parts = parts; } },
@@ -79,6 +81,15 @@ const sandbox = {
     fetch: async (url) => {
         const u = String(url);
         const mk = (obj) => { const s = JSON.stringify(obj); return { ok: true, status: 200, text: async () => s, json: async () => JSON.parse(s) }; };
+        if (rebateScenario && u.includes('/billing/students/stu-deepak/statement')) {
+            return mk({success: true, data: {student: {id:'stu-deepak', full_name:'Deepak Kumar'}, invoices: [{
+                id:'inv-rebate', invoice_no:'INV-REBATE', academic_year_id:'ay-26', academic_year_code:'2026-27',
+                billing_period:'2026-12', issue_date:'2026-12-01', subtotal_amount:'5000.00',
+                discount_amount:'500.00', initial_concession_amount:'500.00', rebate_amount:'500.00',
+                total_concession_and_rebates:'1000.00', total_amount:'4500.00', net_fee_amount:'4000.00',
+                paid_amount:'3500.00', adjusted_amount:'500.00', outstanding_amount:'500.00', status:'PARTIAL'
+            }]}});
+        }
         if (u.includes('/school/settings/report-branding')) {
             return mk({
                 success: true,
@@ -360,9 +371,34 @@ vm.runInContext(fs.readFileSync('__FEE__', 'utf8'), sandbox);
     assert(a5File.includes('REPRINT'), 'A5 Reprint copy marker missing');
     assert(stmtFile.includes('6500.00') && stmtFile.includes('300.00') && stmtFile.includes('6200.00'), 'Deepak totals missing in Statement PDF');
 
+    rebateScenario = true;
+    await FeeUI.pickHistoryStudent('stu-deepak');
+    const rb = FeeUI.state.lastStatementBundle;
+    assert.strictEqual(rb.totals.gross_demand, '5000.00');
+    assert.strictEqual(rb.totals.total_concessions, '1000.00');
+    assert.strictEqual(rb.totals.net_demand, '4000.00');
+    assert.strictEqual(rb.totals.cash_online_paid, '3500.00');
+    assert.strictEqual(rb.totals.advance_adjusted, '0.00');
+    assert.strictEqual(rb.totals.outstanding_balance, '500.00');
+    assert(els.hist_statement_box.innerHTML.includes('INR 4000.00'));
+    const xlsx = require('__XLSX__');
+    let workbookBytes;
+    sandbox.window.XLSX = xlsx;
+    xlsx.writeFile = (workbook) => { workbookBytes = xlsx.write(workbook, {type:'buffer', bookType:'xlsx'}); };
+    await FeeUI.exportStudentStatement('xlsx');
+    const workbook = xlsx.read(workbookBytes, {type:'buffer'});
+    const excelRows = xlsx.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {header:1});
+    const excel = {columns: excelRows[0], rows: excelRows.slice(1)};
+    for (const [column, value] of [['Total Discounts','1000.00'], ['Net Bill','4000.00'], ['Actual Paid','3500.00'], ['Balance','500.00']]) {
+        assert.strictEqual(excel.rows[0][excel.columns.indexOf(column)], value);
+    }
+    await ErpDocs.exportStudentStatementPDF(rb, 'rebate_statement.pdf');
+    const rebatePdf = fs.readFileSync(path.join('__SCRATCH__', 'rebate_statement.pdf'), 'latin1');
+    for (const value of ['5000.00', '1000.00', '4000.00', '3500.00', '500.00']) assert(rebatePdf.includes(value));
+
     console.log('STEP14_4G18_REAL_PDF_AND_DEEPAK_OK');
 })().catch((e) => { console.error(e); process.exit(1); });
-""".replace("__DOCS__", docs_js.replace("\\", "\\\\")).replace("__FEE__", fee_js.replace("\\", "\\\\")).replace("__JSPDF__", jspdf_js.replace("\\", "\\\\")).replace("__AUTOTABLE__", autotable_js.replace("\\", "\\\\")).replace("__SCRATCH__", SCRATCH_DIR.replace("\\", "\\\\"))
+""".replace("__DOCS__", docs_js.replace("\\", "\\\\")).replace("__FEE__", fee_js.replace("\\", "\\\\")).replace("__JSPDF__", jspdf_js.replace("\\", "\\\\")).replace("__AUTOTABLE__", autotable_js.replace("\\", "\\\\")).replace("__XLSX__", xlsx_js.replace("\\", "\\\\")).replace("__SCRATCH__", SCRATCH_DIR.replace("\\", "\\\\"))
 
     proc = subprocess.run([node, "-e", harness], capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"

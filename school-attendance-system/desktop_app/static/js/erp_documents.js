@@ -1591,6 +1591,7 @@
         }
 
         const allocs = rct.allocations || [];
+        const rebateEntriesAtIssue = Array.isArray(rct.rebate_entries) ? rct.rebate_entries : [];
         const bodyRows = allocs.length
             ? allocs.map((a) => {
                 const perDisplay = formatBillingPeriodLabel(a.billing_period, a.billing_period_name);
@@ -1715,12 +1716,43 @@
             selectedBillsRemainingTxt = allValidRem ? formatPaiseINR(remPaiseSum) : 'Not recorded';
             if (!selectedBillsRemainingTxt) selectedBillsRemainingTxt = 'Not recorded';
         }
+        const rebateByInvoiceAtIssue = new Map(rebateEntriesAtIssue.map((entry) => [String(entry.invoice_id || ''), entry]));
+        const rebateSummaryRows = allocs.filter((a) => a && rebateByInvoiceAtIssue.has(String(a.invoice_id || ''))).map((a) => {
+            const rebate = rebateByInvoiceAtIssue.get(String(a.invoice_id || ''));
+            const initial = toPaise(a.initial_concession_amount);
+            const prior = toPaise(a.previous_rebates_amount);
+            const current = toPaise(rebate.amount);
+            const currentPaid = toPaise(a.current_received_amount);
+            const priorPaid = toPaise(a.paid_before);
+            return {
+                invoiceNo: a.invoice_no || 'Bill',
+                initialConcession: initial === null ? 'Not recorded' : formatPaiseINR(initial),
+                previousRebates: prior === null ? 'Not recorded' : formatPaiseINR(prior),
+                currentRebate: current === null ? 'Not recorded' : formatPaiseINR(current),
+                totalRebate: (initial === null || prior === null || current === null) ? 'Not recorded' : formatPaiseINR(initial + prior + current),
+                netFee: fmtAmt(a.net_fee_amount),
+                previousPaid: priorPaid === null ? 'Not recorded' : formatPaiseINR(priorPaid),
+                currentPaid: currentPaid === null ? 'Not recorded' : formatPaiseINR(currentPaid),
+                totalPaid: toPaise(a.total_paid_after) === null ? 'Not recorded' : formatPaiseINR(toPaise(a.total_paid_after)),
+                due: toPaise(a.remaining_after) === null ? 'Not recorded' : formatPaiseINR(toPaise(a.remaining_after)),
+                reason: rebate.reason || '',
+            };
+        });
+        const rebateSummaryLines = [];
+        rebateSummaryRows.forEach((r) => {
+            [
+                `Invoice ${r.invoiceNo} — Net fee: ${r.netFee}; Initial concession: ${r.initialConcession}; Previous rebates: ${r.previousRebates}; Current rebate: ${r.currentRebate}; Total concession / rebates: ${r.totalRebate}`,
+                `Previously paid: ${r.previousPaid}; Current payment: ${r.currentPaid}; Total paid: ${r.totalPaid}; Remaining due: ${r.due}`,
+                `Current rebate reason: ${r.reason}`,
+            ].forEach((txt) => wrapPdfTextLines(doc, txt, contentW, isA5 ? 58 : 90).forEach((ln) => rebateSummaryLines.push(String(ln))));
+        });
         const wordsStr = formatAmountInWordsINR(totalRecvRaw);
         const wordLines = wrapPdfTextLines(doc, `Amount in Words: ${wordsStr}`, contentW - 8, 92);
         const boxH = 11
             + (wordLines.length * 4.2)
             + (advPaiseVal > 0 || (allocPaiseVal !== null && toPaise(totalRecvRaw) !== allocPaiseVal) ? 4.5 : 0)
-            + (selectedBillsRemainingTxt !== null ? 4.8 : 0);
+            + (selectedBillsRemainingTxt !== null ? 4.8 : 0)
+            + (rebateSummaryLines.length ? (rebateSummaryLines.length * (isA5 ? 3.8 : 4.0)) + 2 : 0);
         ensureSpace(boxH + 6);
         if (typeof doc.setFillColor === 'function' && typeof doc.rect === 'function') {
             doc.setFillColor(239, 246, 255);
@@ -1757,6 +1789,16 @@
             doc.text(selectedBillsRemainingTxt, pageW - M - remValW - 4, by);
             if (typeof doc.setFont === 'function') doc.setFont(undefined, 'normal');
             by += 4.8;
+        }
+
+        if (rebateSummaryLines.length) {
+            doc.setFontSize(isA5 ? 6.8 : 7.6);
+            doc.setTextColor(51, 65, 85);
+            rebateSummaryLines.forEach((ln) => {
+                doc.text(ln, M + 4, by);
+                by += isA5 ? 3.8 : 4.0;
+            });
+            by += 1;
         }
 
         doc.setFontSize(isA5 ? 7.6 : 8.4); doc.setTextColor(15, 23, 42);

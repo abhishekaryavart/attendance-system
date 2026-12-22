@@ -67,6 +67,7 @@ ALLOWED_PREVIEW_FIELDS = frozenset(
         "remarks",
         "advance_amount",
         "advance_student_id",
+        "rebate_entries",
     }
 )
 ALLOWED_ALLOCATION_FIELDS = frozenset({"invoice_id", "amount"})
@@ -85,6 +86,7 @@ ALLOWED_FAMILY_PREVIEW_FIELDS = frozenset(
         "remarks",
         "advance_amount",
         "advance_student_id",
+        "rebate_entries",
     }
 )
 _MULTI_ADVANCE_SPLIT_KEYS = frozenset(
@@ -97,6 +99,7 @@ _MULTI_ADVANCE_SPLIT_KEYS = frozenset(
     }
 )
 ALLOWED_FAMILY_ALLOCATION_FIELDS = frozenset({"student_id", "invoice_id", "amount"})
+ALLOWED_REBATE_FIELDS = frozenset({"invoice_id", "amount", "reason"})
 ALLOWED_COLLECT_FIELDS = frozenset({"preview_id", "preview_hash", "idempotency_key", "confirmed_received"})
 ALLOWED_ADVANCE_UTIL_PREVIEW_FIELDS = frozenset(
     {"student_id", "allocations", "source_credit_ids", "invoice_ids", "remarks"}
@@ -373,6 +376,31 @@ def _clean_optional_text(raw: Any, field_name: str, *, max_length: int) -> str |
     return cleaned
 
 
+def _parse_rebate_entries(raw_entries: Any, *, actor_role: str, allocation_invoice_ids: set[str]) -> list[dict[str, Any]]:
+    if raw_entries is None:
+        return []
+    if actor_role.upper() != "TEACHER_ADMIN":
+        raise ForbiddenError("Only a Teacher Admin may authorize invoice rebates.", error_code="INSUFFICIENT_PERMISSION")
+    if not isinstance(raw_entries, list) or not raw_entries:
+        raise ValidationError("Field 'rebate_entries' must be a non-empty list when provided.", error_code="INVALID_REBATE_ENTRIES")
+    parsed: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(raw_entries):
+        _validate_request_keys(item, ALLOWED_REBATE_FIELDS, f"rebate_entries[{idx}]")
+        invoice_id = parse_uuid(item.get("invoice_id"), f"rebate_entries[{idx}].invoice_id")
+        if invoice_id in seen:
+            raise ValidationError("Use one combined rebate_entries amount per invoice.", error_code="DUPLICATE_REBATE_INVOICE")
+        if invoice_id not in allocation_invoice_ids:
+            raise ValidationError("Each rebate must reference an explicitly selected invoice allocation.", error_code="REBATE_INVOICE_NOT_SELECTED")
+        amount = _parse_strict_positive_money(item.get("amount"), f"rebate_entries[{idx}].amount")
+        reason = _clean_optional_text(item.get("reason"), f"rebate_entries[{idx}].reason", max_length=500)
+        if reason is None:
+            raise ValidationError("A reason is required for each rebate.", error_code="REBATE_REASON_REQUIRED")
+        seen.add(invoice_id)
+        parsed.append({"invoice_id": invoice_id, "amount": amount, "reason": reason})
+    return sorted(parsed, key=lambda item: item["invoice_id"])
+
+
 def _validate_manual_mode_and_references(
     payload: dict[str, Any],
 ) -> tuple[str, str | None, date | None, str | None, str | None]:
@@ -605,6 +633,7 @@ def _compute_preview_hash(
     inv_by_id: dict[str, OutstandingInvoiceRow],
     session_attribution: dict[str, Any],
     state_fingerprint: str,
+    rebate_entries: list[dict[str, Any]] | None = None,
 ) -> str:
     eff_alloc = total_amount if allocated_amount is None else allocated_amount
     alloc_by_id = dict(requested_allocs)
@@ -644,6 +673,18 @@ def _compute_preview_hash(
     }
     if advance_amount > ZERO:
         preview_hash_obj["advance_student_id"] = advance_student_id
+    if rebate_entries:
+        preview_hash_obj["rebate_entries"] = sorted(
+            [
+                {
+                    "invoice_id": str(item["invoice_id"]),
+                    "amount": money_str(Decimal(str(item["amount"]))),
+                    "reason": str(item["reason"]),
+                }
+                for item in rebate_entries
+            ],
+            key=lambda item: item["invoice_id"],
+        )
     return hashlib.sha256(
         json.dumps(preview_hash_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -734,6 +775,7 @@ def _compute_family_preview_hash(
     inv_by_id: dict[str, OutstandingInvoiceRow],
     session_attribution: dict[str, Any],
     state_fingerprint: str,
+    rebate_entries: list[dict[str, Any]] | None = None,
 ) -> str:
     eff_alloc = total_amount if allocated_amount is None else allocated_amount
     alloc_map = {inv_id: (stu_id, amt) for stu_id, inv_id, amt in requested_allocs}
@@ -774,6 +816,18 @@ def _compute_family_preview_hash(
     }
     if advance_amount > ZERO:
         preview_hash_obj["advance_student_id"] = advance_student_id
+    if rebate_entries:
+        preview_hash_obj["rebate_entries"] = sorted(
+            [
+                {
+                    "invoice_id": str(item["invoice_id"]),
+                    "amount": money_str(Decimal(str(item["amount"]))),
+                    "reason": str(item["reason"]),
+                }
+                for item in rebate_entries
+            ],
+            key=lambda item: item["invoice_id"],
+        )
     return hashlib.sha256(
         json.dumps(preview_hash_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -1142,6 +1196,132 @@ class PaymentService:
         self._repo = payment_repo or PaymentRepository()
         self._audit_repo = audit_repo or AuditRepository()
 
+    def _apply_preview_rebates(
+        self,
+        cur,
+        *,
+        school_id: str,
+        actor_id: str,
+        actor_role: str,
+        actor_code: str | None,
+        actor_name: str,
+        preview_id: str,
+        rebate_entries: list[dict[str, Any]],
+        invoice_by_id: dict[str, OutstandingInvoiceRow],
+        students_by_id: dict[str, Any],
+        ip_address: str | None,
+        request_id: str | None,
+    ) -> dict[str, dict[str, Any]]:
+        """Create and apply approved, invoice-scoped rebate rows inside payment transaction."""
+        if rebate_entries and actor_role != "TEACHER_ADMIN":
+            raise ForbiddenError("Only a Teacher Admin may authorize invoice rebates.", error_code="INSUFFICIENT_PERMISSION")
+        out: dict[str, dict[str, Any]] = {}
+        adjusted_by_invoice: dict[str, Decimal] = {}
+        for item in rebate_entries:
+            invoice_id = item["invoice_id"]
+            inv = invoice_by_id.get(invoice_id)
+            if inv is None:
+                raise NotFoundError("Rebate invoice is outside this school or preview.", error_code="INVOICE_NOT_FOUND")
+            student = students_by_id.get(inv.student_id)
+            if student is None:
+                raise NotFoundError("Rebate student is outside this school.", error_code="STUDENT_NOT_FOUND")
+            amount = item["amount"]
+            reason = item["reason"]
+            adjusted_before = adjusted_by_invoice.get(invoice_id, ZERO)
+            remaining = max(ZERO, to_money(inv.total_amount - inv.paid_amount - inv.adjusted_amount - adjusted_before))
+            if amount <= ZERO or amount > remaining:
+                raise ValidationError(
+                    f"Rebate {money_str(amount)} exceeds remaining balance {money_str(remaining)} for invoice '{inv.invoice_no}'.",
+                    error_code="REBATE_EXCEEDS_BALANCE",
+                )
+            adjusted_after = to_money(adjusted_before + amount)
+            adjusted_by_invoice[invoice_id] = adjusted_after
+            new_adjusted = to_money(inv.adjusted_amount + adjusted_after)
+            if to_money(inv.paid_amount + new_adjusted) > inv.total_amount:
+                raise ValidationError("Rebate would exceed the invoice's remaining balance.", error_code="REBATE_EXCEEDS_BALANCE")
+
+            adjustment_no = self._id_gen.next_id(cur, school_id, "ADJUSTMENT", require_active_school=True)
+            cur.execute(
+                """
+                INSERT INTO fee_adjustments (
+                    school_id, adjustment_no, student_id, invoice_id, adjustment_type,
+                    direction, amount, reason, status, created_by, approved_by,
+                    applied_at, idempotency_key
+                ) VALUES (%s, %s, %s, %s, 'DISCOUNT', 'CREDIT', %s, %s, 'APPLIED', %s, %s,
+                          CURRENT_TIMESTAMP, %s)
+                RETURNING id::text, applied_at;
+                """,
+                (
+                    school_id, adjustment_no.business_id, inv.student_id, invoice_id,
+                    amount, reason, actor_id, actor_id, f"rebate:{preview_id}:{invoice_id}",
+                ),
+            )
+            adjustment_id, applied_at = cur.fetchone()
+            due_after_rebate = max(ZERO, to_money(inv.total_amount - inv.paid_amount - new_adjusted))
+            running_balance = self._repo.get_latest_student_ledger_balance(cur, school_id, inv.student_id)
+            ledger_after = to_money(running_balance - amount)
+            self._repo.append_adjustment_credit_ledger_entry(
+                cur,
+                school_id=school_id,
+                student_id=inv.student_id,
+                academic_year_id=inv.academic_year_id,
+                amount=amount,
+                balance_after=ledger_after,
+                adjustment_id=adjustment_id,
+                adjustment_no=adjustment_no.business_id,
+                description=f"Authorized rebate {adjustment_no.business_id} applied to invoice {inv.invoice_no}: {reason}",
+                posted_by=actor_id,
+                posted_at=applied_at,
+            )
+            block = {
+                "adjustment_id": adjustment_id,
+                "adjustment_no": adjustment_no.business_id,
+                "invoice_id": invoice_id,
+                "invoice_no": inv.invoice_no,
+                "student_id": inv.student_id,
+                "student_code": getattr(student, "student_code", None),
+                "student_name": getattr(student, "full_name", None),
+                "amount": money_str(amount),
+                "reason": reason,
+                "authorized_by": {"actor_id": actor_id, "actor_code": actor_code, "actor_name": actor_name, "actor_role": actor_role},
+                "applied_at": applied_at.astimezone(timezone.utc).isoformat() if applied_at else None,
+                "initial_concession_amount": money_str(inv.discount_amount if hasattr(inv, "discount_amount") else ZERO),
+                "previously_paid_amount": money_str(inv.paid_amount),
+                "previous_adjusted_amount": money_str(inv.adjusted_amount),
+                "adjusted_amount_after": money_str(new_adjusted),
+                "remaining_after_rebate": money_str(due_after_rebate),
+            }
+            out[invoice_id] = block
+            self._audit_repo.insert_erp_audit(
+                cur,
+                school_id=school_id,
+                actor_user_id=actor_id,
+                actor_user_code=actor_code,
+                actor_role=actor_role,
+                action="FEE_REBATE_APPLIED",
+                category="BILLING",
+                result="SUCCESS",
+                severity="INFO",
+                entity_type="ADJUSTMENT",
+                entity_id=adjustment_id,
+                entity_code=adjustment_no.business_id,
+                details={
+                    "adjustment_id": adjustment_id,
+                    "invoice_id": invoice_id,
+                    "invoice_no": inv.invoice_no,
+                    "student_id": inv.student_id,
+                    "amount": money_str(amount),
+                    "reason": reason,
+                    "authorized_actor_id": actor_id,
+                    "authorized_actor_role": actor_role,
+                    "applied_at": block["applied_at"],
+                    "preview_id": preview_id,
+                },
+                ip_address=ip_address,
+                request_id=request_id,
+            )
+        return out
+
     def get_student_outstanding_invoices(
         self,
         *,
@@ -1349,6 +1529,13 @@ class PaymentService:
             requested_allocs.append((inv_id, alloc_amt))
             alloc_sum = to_money(alloc_sum + alloc_amt)
 
+        rebate_entries = _parse_rebate_entries(
+            payload.get("rebate_entries"),
+            actor_role=norm_role,
+            allocation_invoice_ids=seen_invoice_ids,
+        )
+        rebate_by_invoice = {item["invoice_id"]: item["amount"] for item in rebate_entries}
+
         if to_money(alloc_sum + advance_amount) != total_amount:
             raise ValidationError(
                 f"Sum of allocation amounts ({money_str(alloc_sum)}) plus advance_amount ({money_str(advance_amount)}) must exactly equal total_amount ({money_str(total_amount)}).",
@@ -1429,6 +1616,17 @@ class PaymentService:
                             f"Allocation {money_str(alloc_amt)} exceeds remaining balance {money_str(remaining_before)} for invoice '{inv.invoice_no}'.",
                             error_code="ALLOCATION_EXCEEDS_BALANCE",
                         )
+                    rebate_amt = rebate_by_invoice.get(inv_id, ZERO)
+                    if rebate_amt > remaining_before:
+                        raise ValidationError(
+                            f"Rebate {money_str(rebate_amt)} exceeds remaining balance {money_str(remaining_before)} for invoice '{inv.invoice_no}'.",
+                            error_code="REBATE_EXCEEDS_BALANCE",
+                        )
+                    if alloc_amt + rebate_amt > remaining_before:
+                        raise ValidationError(
+                            f"Payment and rebate exceed remaining balance for invoice '{inv.invoice_no}'.",
+                            error_code="ALLOCATION_AND_REBATE_EXCEED_BALANCE",
+                        )
 
                     is_prev = bool(current_year_id is not None and inv.academic_year_id != current_year_id)
                     if is_prev:
@@ -1442,7 +1640,7 @@ class PaymentService:
                         "name": inv.academic_year_name,
                     }
 
-                    remaining_after = to_money(remaining_before - alloc_amt)
+                    remaining_after = to_money(remaining_before - rebate_amt - alloc_amt)
                     projected_paid_after = to_money(inv.paid_amount + alloc_amt)
                     projected_status_after = "PAID" if remaining_after == ZERO else "PARTIAL"
 
@@ -1461,10 +1659,13 @@ class PaymentService:
                             "invoice_total_amount": money_str(inv.total_amount),
                             "paid_before": money_str(inv.paid_amount),
                             "adjusted_before": money_str(inv.adjusted_amount),
+                            "rebate_amount": money_str(rebate_amt),
+                            "rebate_reason": next((r["reason"] for r in rebate_entries if r["invoice_id"] == inv_id), None),
                             "remaining_before": money_str(remaining_before),
                             "allocated_amount": money_str(alloc_amt),
                             "projected_paid_after": money_str(projected_paid_after),
                             "projected_remaining_after": money_str(remaining_after),
+                            "initial_concession_amount": money_str(inv.discount_amount),
                             "is_estimate": True,
                         }
                     )
@@ -1526,6 +1727,7 @@ class PaymentService:
                     other_mode_description=other_desc,
                     remarks=remarks,
                     requested_allocs=requested_allocs,
+                    rebate_entries=rebate_entries,
                     inv_by_id=inv_by_id,
                     session_attribution=session_attribution,
                     state_fingerprint=state_fingerprint,
@@ -1565,6 +1767,10 @@ class PaymentService:
                         "bank_name": bank_name,
                         "other_mode_description": other_desc,
                         "remarks": remarks,
+                        "rebate_entries": [
+                            {"invoice_id": r["invoice_id"], "amount": money_str(r["amount"]), "reason": r["reason"]}
+                            for r in rebate_entries
+                        ],
                     },
                     "is_estimate": True,
                     "is_advance_only": bool(alloc_sum == ZERO and advance_amount > ZERO),
@@ -1660,6 +1866,11 @@ class PaymentService:
             "total_received_amount": money_str(total_amount),
             "total_payment_amount": money_str(total_amount),
             "total_allocated_amount": money_str(alloc_sum),
+            "rebate_entries": [
+                {"invoice_id": r["invoice_id"], "amount": money_str(r["amount"]), "reason": r["reason"]}
+                for r in rebate_entries
+            ],
+            "total_rebate_amount": money_str(sum((r["amount"] for r in rebate_entries), ZERO)),
             "advance_amount": money_str(advance_amount),
             "advance_recipient": advance_recipient_block,
             "existing_available_advance": money_str(existing_avail_adv),
@@ -1939,6 +2150,22 @@ class PaymentService:
                             "name": inv.academic_year_name,
                         }
 
+                    rebate_entries = _parse_rebate_entries(
+                        req_p.get("rebate_entries") or None,
+                        actor_role=norm_role,
+                        allocation_invoice_ids=seen_ids,
+                    )
+                    rebate_by_invoice = {entry["invoice_id"]: entry["amount"] for entry in rebate_entries}
+                    for inv_id, _alloc_amt in requested_allocs:
+                        inv = inv_by_id[inv_id]
+                        rebate_amt = rebate_by_invoice.get(inv_id, ZERO)
+                        live_remaining = max(ZERO, to_money(inv.total_amount - inv.paid_amount - inv.adjusted_amount))
+                        if rebate_amt > live_remaining or rebate_amt + _alloc_amt > live_remaining:
+                            raise ConflictError(
+                                f"Rebate and payment exceed current balance for invoice '{inv.invoice_no}'.",
+                                error_code="STALE_PAYMENT_PREVIEW",
+                            )
+
                     session_attr = _build_session_attribution(distinct_sessions, current_year_id=current_year_id)
                     live_fingerprint = _compute_state_fingerprint(
                         school_id=norm_school,
@@ -1976,6 +2203,7 @@ class PaymentService:
                         other_mode_description=other_desc,
                         remarks=remarks,
                         requested_allocs=requested_allocs,
+                        rebate_entries=rebate_entries,
                         inv_by_id=inv_by_id,
                         session_attribution=session_attr,
                         state_fingerprint=live_fingerprint,
@@ -2003,6 +2231,23 @@ class PaymentService:
                                 "School has no configured academic year for financial ledger posting.",
                                 error_code="ACADEMIC_YEAR_REQUIRED",
                             )
+
+                    prior_rebates = self._repo.list_applied_rebate_summaries(cur, norm_school, ordered_ids)
+                    rebate_by_invoice = {entry["invoice_id"]: entry for entry in rebate_entries}
+                    applied_rebates = self._apply_preview_rebates(
+                        cur,
+                        school_id=norm_school,
+                        actor_id=norm_actor,
+                        actor_role=norm_role,
+                        actor_code=eff_actor_code,
+                        actor_name=eff_actor_name,
+                        preview_id=norm_preview_id,
+                        rebate_entries=rebate_entries,
+                        invoice_by_id=inv_by_id,
+                        students_by_id={norm_student: student},
+                        ip_address=ip_address,
+                        request_id=request_id,
+                    )
 
                     # 6. Generate PAYMENT business ID
                     pay_id_res = self._id_gen.next_id(cur, norm_school, "PAYMENT", require_active_school=True)
@@ -2045,12 +2290,20 @@ class PaymentService:
                     running_bal = self._repo.get_latest_student_ledger_balance(cur, norm_school, norm_student)
                     confirmed_allocs: list[dict[str, Any]] = []
                     updated_invoices: list[dict[str, Any]] = []
+                    ledger_offset_by_student: dict[str, int] = {}
 
                     for idx, (inv_id, alloc_amt) in enumerate(requested_allocs):
                         inv = inv_by_id[inv_id]
-                        rem_before = max(ZERO, to_money(inv.total_amount - inv.paid_amount - inv.adjusted_amount))
+                        rebate_info = applied_rebates.get(inv_id)
+                        rebate_amt = Decimal(rebate_info["amount"]) if rebate_info else ZERO
+                        rem_before_rebate = max(ZERO, to_money(inv.total_amount - inv.paid_amount - inv.adjusted_amount))
+                        if alloc_amt + rebate_amt > rem_before_rebate:
+                            raise ConflictError("Locked invoice balance no longer covers the payment and rebate.", error_code="STALE_PAYMENT_PREVIEW")
                         new_paid = to_money(inv.paid_amount + alloc_amt)
-                        new_rem = max(ZERO, to_money(inv.total_amount - new_paid - inv.adjusted_amount))
+                        adjusted_after_rebate = to_money(inv.adjusted_amount + rebate_amt)
+                        new_rem = to_money(inv.total_amount - new_paid - adjusted_after_rebate)
+                        if new_rem < ZERO:
+                            raise ConflictError("Combined payment and rebate would create a negative invoice due.", error_code="STALE_PAYMENT_PREVIEW")
                         new_status = "PAID" if new_rem == ZERO else "PARTIAL"
                         is_prev = bool(current_year_id is not None and inv.academic_year_id != current_year_id)
 
@@ -2066,16 +2319,23 @@ class PaymentService:
                             payment_no=pay_id_res.business_id,
                             description=f"Payment {pay_id_res.business_id} ({mode}) applied to invoice {inv.invoice_no}",
                             posted_by=norm_actor,
-                            posted_at=paid_at + timedelta(microseconds=idx),
+                            posted_at=paid_at + timedelta(microseconds=1000 + idx),
                         )
+                        ledger_offset_by_student[norm_student] = ledger_offset_by_student.get(norm_student, 0) + 1
 
-                        self._repo.update_invoice_payment_balance(
-                            cur,
-                            school_id=norm_school,
-                            invoice_id=inv_id,
-                            new_paid_amount=new_paid,
-                            new_status=new_status,
-                        )
+                        if rebate_amt == ZERO:
+                            self._repo.update_invoice_payment_balance(
+                                cur,
+                                school_id=norm_school,
+                                invoice_id=inv_id,
+                                new_paid_amount=new_paid,
+                                new_status=new_status,
+                            )
+                        else:
+                            cur.execute(
+                                "UPDATE fee_invoices SET paid_amount = %s, adjusted_amount = %s, status = %s WHERE school_id = %s AND id = %s;",
+                                (new_paid, adjusted_after_rebate, new_status, norm_school, inv_id),
+                            )
 
                         confirmed_allocs.append(
                             {
@@ -2091,12 +2351,24 @@ class PaymentService:
                                 "billing_period": inv.billing_period,
                                 "due_date": inv.due_date.isoformat(),
                                 "invoice_total_amount": money_str(inv.total_amount),
+                                "initial_concession_amount": money_str(inv.discount_amount),
+                                "previous_rebates_amount": money_str(prior_rebates.get(inv_id, {}).get("amount", ZERO)),
+                                "current_rebate_amount": money_str(rebate_amt),
+                                "current_rebate_reason": rebate_info.get("reason") if rebate_info else None,
+                                "total_concession_and_rebates": money_str(inv.discount_amount + prior_rebates.get(inv_id, {}).get("amount", ZERO) + rebate_amt),
+                                "net_fee_amount": money_str(inv.total_amount - prior_rebates.get(inv_id, {}).get("amount", ZERO) - rebate_amt),
                                 "paid_before": money_str(inv.paid_amount),
-                                "adjusted_amount": money_str(inv.adjusted_amount),
-                                "remaining_before": money_str(rem_before),
+                                "adjusted_amount": money_str(adjusted_after_rebate),
+                                "remaining_before": money_str(rem_before_rebate),
+                                "remaining_before_current_rebate": money_str(rem_before_rebate),
                                 "allocated_amount": money_str(alloc_amt),
                                 "paid_after": money_str(new_paid),
                                 "remaining_after": money_str(new_rem),
+                                "total_paid_after": money_str(new_paid),
+                                "previously_paid_amount": money_str(inv.paid_amount),
+                                "previous_rebate_entries": prior_rebates.get(inv_id, {}).get("entries", []),
+                                "current_rebate_snapshot": rebate_info,
+                                "current_received_amount": money_str(alloc_amt),
                                 "status_before": inv.status,
                                 "status_after": new_status,
                             }
@@ -2108,8 +2380,13 @@ class PaymentService:
                                 "academic_year_id": inv.academic_year_id,
                                 "academic_year_code": inv.academic_year_code,
                                 "total_amount": money_str(inv.total_amount),
+                                "initial_concession_amount": money_str(inv.discount_amount),
+                                "previous_rebates_amount": money_str(prior_rebates.get(inv_id, {}).get("amount", ZERO)),
+                                "current_rebate_amount": money_str(rebate_amt),
+                                "total_concession_and_rebates": money_str(inv.discount_amount + prior_rebates.get(inv_id, {}).get("amount", ZERO) + rebate_amt),
+                                "net_fee_amount": money_str(inv.total_amount - prior_rebates.get(inv_id, {}).get("amount", ZERO) - rebate_amt),
                                 "paid_amount": money_str(new_paid),
-                                "adjusted_amount": money_str(inv.adjusted_amount),
+                                "adjusted_amount": money_str(adjusted_after_rebate),
                                 "remaining_amount": money_str(new_rem),
                                 "status": new_status,
                             }
@@ -2210,6 +2487,9 @@ class PaymentService:
                         "collected_by": collector_summary,
                         "confirmed_at": confirmed_at_iso,
                         "manual_verification_declaration": _MANUAL_VERIFICATION_DECLARATION,
+                        "rebate_entries": [applied_rebates[inv_id] for inv_id in sorted(applied_rebates)],
+                        "total_rebate_amount": money_str(sum((Decimal(r["amount"]) for r in applied_rebates.values()), ZERO)),
+                        "total_actual_received_amount": money_str(total_amount),
                         "allocations": confirmed_allocs,
                     }
                     receipt_id = self._repo.create_receipt_record(
@@ -3132,6 +3412,13 @@ class PaymentService:
             requested_allocs.append((stu_id, inv_id, alloc_amt))
             alloc_sum = to_money(alloc_sum + alloc_amt)
 
+        rebate_entries = _parse_rebate_entries(
+            payload.get("rebate_entries"),
+            actor_role=norm_role,
+            allocation_invoice_ids=seen_invoice_ids,
+        )
+        rebate_by_invoice = {item["invoice_id"]: item["amount"] for item in rebate_entries}
+
         if len(selected_student_ids_set) < 2:
             raise ValidationError(
                 "Combined family payment preview requires allocations across at least two distinct eligible siblings.",
@@ -3258,6 +3545,17 @@ class PaymentService:
                             f"Allocation {money_str(alloc_amt)} exceeds remaining balance {money_str(rem_before)} for invoice '{inv.invoice_no}'.",
                             error_code="ALLOCATION_EXCEEDS_BALANCE",
                         )
+                    rebate_amt = rebate_by_invoice.get(inv_id, ZERO)
+                    if rebate_amt > rem_before:
+                        raise ValidationError(
+                            f"Rebate {money_str(rebate_amt)} exceeds remaining balance {money_str(rem_before)} for invoice '{inv.invoice_no}'.",
+                            error_code="REBATE_EXCEEDS_BALANCE",
+                        )
+                    if alloc_amt + rebate_amt > rem_before:
+                        raise ValidationError(
+                            f"Payment and rebate exceed remaining balance for invoice '{inv.invoice_no}'.",
+                            error_code="ALLOCATION_AND_REBATE_EXCEED_BALANCE",
+                        )
 
                     is_prev = bool(current_year_id is not None and inv.academic_year_id != current_year_id)
                     if is_prev:
@@ -3281,7 +3579,7 @@ class PaymentService:
                         "name": inv.academic_year_name,
                     }
 
-                    rem_after = to_money(rem_before - alloc_amt)
+                    rem_after = to_money(rem_before - rebate_amt - alloc_amt)
                     proj_paid = to_money(inv.paid_amount + alloc_amt)
                     proj_status = "PAID" if rem_after == ZERO else "PARTIAL"
 
@@ -3303,6 +3601,8 @@ class PaymentService:
                         "invoice_total_amount": money_str(inv.total_amount),
                         "paid_before": money_str(inv.paid_amount),
                         "adjusted_before": money_str(inv.adjusted_amount),
+                        "rebate_amount": money_str(rebate_amt),
+                        "rebate_reason": next((r["reason"] for r in rebate_entries if r["invoice_id"] == inv_id), None),
                         "remaining_before": money_str(rem_before),
                         "allocated_amount": money_str(alloc_amt),
                         "projected_paid_after": money_str(proj_paid),
@@ -3446,6 +3746,7 @@ class PaymentService:
                     other_mode_description=other_desc,
                     remarks=remarks,
                     requested_allocs=requested_allocs,
+                    rebate_entries=rebate_entries,
                     inv_by_id=inv_by_id,
                     session_attribution=session_attribution,
                     state_fingerprint=state_fingerprint,
@@ -3486,6 +3787,10 @@ class PaymentService:
                         "bank_name": bank_name,
                         "other_mode_description": other_desc,
                         "remarks": remarks,
+                        "rebate_entries": [
+                            {"invoice_id": r["invoice_id"], "amount": money_str(r["amount"]), "reason": r["reason"]}
+                            for r in rebate_entries
+                        ],
                     },
                     "is_estimate": True,
                     "is_family_payment": True,
@@ -3590,6 +3895,11 @@ class PaymentService:
             "total_payment_amount": money_str(total_amount),
             "total_selected_allocation": money_str(alloc_sum),
             "total_allocated_amount": money_str(alloc_sum),
+            "rebate_entries": [
+                {"invoice_id": r["invoice_id"], "amount": money_str(r["amount"]), "reason": r["reason"]}
+                for r in rebate_entries
+            ],
+            "total_rebate_amount": money_str(sum((r["amount"] for r in rebate_entries), ZERO)),
             "advance_amount": money_str(advance_amount),
             "advance_recipient": advance_recipient_block,
             "existing_available_advance": money_str(existing_avail_adv),
@@ -3806,6 +4116,22 @@ class PaymentService:
                 "name": inv.academic_year_name,
             }
 
+        rebate_entries = _parse_rebate_entries(
+            req_p.get("rebate_entries") or None,
+            actor_role=norm_role,
+            allocation_invoice_ids=seen_ids,
+        )
+        rebate_by_invoice = {entry["invoice_id"]: entry["amount"] for entry in rebate_entries}
+        for stu_id, inv_id, alloc_amt in requested_allocs:
+            inv = inv_by_id[inv_id]
+            rebate_amt = rebate_by_invoice.get(inv_id, ZERO)
+            live_remaining = max(ZERO, to_money(inv.total_amount - inv.paid_amount - inv.adjusted_amount))
+            if rebate_amt > live_remaining or rebate_amt + alloc_amt > live_remaining:
+                raise ConflictError(
+                    f"Rebate and payment exceed current balance for invoice '{inv.invoice_no}'.",
+                    error_code="STALE_PAYMENT_PREVIEW",
+                )
+
         family_inv_count_before = 0
         family_out_before = ZERO
         for sid in all_family_student_ids:
@@ -3854,6 +4180,7 @@ class PaymentService:
             other_mode_description=other_desc,
             remarks=remarks,
             requested_allocs=requested_allocs,
+            rebate_entries=rebate_entries,
             inv_by_id=inv_by_id,
             session_attribution=session_attr,
             state_fingerprint=live_fingerprint,
@@ -3863,6 +4190,26 @@ class PaymentService:
                 "Persisted family preview payload integrity verification failed.",
                 error_code="PREVIEW_HASH_MISMATCH",
             )
+
+        prior_rebates = self._repo.list_applied_rebate_summaries(cur, norm_school, sorted(seen_ids))
+        involved_student_objects = {
+            sid: students_in_school[sid]
+            for sid in ordered_involved_student_ids
+        }
+        applied_rebates = self._apply_preview_rebates(
+            cur,
+            school_id=norm_school,
+            actor_id=norm_actor,
+            actor_role=norm_role,
+            actor_code=eff_actor_code,
+            actor_name=eff_actor_name,
+            preview_id=norm_preview_id,
+            rebate_entries=rebate_entries,
+            invoice_by_id=inv_by_id,
+            students_by_id=involved_student_objects,
+            ip_address=ip_address,
+            request_id=request_id,
+        )
 
         ledger_adv_year_id: str | None = None
         credit_origin_year_id: str | None = None
@@ -3934,8 +4281,12 @@ class PaymentService:
             inv = inv_by_id[inv_id]
             st = students_in_school[stu_id]
             rem_before = max(ZERO, to_money(inv.total_amount - inv.paid_amount - inv.adjusted_amount))
+            rebate_info = applied_rebates.get(inv_id)
+            rebate_amt = Decimal(rebate_info["amount"]) if rebate_info else ZERO
+            rem_before_rebate = to_money(rem_before + rebate_amt)
             new_paid = to_money(inv.paid_amount + alloc_amt)
-            new_rem = max(ZERO, to_money(inv.total_amount - new_paid - inv.adjusted_amount))
+            adjusted_after_rebate = to_money(inv.adjusted_amount + rebate_amt)
+            new_rem = max(ZERO, to_money(inv.total_amount - new_paid - adjusted_after_rebate))
             new_status = "PAID" if new_rem == ZERO else "PARTIAL"
             is_prev = bool(current_year_id is not None and inv.academic_year_id != current_year_id)
 
@@ -3952,16 +4303,22 @@ class PaymentService:
                 payment_no=pay_id_res.business_id,
                 description=f"Family payment {pay_id_res.business_id} ({mode}) applied to invoice {inv.invoice_no}",
                 posted_by=norm_actor,
-                posted_at=paid_at + timedelta(microseconds=idx),
+                posted_at=paid_at + timedelta(microseconds=1000 + idx),
             )
 
-            self._repo.update_invoice_payment_balance(
-                cur,
-                school_id=norm_school,
-                invoice_id=inv_id,
-                new_paid_amount=new_paid,
-                new_status=new_status,
-            )
+            if rebate_amt == ZERO:
+                self._repo.update_invoice_payment_balance(
+                    cur,
+                    school_id=norm_school,
+                    invoice_id=inv_id,
+                    new_paid_amount=new_paid,
+                    new_status=new_status,
+                )
+            else:
+                cur.execute(
+                    "UPDATE fee_invoices SET paid_amount = %s, adjusted_amount = %s, status = %s WHERE school_id = %s AND id = %s;",
+                    (new_paid, adjusted_after_rebate, new_status, norm_school, inv_id),
+                )
 
             alloc_sum_by_student[stu_id] = to_money(alloc_sum_by_student.get(stu_id, ZERO) + alloc_amt)
             alloc_detail = {
@@ -3978,12 +4335,24 @@ class PaymentService:
                 "billing_period": inv.billing_period,
                 "due_date": inv.due_date.isoformat(),
                 "invoice_total_amount": money_str(inv.total_amount),
+                "initial_concession_amount": money_str(inv.discount_amount),
+                "previous_rebates_amount": money_str(prior_rebates.get(inv_id, {}).get("amount", ZERO)),
+                "current_rebate_amount": money_str(rebate_amt),
+                "current_rebate_reason": rebate_info.get("reason") if rebate_info else None,
+                "total_concession_and_rebates": money_str(inv.discount_amount + prior_rebates.get(inv_id, {}).get("amount", ZERO) + rebate_amt),
+                "net_fee_amount": money_str(inv.total_amount - prior_rebates.get(inv_id, {}).get("amount", ZERO) - rebate_amt),
                 "paid_before": money_str(inv.paid_amount),
-                "adjusted_amount": money_str(inv.adjusted_amount),
-                "remaining_before": money_str(rem_before),
+                "adjusted_amount": money_str(adjusted_after_rebate),
+                "remaining_before": money_str(rem_before_rebate),
+                "remaining_before_current_rebate": money_str(rem_before_rebate),
                 "allocated_amount": money_str(alloc_amt),
                 "paid_after": money_str(new_paid),
                 "remaining_after": money_str(new_rem),
+                "total_paid_after": money_str(new_paid),
+                "previously_paid_amount": money_str(inv.paid_amount),
+                "previous_rebate_entries": prior_rebates.get(inv_id, {}).get("entries", []),
+                "current_rebate_snapshot": rebate_info,
+                "current_received_amount": money_str(alloc_amt),
                 "status_before": inv.status,
                 "status_after": new_status,
             }
@@ -3998,7 +4367,7 @@ class PaymentService:
                     "academic_year_code": inv.academic_year_code,
                     "total_amount": money_str(inv.total_amount),
                     "paid_amount": money_str(new_paid),
-                    "adjusted_amount": money_str(inv.adjusted_amount),
+                    "adjusted_amount": money_str(adjusted_after_rebate),
                     "remaining_amount": money_str(new_rem),
                     "status": new_status,
                 }
@@ -4058,6 +4427,7 @@ class PaymentService:
         after_summaries = self._repo.get_outstanding_summaries_for_students(
             cur, norm_school, all_family_student_ids, current_year_id=current_year_id
         )
+        # This query runs after the combined adjustment and payment writes, so these are authoritative.
         fam_out_after = ZERO
         fam_curr_after = ZERO
         fam_prev_after = ZERO
@@ -4158,6 +4528,9 @@ class PaymentService:
             "collected_by": collector_summary,
             "confirmed_at": confirmed_at_iso,
             "manual_verification_declaration": _MANUAL_VERIFICATION_DECLARATION,
+            "rebate_entries": [applied_rebates[inv_id] for inv_id in sorted(applied_rebates)],
+            "total_rebate_amount": money_str(sum((Decimal(r["amount"]) for r in applied_rebates.values()), ZERO)),
+            "total_actual_received_amount": money_str(total_amount),
             "allocations": confirmed_allocs,
         }
         receipt_id = self._repo.create_receipt_record(

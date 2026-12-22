@@ -124,6 +124,17 @@ _ALLOWED_ALLOC_SNAPSHOT_KEYS = (
     "allocated_amount",
     "paid_after",
     "remaining_after",
+    "initial_concession_amount",
+    "previous_rebates_amount",
+    "current_rebate_amount",
+    "current_rebate_reason",
+    "total_concession_and_rebates",
+    "net_fee_amount",
+    "previously_paid_amount",
+    "current_received_amount",
+    "total_paid_after",
+    "previous_rebate_entries",
+    "current_rebate_snapshot",
     "status_before",
     "status_after",
 )
@@ -1486,6 +1497,13 @@ class ReceiptService:
                 "guardian": guardian_block,
                 "family_students": family_students,
                 "allocations": allocations,
+                "rebate_entries": (
+                    pay_snap.get("rebate_entries", [])
+                    if isinstance(pay_snap.get("rebate_entries"), list)
+                    else []
+                ),
+                "total_rebate_amount_at_issue": pay_snap.get("total_rebate_amount"),
+                "total_actual_received_amount_at_issue": pay_snap.get("total_actual_received_amount"),
                 "advance_student": adv_stu_block,
                 "advance_credit_at_issue": adv_credit_at_issue,
                 "snapshot_availability": {

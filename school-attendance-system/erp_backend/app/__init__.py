@@ -273,6 +273,7 @@ def create_app(
     app.extensions["payment_reporting_service"] = PaymentReportingService(
         db=db_manager,
         id_generator=id_generator,
+        default_timezone=cfg.ERP_DEFAULT_SCHOOL_TIMEZONE,
     )
     app.extensions["exam_service"] = ExamService(
         db=db_manager,

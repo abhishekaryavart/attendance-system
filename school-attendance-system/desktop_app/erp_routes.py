@@ -2421,6 +2421,7 @@ def _fee_management_context(initial_section: str) -> dict[str, Any]:
         erp_client.preload_central_cache(force=False, async_stage1=True)
     return {
         "user": session.get("admin_user"),
+        "desktop_role": role,
         "readiness": readiness,
         "initial_section": initial_section,
         "cache_status": ERPCentralCache.get_status(scope),
@@ -2431,6 +2432,7 @@ def _fee_management_context(initial_section: str) -> dict[str, Any]:
             "assignments_write": "fees:assignments:write" in perms,
             "concessions_write": "fees:concessions:write" in perms,
             "concessions_approve": "fees:concessions:approve" in perms,
+            "rebate_authorize": role == "TEACHER_ADMIN" and "billing:invoices:generate" in perms and "payments:collect" in perms,
             "policies_write": "fees:policies:write" in perms,
             "periods_write": "billing:periods:write" in perms,
             "late_fees_write": "billing:late_fees:write" in perms,

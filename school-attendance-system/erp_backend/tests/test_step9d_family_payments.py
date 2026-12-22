@@ -556,6 +556,18 @@ def test_family_02_outstanding_aggregates_former_students_and_pagination(step9d2
     assert r_full.status_code == 200
     df = r_full.get_json()["data"]
     assert df["family_total_outstanding"] == "1450.75"
+    def classification_summary(invoices):
+        totals = {key: Decimal('0.00') for key in ('PREVIOUS_DUES', 'CURRENT_MONTH', 'UPCOMING', 'UNKNOWN')}
+        for invoice in invoices:
+            totals[invoice['period_bucket']] += Decimal(invoice['remaining_amount'])
+        return {
+            'previous_dues_outstanding': f"{totals['PREVIOUS_DUES']:.2f}",
+            'current_month_outstanding': f"{totals['CURRENT_MONTH']:.2f}",
+            'total_payable_outstanding': f"{totals['PREVIOUS_DUES'] + totals['CURRENT_MONTH']:.2f}",
+            'upcoming_outstanding': f"{totals['UPCOMING']:.2f}",
+            'unclassified_outstanding': f"{totals['UNKNOWN']:.2f}",
+            'classification_complete': totals['UNKNOWN'] == 0,
+        }
     assert df["family_summary"] == {
         "is_complete_family_total": True,
         "eligible_student_count": 2,
@@ -563,6 +575,7 @@ def test_family_02_outstanding_aggregates_former_students_and_pagination(step9d2
         "total_outstanding": "1450.75",
         "current_session_outstanding": "1050.75",
         "previous_session_outstanding": "400.00",
+        **classification_summary([inv for student in df['students'] for inv in student['invoices']]),
     }
     assert len(df["students"]) == 2
     stu_by_id = {s["student_id"]: s for s in df["students"]}
@@ -571,6 +584,7 @@ def test_family_02_outstanding_aggregates_former_students_and_pagination(step9d2
         "total_outstanding": "950.25",
         "current_session_outstanding": "550.25",
         "previous_session_outstanding": "400.00",
+        **classification_summary(stu_by_id[step9d2_env['s1']]['invoices']),
     }
     assert stu_by_id[step9d2_env["s2"]]["summary"]["total_outstanding"] == "500.50"
     returned_inv_nos = {inv["invoice_no"] for s in df["students"] for inv in s["invoices"]}

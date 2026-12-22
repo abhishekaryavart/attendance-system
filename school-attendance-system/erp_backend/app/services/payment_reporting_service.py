@@ -379,10 +379,11 @@ class PaymentReportingService:
         id_generator: IDGenerator,
         repo: PaymentReportingRepository | None = None,
         audit_repo: AuditRepository | None = None,
+        default_timezone: str | None = None,
     ) -> None:
         self._db = db
         self._id_gen = id_generator
-        self._repo = repo or PaymentReportingRepository()
+        self._repo = repo or (PaymentReportingRepository(default_timezone) if default_timezone else PaymentReportingRepository())
         self._audit = audit_repo or AuditRepository()
 
     @staticmethod
@@ -510,6 +511,9 @@ class PaymentReportingService:
                                 "total_billed": money_str(to_money(r[9])),
                                 "total_paid": money_str(to_money(r[10])),
                                 "total_adjusted": money_str(to_money(r[11])),
+                                "initial_concession_amount": money_str(to_money(r[14])) if len(r) > 14 else "0.00",
+                                "rebate_amount": money_str(to_money(r[15])) if len(r) > 15 else "0.00",
+                                "total_concession_and_rebates": money_str(to_money(r[14]) + to_money(r[15])) if len(r) > 15 else "0.00",
                                 "outstanding_amount": money_str(to_money(r[12])),
                                 "overdue_amount": money_str(to_money(r[13])),
                             }
@@ -1299,15 +1303,18 @@ class PaymentReportingService:
                 _inv_id, stu_id, inv_ay_id, ay_start, ay_end, ay_status,
                 bp_code, _bp_type, bp_start, bp_end, issue_dt, _due_dt,
                 sub_amt, disc_amt, fine_amt, tot_amt, paid_amt, adj_amt, _st,
-            ) = inv
+            ) = inv[:19]
             sub_d = to_money(sub_amt or ZERO)
             disc_d = to_money(disc_amt or ZERO)
             fine_d = to_money(fine_amt or ZERO)
             tot_d = to_money(tot_amt or ZERO)
             paid_d = to_money(paid_amt or ZERO)
             adj_d = to_money(adj_amt or ZERO)
-            settled_d = to_money(paid_d + adj_d)
-            rem_d = to_money(max(ZERO, tot_d - settled_d))
+            rebate_d = to_money(inv[19] or ZERO) if len(inv) > 19 else ZERO
+            net_d = to_money(tot_d - rebate_d)
+            non_rebate_adj_d = to_money(adj_d - rebate_d)
+            settled_d = to_money(paid_d + non_rebate_adj_d)
+            rem_d = to_money(max(ZERO, net_d - settled_d))
             gross_d = to_money(sub_d + fine_d)
 
             cls_res = classify_invoice_period(
@@ -1329,7 +1336,7 @@ class PaymentReportingService:
                 ym,
                 {"net_demand": ZERO, "settled": ZERO, "payable": ZERO, "upcoming": ZERO},
             )
-            db_m["net_demand"] = to_money(db_m["net_demand"] + tot_d)
+            db_m["net_demand"] = to_money(db_m["net_demand"] + net_d)
             db_m["settled"] = to_money(db_m["settled"] + settled_d)
             if rem_d > ZERO:
                 if bucket == PERIOD_BUCKET_UPCOMING:
@@ -1342,11 +1349,11 @@ class PaymentReportingService:
 
             invoice_count += 1
             gross_demand = to_money(gross_demand + gross_d)
-            total_concessions = to_money(total_concessions + disc_d)
-            net_demand = to_money(net_demand + tot_d)
+            total_concessions = to_money(total_concessions + disc_d + rebate_d)
+            net_demand = to_money(net_demand + net_d)
             total_fee_settled = to_money(total_fee_settled + settled_d)
             settled_via_payments = to_money(settled_via_payments + paid_d)
-            settled_via_advance = to_money(settled_via_advance + adj_d)
+            settled_via_advance = to_money(settled_via_advance + non_rebate_adj_d)
 
             if rem_d > ZERO:
                 total_outstanding = to_money(total_outstanding + rem_d)

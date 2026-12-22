@@ -12,7 +12,7 @@
     <script src="{{ url_for('static', filename='js/export_helper.js') }}"></script>
     <script src="{{ url_for('static', filename='js/erp_documents.js') }}"></script>
 </head>
-<body>
+<body data-erp-role="{{ desktop_role }}">
 <div class="app-container">
     {% include '_sidebar.html' %}
     <main class="main-content" style="background-color: #f1f5f9; overflow-y: auto;">

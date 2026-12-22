@@ -64,6 +64,8 @@ ALLOWED_PREVIEW_SINGLE = frozenset(
         "include_frequencies",
         "installment_no",
         "notes",
+        "initial_concession_amount",
+        "initial_concession_reason",
     }
 )
 ALLOWED_PREVIEW_BULK = frozenset(
@@ -81,6 +83,8 @@ ALLOWED_PREVIEW_BULK = frozenset(
         "installment_no",
         "student_ids",
         "notes",
+        "initial_concession_amount",
+        "initial_concession_reason",
     }
 )
 ALLOWED_EXECUTE_FIELDS = frozenset({"preview_id", "preview_hash", "idempotency_key", "notes"})
@@ -135,6 +139,7 @@ def serialize_invoice(
     *,
     period_cls: dict[str, Any] | None = None,
     receipt_allocations: list[dict[str, Any]] | None = None,
+    rebate_amount: Decimal = ZERO,
 ) -> dict[str, Any]:
     outstanding = max(ZERO, r.total_amount - r.paid_amount - r.adjusted_amount)
     bp_start = getattr(r, "billing_period_start_date", None)
@@ -175,6 +180,9 @@ def serialize_invoice(
         "total_amount": money_str(r.total_amount),
         "paid_amount": money_str(r.paid_amount),
         "adjusted_amount": money_str(r.adjusted_amount),
+        "initial_concession_amount": money_str(r.discount_amount),
+        "total_concession_and_rebates": money_str(r.discount_amount + rebate_amount),
+        "net_fee_amount": money_str(r.total_amount - rebate_amount),
         "total_settled_amount": money_str(r.paid_amount + r.adjusted_amount),
         "outstanding_amount": money_str(outstanding),
         "previous_outstanding_snapshot": money_str(r.previous_outstanding_snapshot)
@@ -654,6 +662,20 @@ class InvoiceService:
         norm_actor = parse_uuid(actor_id, "actor_id")
         validate_allowed_fields(payload, ALLOWED_PREVIEW_BULK if is_bulk else ALLOWED_PREVIEW_SINGLE, "invoice_preview")
 
+        initial_concession = ZERO
+        initial_concession_reason = None
+        raw_initial_concession = payload.get("initial_concession_amount")
+        if raw_initial_concession is not None:
+            if str(actor_role or "").upper() != "TEACHER_ADMIN":
+                raise ForbiddenError("Only a Teacher Admin may authorize an initial concession.", error_code="INSUFFICIENT_PERMISSION")
+            initial_concession = parse_decimal(raw_initial_concession, "initial_concession_amount", min_value=Decimal("0.01"))
+            initial_concession_reason = require_non_empty_str(payload.get("initial_concession_reason"), "initial_concession_reason", 500)
+            if is_bulk and (payload.get("all_students") or not (payload.get("class_id") or payload.get("section_id") or payload.get("student_ids"))):
+                raise ValidationError(
+                    "Bulk initial concession requires explicit class, section, or selected-student scope; school-wide scope is not allowed.",
+                    error_code="INITIAL_CONCESSION_REQUIRES_EXPLICIT_SCOPE",
+                )
+
         ay_id = parse_uuid(payload.get("academic_year_id"), "academic_year_id")
         bp_id = parse_uuid(payload["billing_period_id"], "billing_period_id") if payload.get("billing_period_id") else None
         opt_heads = {parse_uuid(x, "selected_optional_head_ids[]") for x in (payload.get("selected_optional_head_ids") or [])}
@@ -777,11 +799,24 @@ class InvoiceService:
                     include_frequencies=inc_freqs,
                     installment_no=inst_no,
                 )
+                base_candidates = json.loads(json.dumps(candidates))
+                if initial_concession > ZERO:
+                    for candidate in candidates:
+                        if initial_concession >= Decimal(candidate["total_amount"]):
+                            raise ValidationError("Initial concession must be less than every generated bill amount.", error_code="INITIAL_CONCESSION_EXCEEDS_BILL")
+                        candidate["initial_concession_amount"] = money_str(initial_concession)
+                        candidate["initial_concession_reason"] = initial_concession_reason
+                        candidate["original_fee_amount"] = candidate["total_amount"]
+                        candidate["initial_concession_total"] = money_str(Decimal(candidate["discount_amount"]) + initial_concession)
+                        candidate["initial_concession_from_bill"] = money_str(initial_concession)
+                        candidate["total_amount"] = money_str(Decimal(candidate["total_amount"]) - initial_concession)
+                        candidate["one_time_concession_authorization"] = {"actor_id": norm_actor, "actor_role": str(actor_role).upper()}
 
                 preview_payload = {
                     "is_bulk": is_bulk,
                     "policy_snapshot": pol_snap,
                     "state_fingerprint": state_fp,
+                    "base_candidates": base_candidates,
                     "request_params": {
                         "academic_year_id": ay_id,
                         "class_id": class_id,
@@ -796,6 +831,8 @@ class InvoiceService:
                         "installment_no": inst_no,
                         "student_ids": [r[0] for r in student_rows],
                         "notes": str(payload["notes"]).strip()[:500] if payload.get("notes") else None,
+                        "initial_concession_amount": money_str(initial_concession) if initial_concession > ZERO else None,
+                        "initial_concession_reason": initial_concession_reason,
                     },
                     "candidates": candidates,
                     "skipped": skipped,
@@ -838,6 +875,8 @@ class InvoiceService:
             "skipped_count": len(skipped),
             "candidates": candidates,
             "skipped": skipped,
+            "initial_concession_amount": money_str(initial_concession),
+            "initial_concession_reason": initial_concession_reason,
         }
 
     def preview_single(self, **kwargs) -> dict[str, Any]:
@@ -877,7 +916,10 @@ class InvoiceService:
                                 existing_invs = self._repo.list_invoices(
                                     cur, norm_school, billing_period=prior_batch.billing_period, limit=self._max_batch, offset=0,
                                 )
-                                matched = [serialize_invoice(i) for i in existing_invs if i.generation_batch_id == prior_batch.id]
+                                matched_invs = [i for i in existing_invs if i.generation_batch_id == prior_batch.id]
+                                loader = getattr(self._repo, "list_applied_adjustments_for_invoices", None)
+                                adjustments = loader(cur, norm_school, [i.id for i in matched_invs]) if callable(loader) and matched_invs else {}
+                                matched = [serialize_invoice(i, rebate_amount=sum((Decimal(e["amount"]) for e in adjustments.get(i.id, [])), ZERO)) for i in matched_invs]
                                 return {
                                     "idempotent_replay": True,
                                     "batch_id": prior_batch.id,
@@ -912,6 +954,7 @@ class InvoiceService:
                         raise ValidationError("Preview type does not match individual vs bulk execution endpoint.")
 
                     candidates = p_data.get("candidates") or []
+                    base_candidates = p_data.get("base_candidates") or candidates
                     if not candidates:
                         raise ValidationError("Preview contains no billable candidates.", error_code="NO_BILLABLE_CANDIDATES")
 
@@ -950,22 +993,40 @@ class InvoiceService:
                         include_frequencies=set(req_p["include_frequencies"]) if req_p.get("include_frequencies") else None,
                         installment_no=req_p.get("installment_no"),
                     )
-                    if live_fp != p_data.get("state_fingerprint") or len(live_cands) != len(candidates):
+                    if live_fp != p_data.get("state_fingerprint") or len(live_cands) != len(base_candidates):
                         raise ConflictError(
                             "Fee structure, assignment, concession, or enrollment state changed after preview; preview again.",
                             error_code="STALE_BILLING_PREVIEW",
                         )
+                    base_by_student = {base.get("student_id"): base for base in base_candidates}
+                    if len(base_by_student) != len(base_candidates):
+                        raise ConflictError("Bill candidates changed after preview; preview again.", error_code="STALE_BILLING_PREVIEW")
+                    for live in live_cands:
+                        base = base_by_student.get(live.get("student_id"))
+                        if base is None or any(live.get(k) != base.get(k) for k in ("student_id", "subtotal_amount", "discount_amount", "fine_amount", "total_amount")):
+                            raise ConflictError("Bill totals changed after preview; preview again.", error_code="STALE_BILLING_PREVIEW")
 
                     created_invoices: list[dict[str, Any]] = []
                     notes_val = extra_notes if extra_notes is not None else req_p.get("notes")
                     school_branding_snap = self._branding_svc.build_invoice_snapshot_in_cursor(cur, norm_school)
 
+                    initial_raw = req_p.get("initial_concession_amount")
+                    initial_concession_amt = Decimal(str(initial_raw)) if initial_raw else ZERO
+                    initial_concession_reason = req_p.get("initial_concession_reason")
+                    if initial_concession_amt > ZERO and str(actor_role).upper() != "TEACHER_ADMIN":
+                        raise ForbiddenError("One-time initial concession requires Teacher Admin authorization.", error_code="INSUFFICIENT_PERMISSION")
                     for idx, cand in enumerate(live_cands):
+                        if initial_concession_amt > ZERO:
+                            if initial_concession_amt >= Decimal(cand["total_amount"]):
+                                raise ConflictError("Initial concession amount is stale or exceeds billable amount.", error_code="STALE_BILLING_PREVIEW")
+                            cand["original_fee_amount"] = cand["total_amount"]
+                            cand["total_amount"] = money_str(Decimal(cand["total_amount"]) - initial_concession_amt)
                         gen_inv = self._id_gen.next_id(cur, norm_school, "INVOICE", require_active_school=True)
                         inv_idem = f"{idem}:{idx}" if idem else None
                         sub_amt = Decimal(cand["subtotal_amount"])
                         disc_amt = Decimal(cand["discount_amount"])
                         tot_amt = Decimal(cand["total_amount"])
+                        total_discount_amt = to_money(disc_amt + initial_concession_amt)
                         prev_out = Decimal(cand["previous_outstanding"])
                         init_status = "PAID" if tot_amt == ZERO else "ISSUED"
 
@@ -984,12 +1045,22 @@ class InvoiceService:
                             issue_date=parse_iso_date(cand["issue_date"], "issue_date"),
                             due_date=parse_iso_date(cand["due_date"], "due_date"),
                             subtotal_amount=sub_amt,
-                            discount_amount=disc_amt,
+                            discount_amount=total_discount_amt,
                             fine_amount=ZERO,
                             total_amount=tot_amt,
                             status=init_status,
                             notes=notes_val,
-                            calculation_policy_snapshot=pol_snap,
+                            calculation_policy_snapshot={
+                                **pol_snap,
+                                **({
+                                    "one_time_initial_concession": {
+                                        "amount": money_str(initial_concession_amt),
+                                        "reason": initial_concession_reason,
+                                        "authorized_by": norm_actor,
+                                        "authorized_role": str(actor_role).upper(),
+                                    }
+                                } if initial_concession_amt > ZERO else {}),
+                            },
                             previous_outstanding_snapshot=prev_out,
                             created_by=norm_actor,
                             branding_snapshot=school_branding_snap,
@@ -1043,6 +1114,8 @@ class InvoiceService:
                                 "billing_period": inv.billing_period,
                                 "total_amount": money_str(inv.total_amount),
                                 "discount_amount": money_str(inv.discount_amount),
+                                "initial_concession_amount": money_str(initial_concession_amt),
+                                "initial_concession_reason": initial_concession_reason,
                             },
                             ip_address=ip_address, request_id=request_id,
                         )
@@ -1471,7 +1544,10 @@ class InvoiceService:
                             )
                             if matched_inv is not None:
                                 inv_items = self._repo.list_invoice_items(cur, norm_school, matched_inv.id)
-                                serialized = serialize_invoice(matched_inv, inv_items)
+                                loader = getattr(self._repo, "list_applied_adjustments_for_invoices", None)
+                                adjustments = loader(cur, norm_school, [matched_inv.id]) if callable(loader) else {}
+                                rebate_amount = sum((Decimal(e["amount"]) for e in adjustments.get(matched_inv.id, [])), ZERO)
+                                serialized = serialize_invoice(matched_inv, inv_items, rebate_amount=rebate_amount)
                                 return {
                                     "idempotent_replay": True,
                                     "batch_id": prior_batch.id,
@@ -1723,7 +1799,9 @@ class InvoiceService:
                     billing_period=billing_period.strip().upper() if billing_period else None,
                     limit=limit, offset=offset,
                 )
-        return [serialize_invoice(r) for r in rows]
+                loader = getattr(self._repo, "list_applied_adjustments_for_invoices", None)
+                adjustments = loader(cur, norm_school, [r.id for r in rows]) if callable(loader) and rows else {}
+        return [serialize_invoice(r, rebate_amount=sum((Decimal(e["amount"]) for e in adjustments.get(r.id, [])), ZERO)) for r in rows]
 
     def get_invoice(self, *, school_id: str, invoice_id: str) -> dict[str, Any]:
         norm_school = parse_uuid(school_id, "school_id")
@@ -1734,7 +1812,10 @@ class InvoiceService:
                 if inv is None:
                     raise NotFoundError("Invoice not found for this school.")
                 items = self._repo.list_invoice_items(cur, norm_school, norm_iid)
-        return serialize_invoice(inv, items)
+                loader = getattr(self._repo, "list_applied_adjustments_for_invoices", None)
+                adjustments = loader(cur, norm_school, [norm_iid]) if callable(loader) else {}
+        rebate_amount = sum((Decimal(e["amount"]) for e in adjustments.get(norm_iid, [])), ZERO)
+        return serialize_invoice(inv, items, rebate_amount=rebate_amount)
 
     def void_unpaid_invoice(
         self, *, school_id: str, invoice_id: str, reason: str,
@@ -1886,6 +1967,11 @@ class InvoiceService:
                     if (callable(rec_alloc_loader) and invs)
                     else {}
                 )
+                adjustment_loader = getattr(self._repo, "list_applied_adjustments_for_invoices", None)
+                adjustments_by_inv = (
+                    adjustment_loader(cur, norm_school, [i.id for i in invs])
+                    if callable(adjustment_loader) and invs else {}
+                )
 
                 ledger_limit = 200 if (all_sessions or from_dt or to_dt) else 100
                 cur.execute(
@@ -1929,6 +2015,7 @@ class InvoiceService:
         non_void = [i for i in invs_sorted if i.status != "VOID"]
         filt_gross = sum((i.subtotal_amount + i.fine_amount for i in non_void), ZERO)
         filt_disc = sum((i.discount_amount for i in non_void), ZERO)
+        filt_rebates = sum((Decimal(e["amount"]) for i in non_void for e in adjustments_by_inv.get(i.id, [])), ZERO)
         filt_billed = sum((i.total_amount for i in non_void), ZERO)
         filt_paid = sum((i.paid_amount for i in non_void), ZERO)
         filt_adj = sum((i.adjusted_amount for i in non_void), ZERO)
@@ -1965,14 +2052,19 @@ class InvoiceService:
                 if i.status != "VOID"
                 else None
             )
-            serialized_invs.append(
-                serialize_invoice(
+            serialized_inv = serialize_invoice(
                     i,
                     items_by_inv.get(i.id) if include_items else None,
                     period_cls=inv_cls,
                     receipt_allocations=receipts_by_inv.get(i.id) if receipts_by_inv else None,
                 )
-            )
+            serialized_inv["initial_concession_amount"] = money_str(i.discount_amount)
+            serialized_inv["applied_rebates"] = adjustments_by_inv.get(i.id, [])
+            rebate_amount = sum((Decimal(e["amount"]) for e in adjustments_by_inv.get(i.id, [])), ZERO)
+            serialized_inv["rebate_amount"] = money_str(rebate_amount)
+            serialized_inv["total_concession_and_rebates"] = money_str(i.discount_amount + rebate_amount)
+            serialized_inv["net_fee_amount"] = money_str(i.total_amount - rebate_amount)
+            serialized_invs.append(serialized_inv)
 
         out: dict[str, Any] = {
             "student": {
@@ -1989,8 +2081,8 @@ class InvoiceService:
             "filtered_summary": {
                 "invoice_count": len(non_void),
                 "gross_demand": money_str(filt_gross),
-                "total_concessions": money_str(filt_disc),
-                "net_demand": money_str(filt_billed),
+                "total_concessions": money_str(filt_disc + filt_rebates),
+                "net_demand": money_str(filt_billed - filt_rebates),
                 "billed_amount": money_str(filt_billed),
                 "paid_amount": money_str(filt_paid),
                 "adjusted_amount": money_str(filt_adj),

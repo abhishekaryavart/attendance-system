@@ -50,6 +50,7 @@
         siblingIdsSelected: new Set(),
         collectStudents: [], // live student accounts [{ student, summary, statementSummary, availableAdvance, invoices }]
         allocMap: {}, // invoice_id -> string amount ('1200.00')
+        rebateMap: {}, // invoice_id -> one-time { amount, reason } for this payment preview
         customSelectedInvIds: new Set(),
         quickSelectMode: 'PAYABLE', // 'PAYABLE' | 'PREV_DUES' | 'CURR_MONTH' | 'ALL' | 'CUSTOM' | 'CLEAR'
         allocScopeMode: 'PAYABLE',
@@ -77,6 +78,7 @@
         lateRules: [],
         billingPolicy: null,
         pickerStudentsById: {},
+        genSelectedStudents: {},
         customWizardRows: [],
         expandedCalPeriods: new Set(),
         lastStatementBundle: null,
@@ -414,7 +416,7 @@
     async function initFeeManagement() {
         const c = cfg();
         const today = localTodayIso();
-        ['cl_date', 'pr_from', 'pr_to', 'cq_date', 'gen_due', 'gen_issue'].forEach((id) => {
+            ['cl_date', 'pr_from', 'pr_to', 'cq_date', 'gen_due', 'gen_issue', 'original_fee', 'initial_concession'].forEach((id) => {
             const el = document.getElementById(id);
             if (el && !el.value) el.value = today;
         });
@@ -1515,7 +1517,7 @@
         if (optHeadsWrap) {
             const optHeads = heads.filter((h) => h.is_optional && h.is_active !== false);
             optHeadsWrap.innerHTML = optHeads.length
-                ? optHeads.map((h) => `<label style="font-size:0.78rem; margin-right:0.65rem;"><input type="checkbox" class="gen-opt-chk" value="${esc(h.id)}"> ${esc(h.name)}</label>`).join('')
+                ? optHeads.map((h) => `<label style="font-size:0.78rem; margin-right:0.65rem;"><input type="checkbox" class="gen-opt-chk" value="${esc(h.id)}" onchange="FeeUI.invalidateInvoicePreview()"> ${esc(h.name)}</label>`).join('')
                 : '<span style="font-size:0.78rem; color:#64748b;">No optional heads configured.</span>';
         }
 
@@ -2405,14 +2407,22 @@
 
     function toggleGenScopeUnified() {
         clearFeeAlert();
+        invalidateInvoicePreview();
         const modeEl = document.getElementById('gen_mode');
         const mode = String((modeEl && modeEl.value) || 'single').trim().toLowerCase();
         const stuWrap = document.getElementById('gen_stu_wrap');
         const clsWrap = document.getElementById('gen_cls_wrap');
         const secWrap = document.getElementById('gen_sec_wrap');
-        if (stuWrap) stuWrap.style.display = mode === 'single' ? 'block' : 'none';
+        if (stuWrap) stuWrap.style.display = (mode === 'single' || mode === 'selected') ? 'block' : 'none';
         if (clsWrap) clsWrap.style.display = (mode === 'bulk' || mode === 'section') ? 'flex' : 'none';
         if (secWrap) secWrap.style.display = mode === 'section' ? 'flex' : 'none';
+        const badge = document.getElementById('gen_stu_selected_badge');
+        if (mode === 'selected') renderGenSelectedStudents();
+        else if (badge) { badge.innerHTML = ''; badge.style.display = 'none'; }
+        const sid = document.getElementById('gen_stu_id');
+        const search = document.getElementById('gen_stu_search');
+        if (sid) sid.value = '';
+        if (search) search.value = '';
         if (mode === 'section') populateGenSectionDropdown();
         refreshGenBillingContext();
     }
@@ -2447,7 +2457,7 @@
             multiWrap.innerHTML = matching
                 .map(
                     (p) =>
-                        `<label style="font-size:0.78rem; display:inline-flex; align-items:center; gap:0.25rem; padding:0.2rem 0.45rem; border:1px solid #cbd5e1; border-radius:4px; background:#f8fafc;"><input type="checkbox" class="gen-multi-bp-chk" value="${esc(p.period_code)}" data-bp-id="${esc(p.id)}" data-due-date="${esc(p.due_date || '')}" data-name="${esc(p.name || p.period_code)}"> ${esc(p.period_code)} (${esc(p.name || p.period_code)})</label>`
+                        `<label style="font-size:0.78rem; display:inline-flex; align-items:center; gap:0.25rem; padding:0.2rem 0.45rem; border:1px solid #cbd5e1; border-radius:4px; background:#f8fafc;"><input type="checkbox" class="gen-multi-bp-chk" value="${esc(p.period_code)}" data-bp-id="${esc(p.id)}" data-due-date="${esc(p.due_date || '')}" data-name="${esc(p.name || p.period_code)}" onchange="FeeUI.invalidateInvoicePreview()"> ${esc(p.period_code)} (${esc(p.name || p.period_code)})</label>`
                 )
                 .join('');
         }
@@ -2558,14 +2568,17 @@
     }
 
     function onGenPeriodChange() {
+        invalidateInvoicePreview();
         _syncGenIssueAndDueDates('period');
     }
 
     function onGenIssueDateChange() {
+        invalidateInvoicePreview();
         _syncGenIssueAndDueDates('issue');
     }
 
     function onGenDueDateChange() {
+        invalidateInvoicePreview();
         _syncGenIssueAndDueDates('due');
     }
 
@@ -2658,10 +2671,12 @@
     }
 
     function onGenStudentSearchInput() {
+        invalidateInvoicePreview();
         const sidEl = document.getElementById('gen_stu_id');
         const badgeEl = document.getElementById('gen_stu_selected_badge');
         if (sidEl) sidEl.value = '';
-        if (badgeEl) {
+        const mode = (document.getElementById('gen_mode') || {}).value;
+        if (badgeEl && mode !== 'selected') {
             badgeEl.textContent = '';
             badgeEl.style.display = 'none';
         }
@@ -3039,7 +3054,7 @@
                                 ${advNum > 0 ? `<span style="color:#0369a1;">Available Advance: <strong>INR ${esc(c.available_advance)}</strong> (apply separately in Advance Fees)</span>` : ''}
                             </div>
                             <div>
-                                Subtotal: INR ${esc(c.subtotal_amount)} · Concession: INR ${esc(c.discount_amount)} ·
+                                Original Fee: INR ${esc(c.original_fee_amount || c.total_amount)} · Initial Concession: INR ${esc(c.initial_concession_amount || '0.00')} · Existing Fee-Head Concession: INR ${esc(c.discount_amount)} ·
                                 <strong style="color:#166534; font-size:0.95rem;">Total Bill: INR ${esc(c.total_amount)}</strong>
                             </div>
                         </div>
@@ -3202,6 +3217,13 @@
         }
 
         const optHeadIds = Array.from(document.querySelectorAll('.gen-opt-chk:checked')).map((el) => el.value);
+        const initialConcessionAmount = String((document.getElementById('gen_initial_concession') && document.getElementById('gen_initial_concession').value) || '').trim();
+        const initialConcessionReason = String((document.getElementById('gen_initial_concession_reason') && document.getElementById('gen_initial_concession_reason').value) || '').trim();
+        if (initialConcessionAmount) {
+            if (document.body.dataset.erpRole !== 'TEACHER_ADMIN') return showFeeAlert('Only a Teacher Admin may grant an initial concession.', true);
+            if (!initialConcessionReason) return showFeeAlert('Enter a reason for the initial concession.', true);
+            if (selectedPeriods.length !== 1) return showFeeAlert('A one-time concession requires exactly one billing period.', true);
+        }
         const targets = [];
         if (scope === 'single') {
             let sid = (document.getElementById('gen_stu_id') && document.getElementById('gen_stu_id').value) || '';
@@ -3215,6 +3237,10 @@
             }
             if (!sid) return showFeeAlert('Pick a student first for individual bill generation.', true);
             targets.push({ label: 'Selected Student', isBulk: false, extra: { student_id: sid } });
+        } else if (scope === 'selected') {
+            const ids = Object.keys(state.genSelectedStudents);
+            if (!ids.length) return showFeeAlert('Select at least one student for bill generation.', true);
+            targets.push({ label: `${ids.length} Selected Student(s)`, isBulk: true, extra: { student_ids: ids } });
         } else if (scope === 'bulk') {
             const clsId = document.getElementById('gen_cls').value;
             if (!clsId) return showFeeAlert('Select a Class for Class-Wise bulk generation.', true);
@@ -3227,12 +3253,10 @@
             if (!clsId || !secId) return showFeeAlert('Select both Class and Section for Section-Wise bulk generation.', true);
             const clsObj = (state.master.classes || []).find((c) => String(c.id) === String(clsId));
             const secObj = (state.master.sections || []).find((s) => String(s.id) === String(secId));
-            targets.push({
-                label: `${(clsObj && clsObj.name) || 'Class'} - ${(secObj && secObj.name) || 'Section'}`,
-                isBulk: true,
-                extra: { class_id: clsId, section_id: secId },
-            });
+            targets.push({ label: `${(clsObj && clsObj.name) || 'Class'} - ${(secObj && secObj.name) || 'Section'}`, isBulk: true,
+                extra: { class_id: clsId, section_id: secId } });
         } else if (scope === 'all') {
+            if (initialConcessionAmount) return showFeeAlert('For one-time concessions, select explicit students through the class or section scope; school-wide concession is not allowed.', true);
             const classes = state.master.classes || [];
             if (classes.length) {
                 classes.forEach((cl) => {
@@ -3241,6 +3265,12 @@
             } else {
                 targets.push({ label: 'All Students', isBulk: true, extra: { all_students: true } });
             }
+        }
+
+        if (initialConcessionAmount && scope !== 'single') {
+            const targetLabel = targets[0] && targets[0].label;
+            const names = scope === 'selected' ? `: ${Object.values(state.genSelectedStudents).join(', ')}` : '';
+            if (!window.confirm(`Apply this one-time concession to every eligible bill in ${targetLabel}${names}? Fee defaults will not change.`)) return;
         }
 
         // Compatibility single-batch path when only 1 target & 1 period
@@ -3253,6 +3283,10 @@
             );
             if (p.bpId) payload.billing_period_id = p.bpId;
             if (optHeadIds.length) payload.selected_optional_head_ids = optHeadIds;
+            if (initialConcessionAmount) {
+                payload.initial_concession_amount = initialConcessionAmount;
+                payload.initial_concession_reason = initialConcessionReason;
+            }
 
             const url = t.isBulk ? '/api/desktop/erp/billing/invoices/bulk-preview' : '/api/desktop/erp/billing/invoices/preview';
             const { res, body } = await apiJson(url, {
@@ -3678,6 +3712,57 @@
         updateExcessAdvanceNotice();
     }
 
+    function onRebateInput() {
+        invalidatePaymentPreview();
+    }
+
+    function applyRebateToSelectedInvoice() {
+        if (String((document.body && document.body.dataset && document.body.dataset.erpRole) || '').toUpperCase() !== 'TEACHER_ADMIN') {
+            return showFeeAlert('Only a Teacher Admin can authorize an invoice rebate.', true);
+        }
+        const amountEl = document.getElementById('cf_rebate_amount');
+        const reasonEl = document.getElementById('cf_rebate_reason');
+        const amount = String((amountEl && amountEl.value) || '').trim();
+        const reason = String((reasonEl && reasonEl.value) || '').trim();
+        const amountPaise = toPaise(amount);
+        if (!/^\d+(?:\.\d{1,2})?$/.test(amount)) return showFeeAlert('Enter a valid positive rebate amount with at most two decimal places.', true);
+        if (!Number.isFinite(amountPaise) || amountPaise <= 0) return showFeeAlert('Enter a valid positive rebate amount.', true);
+        if (!reason) return showFeeAlert('A reason is required for each rebate.', true);
+        const activeStudents = state.collectStudents.filter((s) => state.siblingIdsSelected.has(s.student_id));
+        const selected = [];
+        activeStudents.forEach((s) => (s.invoices || []).forEach((inv) => {
+            if (toPaise(state.allocMap[inv.invoice_id] || 0) > 0) selected.push({ student: s, invoice: inv });
+        }));
+        if (!selected.length) return showFeeAlert('Select one or more invoice allocations before applying this rebate.', true);
+        const nextRebates = Object.assign({}, state.rebateMap || {});
+        const available = selected.reduce((sum, { invoice }) => sum + Math.max(0,
+            toPaise(invoice.remaining_amount) - toPaise(state.allocMap[invoice.invoice_id] || 0) - toPaise((nextRebates[invoice.invoice_id] || {}).amount || 0)), 0);
+        if (amountPaise > available) return showFeeAlert('Payment and rebates cannot exceed the selected invoices outstanding balance.', true);
+        let remainingPaise = amountPaise;
+        selected.forEach(({ invoice }) => {
+            if (remainingPaise <= 0) return;
+            const previous = nextRebates[invoice.invoice_id];
+            const capacity = Math.max(0, toPaise(invoice.remaining_amount) - toPaise(state.allocMap[invoice.invoice_id] || 0) - toPaise((previous || {}).amount || 0));
+            const applyPaise = Math.min(remainingPaise, capacity);
+            if (!applyPaise) return;
+            const combinedPaise = applyPaise + (previous ? Math.max(0, toPaise(previous.amount)) : 0);
+            const combinedReason = previous && previous.reason !== reason ? `${previous.reason}; ${reason}` : reason;
+            if (combinedReason.length > 500) { remainingPaise = -1; return; }
+            nextRebates[invoice.invoice_id] = { amount: fromPaise(combinedPaise), reason: combinedReason };
+            remainingPaise -= applyPaise;
+        });
+        if (remainingPaise < 0) return showFeeAlert('Combined rebate reasons cannot exceed 500 characters.', true);
+        state.rebateMap = nextRebates;
+        if (amountEl) amountEl.value = '';
+        if (reasonEl) reasonEl.value = '';
+        invalidatePaymentPreview();
+        const summary = document.getElementById('cf_alloc_summary_bar');
+        const attributed = selected.map(({ invoice }) => state.rebateMap[invoice.invoice_id]
+            ? `${esc(invoice.invoice_no)} INR ${esc(state.rebateMap[invoice.invoice_id].amount)}` : '').filter(Boolean).join(' · ');
+        if (summary) summary.innerHTML += ` <span style="color:#92400e;">Rebate INR ${esc(amount)} (${attributed}): ${esc(reason)}</span>`;
+        return true;
+    }
+
     function invalidateAdvanceOnlyPreview() {
         state.advOnlyPreview = null;
         state.advOnlyIdemKey = null;
@@ -3689,6 +3774,7 @@
 
     function resetCollectUiState() {
         state.allocMap = {};
+        state.rebateMap = {};
         state.customSelectedInvIds = new Set();
         state.quickSelectMode = 'ALL';
         state.collectCalendarSessionByStu = {};
@@ -4632,6 +4718,7 @@
 
         // Cheque uses pending cheque workflow (no immediate settled receipt)
         if (mode === 'CHEQUE') {
+            if (Object.keys(state.rebateMap || {}).length) return showFeeAlert('Remove the rebate or use a different payment mode before recording a cheque.', true);
             const chqNum = (document.getElementById('cf_chq_num').value || '').trim();
             const bankName = (document.getElementById('cf_bank_name').value || '').trim();
             const chqDate = document.getElementById('cf_chq_date').value;
@@ -4704,6 +4791,21 @@
             payload.advance_amount = fromPaise(advPaise);
             payload.advance_student_id = advStudentId;
         }
+        const rebateEntries = Object.entries(state.rebateMap || {}).map(([invoiceId, rebate]) => ({
+            invoice_id: invoiceId,
+            amount: String(rebate.amount || '').trim(),
+            reason: String(rebate.reason || '').trim(),
+        }));
+        if (rebateEntries.length) {
+            if (String((document.body && document.body.dataset && document.body.dataset.erpRole) || '').toUpperCase() !== 'TEACHER_ADMIN') {
+                return showFeeAlert('Only a Teacher Admin can submit invoice rebates.', true);
+            }
+            const allocationIds = new Set(allocs.map((a) => a.invoice_id));
+            if (rebateEntries.some((r) => !allocationIds.has(r.invoice_id))) {
+                return showFeeAlert('Each rebate must apply to an invoice selected for this collection.', true);
+            }
+            payload.rebate_entries = rebateEntries;
+        }
 
         const { res, body } = await apiJson('/api/desktop/erp/payments/preview', {
             method: 'POST',
@@ -4720,14 +4822,18 @@
 
         const outBefore = pd.total_outstanding_before || (pd.summary && pd.summary.total_outstanding_before) || '—';
         const outAfter = pd.projected_outstanding_after || (pd.summary && pd.summary.projected_outstanding_after) || '—';
+        const rebateTotal = pd.total_rebate_amount || '0.00';
+        const rebateDetails = (pd.rebate_entries || []).map((r) => `${esc(r.invoice_id)}: INR ${esc(r.amount)} — ${esc(r.reason)}`).join('<br>');
         document.getElementById('cf-preview-box').innerHTML = `
             <div style="padding:0.75rem; background:#f0fdf4; border:1px solid #86efac; border-radius:6px; font-size:0.84rem;">
                 <strong>Payment Preview Confirmed by Server:</strong>
                 ${isFamily ? 'Combined Family Payment (Single Official Receipt)' : 'Individual Student Payment'} ·
                 Amount Received: <strong>${formatINR(pd.total_received_amount || fromPaise(totalPaise))}</strong> ·
                 Applied to Fees: <strong>${formatINR(pd.total_allocated_amount || fromPaise(allocPaise))}</strong> ·
+                Authorized Rebate: <strong>${formatINR(rebateTotal)}</strong> ·
                 Advance Added: <strong>${formatINR(pd.advance_amount || fromPaise(advPaise))}</strong><br>
                 Previous Due: <strong>${formatINR(outBefore)}</strong> → Projected Remaining Due: <strong>${formatINR(outAfter)}</strong>
+                ${rebateDetails ? `<div style="margin-top:0.25rem; color:#92400e;">${rebateDetails}</div>` : ''}
                 <div style="font-size:0.78rem; color:#166534; margin-top:0.25rem;">Verify the manual confirmation checkbox below, then click Confirm &amp; Issue Receipt.</div>
             </div>`;
     }
@@ -5793,10 +5899,12 @@
                 if (isMoneyPresent(i.subtotal_amount)) return a + toPaise(i.subtotal_amount) + toPaise(i.fine_amount || 0);
                 return a + toPaise(i.total_amount) + toPaise(i.discount_amount || 0);
             }, 0);
-            const totDiscP = nonVoid.reduce((a, i) => a + toPaise(i.discount_amount || 0), 0);
-            const totBilledP = nonVoid.reduce((a, i) => a + toPaise(i.total_amount), 0);
+            const totDiscP = nonVoid.reduce((a, i) => a + toPaise(i.discount_amount || 0) + toPaise(i.rebate_amount || 0), 0);
+            const totBilledP = nonVoid.reduce((a, i) => a + (isMoneyPresent(i.net_fee_amount) ? toPaise(i.net_fee_amount) : toPaise(i.total_amount) - toPaise(i.rebate_amount || 0)), 0);
             const totPaidP = nonVoid.reduce((a, i) => a + toPaise(i.paid_amount), 0);
-            const totAdjP = nonVoid.reduce((a, i) => a + toPaise(i.adjusted_amount), 0);
+            const totAdjP = nonVoid.reduce((a, i) => a + toPaise(i.adjusted_amount) - toPaise(i.rebate_amount || 0), 0);
+            const totInitialConcessionP = nonVoid.reduce((a, i) => a + toPaise(i.initial_concession_amount ?? i.discount_amount ?? 0), 0);
+            const totalRebatesP = nonVoid.reduce((a, i) => a + toPaise(i.rebate_amount || 0), 0);
             const totSettledP = totPaidP + totAdjP;
             const totOutP = nonVoid.reduce((a, i) => a + toPaise(i.outstanding_amount ?? i.remaining_amount ?? 0), 0);
             const advCredits = Array.isArray(advD.advance_credits) ? advD.advance_credits : (Array.isArray(advD.credits) ? advD.credits : []);
@@ -5814,7 +5922,8 @@
             const stmtRows = invs.map((inv) => {
                 const invId = inv.invoice_id || inv.id;
                 const paidP = toPaise(inv.paid_amount);
-                const adjP = toPaise(inv.adjusted_amount);
+                const rebateP = toPaise(inv.rebate_amount || '0.00');
+                const adjP = toPaise(inv.adjusted_amount) - rebateP;
                 const grossP = isMoneyPresent(inv.gross_amount)
                     ? toPaise(inv.gross_amount)
                     : (isMoneyPresent(inv.subtotal_amount) ? toPaise(inv.subtotal_amount) + toPaise(inv.fine_amount || 0) : toPaise(inv.total_amount) + toPaise(inv.discount_amount || 0));
@@ -5848,10 +5957,14 @@
                     issue_date: inv.issue_date || '',
                     fee_heads_label: headsLabel,
                     gross_amount: fromPaise(grossP),
-                    billed_amount: inv.total_amount || '0.00',
-                    concession_amount: inv.discount_amount || '0.00',
+                    billed_amount: isMoneyPresent(inv.net_fee_amount) ? inv.net_fee_amount : fromPaise(toPaise(inv.total_amount || 0) - rebateP),
+                    concession_amount: inv.total_concession_and_rebates ?? fromPaise(toPaise(inv.discount_amount || 0) + rebateP),
+                    initial_concession_amount: inv.initial_concession_amount || inv.discount_amount || '0.00',
+                    rebate_amount: fromPaise(rebateP),
+                    total_concession_and_rebates: inv.total_concession_and_rebates || fromPaise(toPaise(inv.discount_amount || '0.00') + rebateP),
+                    rebate_details: Array.isArray(inv.applied_rebates) ? inv.applied_rebates : [],
                     paid_amount: inv.paid_amount || '0.00',
-                    adjusted_amount: inv.adjusted_amount || '0.00',
+                    adjusted_amount: fromPaise(adjP),
                     settled_amount: fromPaise(paidP + adjP),
                     outstanding_amount: inv.outstanding_amount ?? inv.remaining_amount ?? '0.00',
                     receipt_dates_label: rRefs,
@@ -5875,6 +5988,8 @@
                     cash_online_paid: fromPaise(totPaidP),
                     advance_deposited: fromPaise(ledgerAdvDep),
                     advance_adjusted: fromPaise(totAdjP),
+                    initial_concessions: fromPaise(totInitialConcessionP),
+                    rebates: fromPaise(totalRebatesP),
                     refunds_reversals: fromPaise(refundReversalPaise),
                     total_settled: fromPaise(totSettledP),
                     outstanding_balance: fromPaise(totOutP),
@@ -5889,7 +6004,8 @@
                     </div>
                     <div class="cf-kpi-grid" style="margin-bottom:0.6rem;">
                         <div class="cf-kpi"><small>Gross Fee Demand</small><strong>${formatINR(fromPaise(totGrossP))}</strong></div>
-                        <div class="cf-kpi"><small>Total Concession</small><strong>${formatINR(fromPaise(totDiscP))}</strong></div>
+                        <div class="cf-kpi"><small>Initial Concession</small><strong>${formatINR(fromPaise(totInitialConcessionP))}</strong></div>
+                        <div class="cf-kpi"><small>Additional Rebates</small><strong>${formatINR(fromPaise(totalRebatesP))}</strong></div>
                         <div class="cf-kpi"><small>Net Fee Demand</small><strong>${formatINR(fromPaise(totBilledP))}</strong></div>
                         <div class="cf-kpi"><small>Total Paid</small><strong>${formatINR(fromPaise(totPaidP))}</strong></div>
                         <div class="cf-kpi"><small>Advance Deposited</small><strong>${formatINR(fromPaise(ledgerAdvDep))}</strong></div>
@@ -6417,8 +6533,8 @@
         const tbody = document.getElementById('due-tbody');
         if (!tbody) return;
         state.dueRep = {
-            cols: ['Student', 'Admission No', 'Class', 'Total Outstanding'],
-            rows: items.map((r) => [r.student_name || '', r.admission_no || r.student_code || '', r.class_name || '—', r.outstanding_amount || r.total_outstanding || '0.00']),
+            cols: ['Student', 'Admission No', 'Class', 'Initial Concession', 'Rebates', 'Total Outstanding'],
+            rows: items.map((r) => [r.student_name || '', r.admission_no || r.student_code || '', r.class_name || '—', r.initial_concession_amount || '0.00', r.rebate_amount || '0.00', r.outstanding_amount || r.total_outstanding || '0.00']),
             title: 'Student Due Fees Report',
         };
         tbody.innerHTML = items.length
@@ -6429,6 +6545,8 @@
                       <td style="padding:0.45rem; border-bottom:1px solid #e2e8f0;"><strong>${esc(r.student_name || '—')}</strong> <small style="color:#64748b;">(${esc(r.admission_no || r.student_code || '')})</small></td>
                       <td style="padding:0.45rem; border-bottom:1px solid #e2e8f0;">${esc(r.class_name || '—')} ${esc(r.section_name || '')}</td>
                       <td style="padding:0.45rem; border-bottom:1px solid #e2e8f0;"><strong style="color:#b91c1c;">${fmtAuthINR(r.outstanding_amount ?? r.total_outstanding)}</strong></td>
+                      <td style="padding:0.45rem; border-bottom:1px solid #e2e8f0;">INR ${fmtAuthINR(r.initial_concession_amount || '0.00')}</td>
+                      <td style="padding:0.45rem; border-bottom:1px solid #e2e8f0;">INR ${fmtAuthINR(r.rebate_amount || '0.00')}</td>
                       <td style="padding:0.45rem; border-bottom:1px solid #e2e8f0; text-align:right;">
                           ${r.student_id ? `<button type="button" class="btn btn-primary" style="font-size:0.74rem; padding:0.25rem 0.6rem;" onclick="FeeUI.selectStudentForCollect('${esc(r.student_id)}')">Collect Fee</button>` : ''}
                       </td>
@@ -6975,6 +7093,7 @@
     }
 
     function pickGenStudent(sid) {
+        invalidateInvoicePreview();
         const sidEl = document.getElementById('gen_stu_id');
         const dropEl = document.getElementById('gen_picker_drop');
         const searchEl = document.getElementById('gen_stu_search');
@@ -6984,6 +7103,13 @@
         const stu =
             (state.pickerStudentsById && state.pickerStudentsById[sid]) ||
             (state.lastSearchResults.students || []).find((s) => s.id === sid);
+        if ((document.getElementById('gen_mode') || {}).value === 'selected') {
+            state.genSelectedStudents[sid] = stu ? (stu.full_name || stu.student_code || sid) : sid;
+            if (sidEl) sidEl.value = '';
+            if (searchEl) searchEl.value = '';
+            renderGenSelectedStudents();
+            return;
+        }
         if (stu) {
             const codeLabel = stu.student_code || stu.admission_no || '';
             if (searchEl) searchEl.value = `${stu.full_name} (${codeLabel})`;
@@ -6996,6 +7122,26 @@
         }
     }
 
+    function renderGenSelectedStudents() {
+        const badge = document.getElementById('gen_stu_selected_badge');
+        if (!badge) return;
+        const entries = Object.entries(state.genSelectedStudents);
+        badge.style.display = entries.length ? 'block' : 'none';
+        badge.innerHTML = entries.map(([sid, name]) => `<span>${esc(name)} <button type="button" onclick="FeeUI.removeGenSelectedStudent('${esc(sid)}')" aria-label="Remove ${esc(name)}">&times;</button></span>`).join(' ');
+    }
+
+    function removeGenSelectedStudent(sid) {
+        invalidateInvoicePreview();
+        delete state.genSelectedStudents[sid];
+        renderGenSelectedStudents();
+    }
+
+    function invalidateInvoicePreview() {
+        state.lastInvGen = null;
+        const button = document.getElementById('gen_confirm_btn');
+        if (button) button.style.display = 'none';
+    }
+
     function exportStudentStatement(fmt) {
         if (!state.lastStatementBundle) {
             return showFeeAlert('Select a student in Fee History first to export their statement.', true);
@@ -7005,10 +7151,11 @@
         if (fmt === 'xlsx') {
             return window.ErpDocs.exportTableXLSX(
                 'StudentStatement',
-                ['Month/Year', 'Session', 'Bill No', 'Issue Date', 'Fee Particulars', 'Gross Demand', 'Concession', 'Net Bill', 'Paid', 'Adv Adjusted', 'Total Settled', 'Balance', 'Receipts & Dates', 'Status'],
+                ['Month/Year', 'Session', 'Bill No', 'Issue Date', 'Fee Particulars', 'Gross Demand', 'Initial Concession', 'Additional Rebates', 'Total Discounts', 'Net Bill', 'Actual Paid', 'Adv Adjusted', 'Total Settled', 'Balance', 'Receipts & Dates', 'Status'],
                 (b.rows || []).map((r) => [
                     r.billing_period, r.academic_year_code, r.invoice_no, r.issue_date, r.fee_heads_label,
-                    r.gross_amount ?? r.billed_amount, r.concession_amount, r.billed_amount, r.paid_amount, r.adjusted_amount, r.settled_amount,
+                    r.gross_amount ?? r.billed_amount, r.initial_concession_amount, r.rebate_amount, r.total_concession_and_rebates,
+                    r.billed_amount, r.paid_amount, r.adjusted_amount, r.settled_amount,
                     r.outstanding_amount, r.receipt_dates_label, r.status,
                 ]),
                 `fee_statement_${code}.xlsx`
@@ -7060,6 +7207,9 @@
         quickSelectFees,
         updateExcessAdvanceNotice,
         invalidatePaymentPreview,
+        invalidateInvoicePreview,
+        onRebateInput,
+        applyRebateToSelectedInvoice,
         onPaymentModeChange,
         previewManualPayment: previewManualPaymentWithAdvanceCheck,
         confirmManualPayment,
@@ -7122,6 +7272,7 @@
         downloadInvoicePDF,
         voidInvoice,
         pickGenStudent,
+        removeGenSelectedStudent,
         pickConcStudent,
         saveStudentAssignment,
         saveConcession,

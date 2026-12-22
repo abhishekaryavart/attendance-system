@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 import pytest
@@ -80,7 +81,7 @@ def _set_sess(client, *, school_id=SCHOOL_A, user_id=USER_ADMIN, role="TEACHER_A
         sess["admin_user"] = {"id": user_id, "username": role.lower(), "full_name": f"{role} User", "role": role}
         sess["erp_identity"] = {"user_id": user_id, "school_id": school_id, "role": role, "school_code": "ES5-1002"}
         sess["erp_access"] = _make_access()
-        sess["erp_access_fetched_at"] = 9999999999.0
+        sess["erp_access_fetched_at"] = time.time()
         sess["_desktop_csrf_token"] = "csrf-step144g"
 
 

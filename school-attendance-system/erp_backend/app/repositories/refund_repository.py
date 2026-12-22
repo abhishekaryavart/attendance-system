@@ -383,7 +383,7 @@ class RefundRepository(BaseRepository):
                 p.collected_by::text,
                 p.collected_by_role,
                 p.paid_at,
-                p.payer_name,
+                (SELECT r.payer_name FROM receipts r WHERE r.school_id = p.school_id AND r.payment_id = p.id LIMIT 1),
                 pst.student_code,
                 pst.full_name,
                 ast.student_code,

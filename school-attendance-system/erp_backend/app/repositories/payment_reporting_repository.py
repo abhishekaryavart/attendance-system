@@ -10,6 +10,7 @@ from typing import Any
 
 from app.repositories.base import BaseRepository
 from app.services.billing_math import ZERO, money_str, to_money
+from app.utils.timezone import DEFAULT_SCHOOL_TIMEZONE
 
 _RECOGNITION_DATE_SQL = (
     "CASE WHEN p.payment_mode = 'CHEQUE' "
@@ -80,6 +81,9 @@ class CashierClosingRow:
 
 class PaymentReportingRepository(BaseRepository):
     """Database queries for Step 9G collection reports and cashier daily closings."""
+
+    def __init__(self, default_timezone: str = DEFAULT_SCHOOL_TIMEZONE) -> None:
+        self.default_timezone = default_timezone
 
     # -----------------------------------------------------------------------
     # Shared helpers for slice-accurate report SQL
@@ -1393,7 +1397,12 @@ class PaymentReportingRepository(BaseRepository):
                    COALESCE(SUM(fi.paid_amount), 0.00),
                    COALESCE(SUM(fi.adjusted_amount), 0.00),
                    COALESCE(SUM(fi.total_amount - fi.paid_amount - fi.adjusted_amount), 0.00),
-                   COALESCE(SUM(CASE WHEN fi.status = 'OVERDUE' THEN (fi.total_amount - fi.paid_amount - fi.adjusted_amount) ELSE 0.00 END), 0.00)
+                   COALESCE(SUM(CASE WHEN fi.status = 'OVERDUE' THEN (fi.total_amount - fi.paid_amount - fi.adjusted_amount) ELSE 0.00 END), 0.00),
+                   COALESCE(SUM(fi.discount_amount), 0.00),
+                   COALESCE(SUM((SELECT COALESCE(SUM(fa.amount), 0.00) FROM fee_adjustments fa
+                                 WHERE fa.school_id = fi.school_id AND fa.invoice_id = fi.id
+                                   AND fa.adjustment_type = 'DISCOUNT' AND fa.direction = 'CREDIT'
+                                   AND fa.status = 'APPLIED')), 0.00)
             FROM fee_invoices fi
             JOIN students st_ref
               ON st_ref.school_id = fi.school_id AND st_ref.id = fi.student_id
@@ -1437,7 +1446,12 @@ class PaymentReportingRepository(BaseRepository):
                    COALESCE(SUM(fi.paid_amount), 0.00),
                    COALESCE(SUM(fi.adjusted_amount), 0.00),
                    COALESCE(SUM(fi.total_amount - fi.paid_amount - fi.adjusted_amount), 0.00),
-                   COALESCE(SUM(CASE WHEN fi.status = 'OVERDUE' THEN (fi.total_amount - fi.paid_amount - fi.adjusted_amount) ELSE 0.00 END), 0.00)
+                   COALESCE(SUM(CASE WHEN fi.status = 'OVERDUE' THEN (fi.total_amount - fi.paid_amount - fi.adjusted_amount) ELSE 0.00 END), 0.00),
+                   COALESCE(SUM(fi.discount_amount), 0.00),
+                   COALESCE(SUM((SELECT COALESCE(SUM(fa.amount), 0.00) FROM fee_adjustments fa
+                                 WHERE fa.school_id = fi.school_id AND fa.invoice_id = fi.id
+                                   AND fa.adjustment_type = 'DISCOUNT' AND fa.direction = 'CREDIT'
+                                   AND fa.status = 'APPLIED')), 0.00)
             FROM fee_invoices fi
             JOIN students st_ref
               ON st_ref.school_id = fi.school_id AND st_ref.id = fi.student_id
@@ -2623,12 +2637,8 @@ class PaymentReportingRepository(BaseRepository):
         academic_year_id: str | None = None,
     ) -> dict[str, Any]:
         """Return school timezone, active/available academic sessions & selected session row."""
-        tz_row = self.fetch_one(
-            cur,
-            "SELECT COALESCE(timezone, 'Asia/Kolkata') FROM school_settings WHERE school_id = %s LIMIT 1;",
-            (school_id,),
-        )
-        tz_name = str(tz_row[0]).strip() if tz_row and tz_row[0] else "Asia/Kolkata"
+        # The existing ERP configuration supplies the school-local default timezone.
+        tz_name = self.default_timezone
 
         sess_rows = self.fetch_all(
             cur,
@@ -2721,7 +2731,11 @@ class PaymentReportingRepository(BaseRepository):
                        fi.total_amount,
                        fi.paid_amount,
                        fi.adjusted_amount,
-                       fi.status
+                       fi.status,
+                       COALESCE((SELECT SUM(fa.amount) FROM fee_adjustments fa
+                                 WHERE fa.school_id = fi.school_id AND fa.invoice_id = fi.id
+                                   AND fa.adjustment_type = 'DISCOUNT' AND fa.direction = 'CREDIT'
+                                   AND fa.status = 'APPLIED'), 0.00)
                 FROM fee_invoices fi
                 JOIN academic_years ay
                   ON ay.school_id = fi.school_id AND ay.id = fi.academic_year_id
@@ -3007,7 +3021,7 @@ class PaymentReportingRepository(BaseRepository):
                    p.payment_no,
                    p.paid_at,
                    {rec_date_sql} AS op_date,
-                   p.payer_name,
+                   r.payer_name,
                    p.primary_student_id::text,
                    COALESCE(st.full_name, ast.full_name) AS student_name,
                    p.payment_mode,
