@@ -317,7 +317,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
     assert.ok(els.wiz_existing_banner.innerHTML.includes('FINALIZED Fee Structure Found'));
     assert.ok(els.wiz_existing_banner.innerHTML.includes('Admission Fee'));
     assert.ok(els.wiz_existing_banner.innerHTML.includes('INR 1500.00'));
-    assert.ok(els.wiz_existing_banner.innerHTML.includes('Monthly Tuition Fee'));
+    assert.ok(els.wiz_existing_banner.innerHTML.includes('Monthly Fee'));
     assert.ok(els.wiz_existing_banner.innerHTML.includes('INR 1200.00'));
     assert.ok(els.wiz_existing_banner.innerHTML.includes('Due Day 10'));
     assert.ok(els.wiz_existing_banner.innerHTML.includes('Pending Draft Revisions (2)'));

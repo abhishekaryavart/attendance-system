@@ -295,7 +295,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
     // 5. Detailed preview box shows line items, 2700.00 total, and 500.00 advance note separately
     const html = elements['gen-preview-box'].innerHTML;
     assert.ok(html.includes('Admission Fee'));
-    assert.ok(html.includes('Monthly Tuition Fee'));
+    assert.ok(html.includes('Monthly Fee'));
     assert.ok(html.includes('1500.00'));
     assert.ok(html.includes('1200.00'));
     assert.ok(html.includes('INR 2700.00'));

@@ -4,6 +4,10 @@
  */
 
 (function () {
+    function displayFeeName(value) {
+        return String(value || '').replace(/^(?:Monthly Tuition Fee|Tuition Fee)(?=$| \()/i, 'Monthly Fee');
+    }
+
     const _cache = { branding: null, settings: null };
 
     async function loadSchoolBrandingInfo() {
@@ -1212,7 +1216,7 @@
                     const frq = String(it.fee_frequency || (it.is_one_time_charge ? 'ONE_TIME' : '—'));
                     const per = String(it.billing_period || inv.billing_period || '');
                     return [
-                        String(it.fee_head_name || it.description || '—'),
+                        displayFeeName(it.fee_head_name || it.description || '—'),
                         per ? `${frq} (${per})` : frq,
                         isPresent(it.quantity) ? String(it.quantity) : '—',
                         fmtAmt(it.original_amount ?? it.unit_amount),
@@ -1601,8 +1605,8 @@
                     const seenLabels = new Set();
                     const cleanParts = [];
                     a.fee_particulars.forEach((p) => {
-                        const headNm = String(p.fee_head_name || '').trim();
-                        const descTxt = String(p.description || '').trim();
+                        const headNm = displayFeeName(p.fee_head_name || '').trim();
+                        const descTxt = displayFeeName(p.description || '').trim();
                         const sameText = headNm && descTxt && (
                             descTxt.toLowerCase() === headNm.toLowerCase()
                             || headNm.toLowerCase() === descTxt.toLowerCase()
@@ -1624,7 +1628,7 @@
                         headsTxt = `${headsTxt}\n(${perDisplay})`;
                     }
                 } else {
-                    headsTxt = `Tuition / School Fee${perDisplay !== '—' ? ' (' + perDisplay + ')' : ''}`;
+                    headsTxt = `School Fee${perDisplay !== '—' ? ' (' + perDisplay + ')' : ''}`;
                 }
                 const invTag = `${a.invoice_no || 'Bill'}${perDisplay !== '—' ? '\n' + perDisplay : ''}`;
                 return [

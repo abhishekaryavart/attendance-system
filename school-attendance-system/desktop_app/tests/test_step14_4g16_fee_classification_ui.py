@@ -426,7 +426,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
     assert.ok(partialText.includes('RCP-PART-001'));
     assert.ok(partialText.includes('UTR-998811'));
     assert.ok(partialText.includes('Admission Fee'));
-    assert.ok(partialText.includes('Monthly Tuition Fee'));
+    assert.ok(partialText.includes('Monthly Fee'));
     assert.ok(partialText.includes('December 2026'));
     assert.ok(partialText.includes('INR 1000.00'));
     assert.ok(partialText.includes('Amount in Words: Rupees One Thousand Only'));

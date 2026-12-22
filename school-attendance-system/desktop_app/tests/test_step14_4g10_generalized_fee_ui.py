@@ -458,7 +458,7 @@ vm.runInThisContext(fs.readFileSync(process.argv[4], 'utf8')); // erp_fee_manage
     assert.ok(calHtml.includes('PAID'), 'Nov 2026 should be PAID');
     assert.ok(calHtml.includes('UNPAID'), 'Dec 2026 should be UNPAID');
     assert.ok(calHtml.includes('NOT YET BILLED'), 'Jan 2027 should be NOT YET BILLED');
-    assert.ok(calHtml.includes('Monthly Tuition Fee (MONTHLY'), 'Calendar breakdown should include fee head & frequency');
+    assert.ok(calHtml.includes('Monthly Fee (MONTHLY'), 'Calendar breakdown should include fee head & frequency');
 
     // 2. Primary Amount Received: enter 2000 against 2700 -> auto-allocates 2000, leaves 700 remaining!
     els.get('cf_total_received').value = '2000';
@@ -489,7 +489,7 @@ vm.runInThisContext(fs.readFileSync(process.argv[4], 'utf8')); // erp_fee_manage
     const histBodyHtml = els.get('hist-tbody').innerHTML;
     assert.ok(histBodyHtml.includes('<strong>INR 1200.00</strong>'), 'Family payment must attribute only student share (1200, not 4500)');
     assert.ok(histBodyHtml.includes('Combined Family Receipt: INR 4500.00'));
-    assert.ok(stmtHtml.includes('Cash / Online Paid</small><strong>INR 3200.00</strong>'), 'Total cash/online paid across 2026-11 (1200) + 2026-12 (2000) must equal 3200.00');
+    assert.ok(stmtHtml.includes('Total Paid</small><strong>INR 3200.00</strong>'), 'Total cash/online paid across 2026-11 (1200) + 2026-12 (2000) must equal 3200.00');
     assert.ok(stmtHtml.includes('Total Settled</small><strong>INR 3200.00</strong>'));
     assert.ok(stmtHtml.includes('INR 700.00'));
     assert.ok(stmtHtml.includes('RCP-000001'));

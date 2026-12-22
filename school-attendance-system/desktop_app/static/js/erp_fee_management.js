@@ -14,6 +14,11 @@
 
 (function () {
     'use strict';
+    function displayFeeName(value) {
+        return String(value || '').replace(/^(?:Monthly Tuition Fee|Tuition Fee)(?=$| \()/i, 'Monthly Fee');
+    }
+
+
 
     const BILLING_MONTH_NAMES = [
         'January', 'February', 'March', 'April', 'May', 'June',
@@ -22,7 +27,7 @@
 
     const STANDARD_FEE_PRESETS = [
         { code: 'ADMISSION', name: 'Admission Fee', category: 'ADMISSION', frequency: 'ONE_TIME', defaultAmount: '', dueDay: '' },
-        { code: 'TUITION', name: 'Monthly Tuition Fee', category: 'TUITION', frequency: 'MONTHLY', defaultAmount: '', dueDay: '' },
+        { code: 'TUITION', name: 'Monthly Fee', category: 'TUITION', frequency: 'MONTHLY', defaultAmount: '', dueDay: '' },
         { code: 'ANNUAL', name: 'Annual Fee', category: 'ANNUAL', frequency: 'ANNUAL', defaultAmount: '', dueDay: '' },
         { code: 'EXAM', name: 'Examination Fee', category: 'EXAM', frequency: 'EXAM_SPECIFIC', defaultAmount: '', dueDay: '' },
         { code: 'COMPUTER', name: 'Computer Fee', category: 'COMPUTER', frequency: 'MONTHLY', defaultAmount: '', dueDay: '' },
@@ -1275,7 +1280,7 @@
         return esc(
             st.items
                 .map((it) => {
-                    const nm = it.head_name || it.fee_head_name || it.head_code || 'Fee';
+                    const nm = displayFeeName(it.head_name || it.fee_head_name || it.head_code || 'Fee');
                     const fr = it.head_frequency ? ` (${it.head_frequency})` : '';
                     const due = it.due_day ? `, Due Day ${it.due_day}` : '';
                     const opt = it.is_optional ? ' [Optional]' : '';
@@ -1923,7 +1928,7 @@
                 <table class="custom-table" style="width:100%; border-collapse:collapse;">
                     <thead><tr style="background:#eff6ff; text-align:left;"><th style="padding:0.4rem;">Fee Head</th><th style="padding:0.4rem;">Frequency</th><th style="padding:0.4rem;">Amount</th><th style="padding:0.4rem;">Due Day</th><th style="padding:0.4rem;">Eligibility</th><th style="padding:0.4rem;">Optional</th></tr></thead>
                     <tbody>
-                        ${items.length ? items.map((it) => `<tr><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;">${esc(it.head_name || it.fee_head_name)}</td><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;">${esc(it.head_frequency)}</td><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;"><strong>${fmtAuthINR(it.amount)}</strong></td><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;">${it.due_day ? esc(it.due_day) : 'Policy Default'}</td><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;">${it.is_optional ? 'Optional' : ((it.head_category === 'ADMISSION' || it.head_frequency === 'ONE_TIME') ? 'New Admission Only' : (it.head_frequency === 'ANNUAL' ? 'Once per Session' : 'Standard'))}</td><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;">${it.is_optional ? 'Yes' : 'No'}</td></tr>`).join('') : '<tr><td colspan="6" style="padding:0.55rem; color:#991b1b;">No fee items returned for this structure.</td></tr>'}
+                        ${items.length ? items.map((it) => `<tr><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;">${esc(displayFeeName(it.head_name || it.fee_head_name))}</td><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;">${esc(it.head_frequency)}</td><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;"><strong>${fmtAuthINR(it.amount)}</strong></td><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;">${it.due_day ? esc(it.due_day) : 'Policy Default'}</td><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;">${it.is_optional ? 'Optional' : ((it.head_category === 'ADMISSION' || it.head_frequency === 'ONE_TIME') ? 'New Admission Only' : (it.head_frequency === 'ANNUAL' ? 'Once per Session' : 'Standard'))}</td><td style="padding:0.4rem; border-bottom:1px solid #e2e8f0;">${it.is_optional ? 'Yes' : 'No'}</td></tr>`).join('') : '<tr><td colspan="6" style="padding:0.55rem; color:#991b1b;">No fee items returned for this structure.</td></tr>'}
                     </tbody>
                 </table>`;
             return;
@@ -1942,7 +1947,7 @@
                     <div class="fg"><label>Effective From (Optional)</label><input type="date" id="fs_rev_from" value="${esc(st.effective_from || '')}" min="${esc(ayObj.start_date || '')}" max="${esc(ayObj.end_date || '')}"></div>
                     <div class="fg"><label>Effective To (Optional)</label><input type="date" id="fs_rev_to" value="${esc(st.effective_to || '')}" min="${esc(ayObj.start_date || '')}" max="${esc(ayObj.end_date || '')}"></div>
                 </div>
-                <div style="margin-bottom:0.75rem; font-size:0.8rem;">Preserved Items: ${items.map((it) => `${esc(it.head_name)} (INR ${esc(it.amount)}${it.due_day ? ` · Due Day ${esc(it.due_day)}` : ''}${it.is_optional ? ' · Optional' : ''})`).join(' · ')}</div>
+                <div style="margin-bottom:0.75rem; font-size:0.8rem;">Preserved Items: ${items.map((it) => `${esc(displayFeeName(it.head_name))} (INR ${esc(it.amount)}${it.due_day ? ` · Due Day ${esc(it.due_day)}` : ''}${it.is_optional ? ' · Optional' : ''})`).join(' · ')}</div>
                 <div style="display:flex; justify-content:flex-end; gap:0.45rem;">
                     <button type="button" class="btn btn-secondary" onclick="FeeUI.closeStructureModal()">Cancel</button>
                     <button type="button" id="fs_rev_btn" class="btn btn-primary" ${revDisabled} onclick="FeeUI.submitStructureRevisionModal('${esc(st.id)}')">Create Draft Revision</button>
@@ -2025,7 +2030,7 @@
                 <strong>Copy Preview (${items.length} heads · Total INR ${esc(fromPaise(total))})</strong>
                 ${existingTarget ? `<div style="margin-top:0.25rem; color:#991b1b;">Warning: Target class/session already has ${esc(existingTarget.status)} structure '${esc(existingTarget.name)}'. Copy as Draft or review before finalizing.</div>` : ''}
                 <ul style="margin:0.35rem 0 0 1.2rem; font-size:0.8rem;">
-                    ${items.map((it) => `<li>${esc(it.head_name || it.fee_head_name)} (${esc(it.head_frequency)}): INR ${esc(it.amount)}</li>`).join('')}
+                    ${items.map((it) => `<li>${esc(displayFeeName(it.head_name || it.fee_head_name))} (${esc(it.head_frequency)}): INR ${esc(it.amount)}</li>`).join('')}
                 </ul>
             </div>`;
     }
@@ -2996,7 +3001,7 @@
                     .map(
                         (it) => `
                         <tr>
-                            <td style="padding:0.35rem 0.5rem; border-bottom:1px solid #e2e8f0;">${esc(it.fee_head_name || it.fee_head_code || 'Fee')}${it.is_one_time_charge ? ' <span class="badge" style="background:#eff6ff;color:#1d4ed8;">One-Time</span>' : ''}</td>
+                            <td style="padding:0.35rem 0.5rem; border-bottom:1px solid #e2e8f0;">${esc(displayFeeName(it.fee_head_name || it.fee_head_code || 'Fee'))}${it.is_one_time_charge ? ' <span class="badge" style="background:#eff6ff;color:#1d4ed8;">One-Time</span>' : ''}</td>
                             <td style="padding:0.35rem 0.5rem; border-bottom:1px solid #e2e8f0;">${esc(it.fee_frequency || '')}</td>
                             <td style="padding:0.35rem 0.5rem; border-bottom:1px solid #e2e8f0; text-align:right;">INR ${esc(it.unit_amount)}</td>
                             <td style="padding:0.35rem 0.5rem; border-bottom:1px solid #e2e8f0; text-align:right;">INR ${esc(it.discount_amount)}</td>
@@ -4284,7 +4289,7 @@
                 const invId = inv.invoice_id;
                 const allocVal = state.allocMap[invId] !== undefined ? state.allocMap[invId] : '0.00';
                 const headSummary = Array.isArray(inv.items) && inv.items.length
-                    ? inv.items.map((it) => `${it.fee_head_name || it.fee_head_code}: ${formatINR(it.net_amount)}`).join(', ')
+                    ? inv.items.map((it) => `${displayFeeName(it.fee_head_name || it.fee_head_code)}: ${formatINR(it.net_amount)}`).join(', ')
                     : 'Fee Bill';
                 const settledStr = resolveSettledAmount(inv.paid_amount, inv.adjusted_amount, inv.total_settled_amount);
                 const clsInfo = _classifyInvoiceBucket(inv, s, schoolTodayIso);
@@ -5203,7 +5208,7 @@
                 if (Array.isArray(inv.items) && inv.items.length) {
                     inv.items.forEach((it) => {
                         const freq = it.fee_frequency || (it.is_one_time_charge ? 'ONE_TIME' : 'MONTHLY');
-                        headsLines.push(`<div style="font-size:0.7rem; color:#334155;">• ${esc(it.fee_head_name || it.fee_head_code || 'Fee')} (${esc(freq)} · ${esc(code)}): <strong>${fmtAuthINR(it.net_amount)}</strong></div>`);
+                        headsLines.push(`<div style="font-size:0.7rem; color:#334155;">• ${esc(displayFeeName(it.fee_head_name || it.fee_head_code || 'Fee'))} (${esc(freq)} · ${esc(code)}): <strong>${fmtAuthINR(it.net_amount)}</strong></div>`);
                     });
                 } else {
                     headsLines.push(`<div style="font-size:0.7rem; color:#64748b;">Bill: ${esc(inv.invoice_no)} (${esc(code)}) · Net ${fmtAuthINR(inv.total_amount)}</div>`);
@@ -5817,8 +5822,8 @@
                 const seenItems = new Set();
                 const headsParts = [];
                 items.forEach((it) => {
-                    const hName = String(it.fee_head_name || it.fee_head_code || 'Fee').trim();
-                    const dTxt = String(it.description || '').trim();
+                    const hName = displayFeeName(it.fee_head_name || it.fee_head_code || 'Fee').trim();
+                    const dTxt = displayFeeName(it.description || '').trim();
                     const sameDesc = dTxt && hName && dTxt.toLowerCase() === hName.toLowerCase();
                     const freqLbl = _fmtFreqWord(it.fee_frequency || 'MONTHLY');
                     const nameWithDesc = (dTxt && !sameDesc) ? `${hName} — ${dTxt}` : hName;
@@ -6473,7 +6478,7 @@
         const aEl = document.getElementById('assign-list');
         if (aEl) {
             aEl.innerHTML = assigns.length
-                ? assigns.map((a) => `<div style="padding:0.4rem 0; border-bottom:1px solid #e2e8f0;"><strong>${esc(a.student_name || a.student_code)}</strong> · ${esc(a.head_name)} · <span class="badge">${esc(a.assignment_type)}</span> ${a.override_amount !== null ? formatINR(a.override_amount) : ''}</div>`).join('')
+                ? assigns.map((a) => `<div style="padding:0.4rem 0; border-bottom:1px solid #e2e8f0;"><strong>${esc(a.student_name || a.student_code)}</strong> · ${esc(displayFeeName(a.head_name))} · <span class="badge">${esc(a.assignment_type)}</span> ${a.override_amount !== null ? formatINR(a.override_amount) : ''}</div>`).join('')
                 : '<span style="color:#64748b;">No student-specific overrides recorded.</span>';
         }
     }

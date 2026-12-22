@@ -186,7 +186,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
     const itemsRows = tables[0].body;
     assert.strictEqual(itemsRows[0][0], 'Admission Fee');
     assert.strictEqual(itemsRows[0][5], 'INR 1500.00');
-    assert.strictEqual(itemsRows[1][0], 'Monthly Tuition Fee');
+    assert.strictEqual(itemsRows[1][0], 'Monthly Fee');
     assert.strictEqual(itemsRows[1][5], 'INR 1200.00');
 
     const sumMap = Object.fromEntries(tables[1].body);
