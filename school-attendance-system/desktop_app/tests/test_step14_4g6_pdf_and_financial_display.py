@@ -689,7 +689,8 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
     const pFeeJoined = pFee.texts.join('\n');
     assert.ok(pFee.texts.some(t => t.includes('Total Amount Received:')) && pFee.texts.some(t => t.includes('INR 2200.00')));
     assert.ok(pFee.texts.some(t => t.includes('Amount in Words: Rupees Two Thousand Two Hundred Only')));
-    assert.ok(!pFeeJoined.includes('Prev Due') && !pFeeJoined.includes('Remaining Due') && !pFeeJoined.includes('Prior Adv Adj'));
+    assert.ok(!pFeeJoined.includes('Prev Due') && !pFeeJoined.includes('Prior Adv Adj'));
+    assert.ok(pFeeJoined.includes('Remaining Due (Selected Bills):') && pFee.texts.some(t => t.includes('INR 0.00')));
     assert.strictEqual(JSON.stringify(pFee.tables[0].head[0]), JSON.stringify(['Student', 'Bill & Period', 'Session', 'Fee Particulars', 'Amount Paid']));
     assert.strictEqual(pFee.tables[0].body[0][4], 'INR 2200.00');
 

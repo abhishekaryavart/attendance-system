@@ -1365,6 +1365,18 @@
             const val = (parseInt(p[0] || '0', 10) * 100) + parseInt(((p[1] || '') + '00').slice(0, 2), 10);
             return neg ? -val : val;
         };
+        const strictNonNegativePaise = (v) => {
+            if (!isMoneyPresent(v)) return null;
+            const s = String(v).trim();
+            if (!/^\d+(?:\.\d{1,2})?$/.test(s)) return null;
+            const p = s.split('.');
+            const val = (Number(p[0]) * 100) + Number(((p[1] || '') + '00').slice(0, 2));
+            return Number.isSafeInteger(val) ? val : null;
+        };
+        const formatPaiseINR = (paise) => {
+            if (!Number.isSafeInteger(paise) || paise < 0) return null;
+            return `INR ${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, '0')}`;
+        };
 
         const rctNo = rct.receipt_no || orig.receipt_no || rct.receipt_id || '—';
         let y = isA5 ? 11 : 14;
@@ -1649,12 +1661,62 @@
         });
         y = (doc.lastAutoTable && doc.lastAutoTable.finalY ? doc.lastAutoTable.finalY : 95) + 6;
 
-        // Highlighted Total Amount Received & Amount in Words box
+        // Highlighted Total Amount Received, Selected-Bills Remaining Due & Amount in Words box
         const advPaiseVal = toPaise(advRaw);
         const allocPaiseVal = toPaise(allocRaw);
+        const hasInvoiceAllocations = Array.isArray(allocs) && allocs.length > 0;
+        const showSelectedBillsRemaining = rType !== 'ADVANCE_ONLY' || hasInvoiceAllocations;
+        let selectedBillsRemainingTxt = null;
+        if (showSelectedBillsRemaining && !hasInvoiceAllocations) {
+            selectedBillsRemainingTxt = 'Not recorded';
+        } else if (hasInvoiceAllocations) {
+            let remPaiseSum = 0;
+            let allValidRem = true;
+            const seenAllocInvs = new Map();
+            for (const a of allocs) {
+                if (!a || typeof a !== 'object') {
+                    allValidRem = false;
+                    break;
+                }
+                const invoiceId = String(a.invoice_id || '').trim();
+                const invoiceNo = String(a.invoice_no || '').trim();
+                const aliases = [];
+                if (invoiceId) aliases.push(`id:${invoiceId}`);
+                if (invoiceNo) aliases.push(`no:${invoiceNo}`);
+                const remP = strictNonNegativePaise(a.remaining_after);
+                if (!aliases.length || remP === null) {
+                    allValidRem = false;
+                    break;
+                }
+                const matchingRecords = new Set(aliases.map((key) => seenAllocInvs.get(key)).filter(Boolean));
+                if (matchingRecords.size > 1) {
+                    allValidRem = false;
+                    break;
+                }
+                const existing = matchingRecords.values().next().value;
+                if (existing) {
+                    if (existing.remainingPaise !== remP) allValidRem = false;
+                    if (!allValidRem) break;
+                    aliases.forEach((key) => seenAllocInvs.set(key, existing));
+                    continue;
+                }
+                if (!Number.isSafeInteger(remPaiseSum + remP)) {
+                    allValidRem = false;
+                    break;
+                }
+                remPaiseSum += remP;
+                const record = { remainingPaise: remP };
+                aliases.forEach((key) => seenAllocInvs.set(key, record));
+            }
+            selectedBillsRemainingTxt = allValidRem ? formatPaiseINR(remPaiseSum) : 'Not recorded';
+            if (!selectedBillsRemainingTxt) selectedBillsRemainingTxt = 'Not recorded';
+        }
         const wordsStr = formatAmountInWordsINR(totalRecvRaw);
         const wordLines = wrapPdfTextLines(doc, `Amount in Words: ${wordsStr}`, contentW - 8, 92);
-        const boxH = 11 + (wordLines.length * 4.2) + (advPaiseVal > 0 ? 4.5 : 0);
+        const boxH = 11
+            + (wordLines.length * 4.2)
+            + (advPaiseVal > 0 || (allocPaiseVal !== null && toPaise(totalRecvRaw) !== allocPaiseVal) ? 4.5 : 0)
+            + (selectedBillsRemainingTxt !== null ? 4.8 : 0);
         ensureSpace(boxH + 6);
         if (typeof doc.setFillColor === 'function' && typeof doc.rect === 'function') {
             doc.setFillColor(239, 246, 255);
@@ -1682,12 +1744,51 @@
             by += 4.5;
         }
 
+        if (selectedBillsRemainingTxt !== null) {
+            doc.setFontSize(isA5 ? 7.6 : 8.4);
+            if (typeof doc.setFont === 'function') doc.setFont(undefined, 'bold');
+            doc.setTextColor(15, 23, 42);
+            doc.text('Remaining Due (Selected Bills):', M + 4, by);
+            const remValW = typeof doc.getTextWidth === 'function' ? doc.getTextWidth(selectedBillsRemainingTxt) : 28;
+            doc.text(selectedBillsRemainingTxt, pageW - M - remValW - 4, by);
+            if (typeof doc.setFont === 'function') doc.setFont(undefined, 'normal');
+            by += 4.8;
+        }
+
         doc.setFontSize(isA5 ? 7.6 : 8.4); doc.setTextColor(15, 23, 42);
         wordLines.forEach((ln) => {
             doc.text(String(ln), M + 4, by);
             by += 4.1;
         });
         y += boxH + 5;
+
+        const rawCounterRemarks = (rct.reference_summary && typeof rct.reference_summary.remarks === 'string')
+            ? rct.reference_summary.remarks
+                .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
+                .replace(/\r\n?/g, '\n')
+            : '';
+        if (rawCounterRemarks.trim()) {
+            const remarkParagraphs = rawCounterRemarks.split('\n');
+            const remarkLines = [];
+            doc.setFontSize(isA5 ? 7.4 : 8.2);
+            remarkParagraphs.forEach((para, pIdx) => {
+                const lineText = pIdx === 0 ? `Counter Remarks: ${para}` : para;
+                if (!lineText.trim()) {
+                    remarkLines.push('');
+                    return;
+                }
+                wrapPdfTextLines(doc, lineText, contentW, isA5 ? 64 : 92).forEach((ln) => {
+                    remarkLines.push(String(ln));
+                });
+            });
+            doc.setTextColor(30, 41, 59);
+            remarkLines.forEach((ln) => {
+                ensureSpace(4.5);
+                if (ln) doc.text(ln, M, y);
+                y += isA5 ? 4.0 : 4.3;
+            });
+            y += 2;
+        }
 
         const refundedPaise = toPaise(cs.refunded_amount ?? cs.total_processed_refund_amount);
         if (rct.status === 'VOID' || sp.is_bounced || sp.is_fully_refunded || sp.is_partially_refunded || (refundedPaise !== null && refundedPaise > 0)) {

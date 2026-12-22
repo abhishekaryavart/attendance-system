@@ -431,7 +431,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox);
     assert.ok(partialText.includes('INR 1000.00'));
     assert.ok(partialText.includes('Amount in Words: Rupees One Thousand Only'));
     assert.ok(!partialText.includes('2700.00'), 'Receipt must NOT display billed demand or prev due');
-    assert.ok(!partialText.includes('1700.00'), 'Receipt must NOT display remaining balance');
+    assert.ok(partialText.includes('Remaining Due (Selected Bills):') && partialText.includes('INR 1700.00'), 'Receipt must display selected-bills remaining due from allocation snapshot');
     assert.ok(!partialText.includes('5300.00'), 'Receipt must NOT display total outstanding');
     assert.ok(!partialText.includes('2400.00'), 'Receipt must NOT display upcoming fees');
     assert.ok(!partialText.includes('1500.00'), 'Partial receipt must NOT list unallocated invoice line amounts');
